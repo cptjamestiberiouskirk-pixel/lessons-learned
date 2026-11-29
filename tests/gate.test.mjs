@@ -2086,11 +2086,14 @@ test('a turn start for another prompt_id fails open, and without prompt_id an ol
 // Runs the hook with a preload that reports, on stderr, when the hook first
 // reads the transcript, so the test can act after that read whatever Node's
 // start cost, and, as the hook exits, how long it ran after that read, timed
-// inside the hook so the exit itself isn't counted. With GATE_CLOCK_STEP in
+// inside the hook so the exit itself isn't counted, and the hook's clock
+// (performance.now, ms after Node's start) then. With GATE_CLOCK_STEP in
 // extra, the wall clock (Date.now) steps that many ms at that first read, as
-// a time sync can step it. Returns {done, looked, waited}: looked resolves at
-// that first read, or with null if the hook exits without one; waited() is
-// the time the hook reported, or null.
+// a time sync can step it. With GATE_SLOW_START, the preload spins that many
+// ms before the hook runs, as a slow start of Node would take them. Returns
+// {done, looked, waited, ended}: looked resolves at that first read, or with
+// null if the hook exits without one; waited() is the time the hook reported,
+// or null; ended() is the hook's clock at its exit, or null.
 function watched(p, extra = {}) {
   const dir = scratch();
   const preload = join(dir, 'signal.mjs');
@@ -2109,8 +2112,10 @@ function watched(p, extra = {}) {
       'Date.now = () => now.call(Date) + (told === null ? 0 : step);',
       'fs.openSync = function (p, ...rest) { const f = open.call(this, p, ...rest); if (String(p) === want) fd = f; return f; };',
       "fs.readSync = function (f, ...rest) { const n = read.call(this, f, ...rest); if (f === fd && told === null) { told = performance.now(); process.stderr.write('looked\\n'); } return n; };",
-      "process.on('exit', () => { if (told !== null) process.stderr.write(`waited ${performance.now() - told}\\n`); });",
+      "process.on('exit', () => { const end = performance.now(); if (told !== null) process.stderr.write(`waited ${end - told}\\n`); process.stderr.write(`ended ${end}\\n`); });",
       'syncBuiltinESMExports();',
+      'const slow = Number(process.env.GATE_SLOW_START || 0);',
+      'while (performance.now() < slow);',
       '',
     ].join('\n'),
   );
@@ -2130,7 +2135,11 @@ function watched(p, extra = {}) {
     const m = /waited ([\d.]+)/.exec(err);
     return m ? Number(m[1]) : null;
   };
-  return {done, looked, waited};
+  const ended = () => {
+    const m = /ended ([\d.]+)/.exec(err);
+    return m ? Number(m[1]) : null;
+  };
+  return {done, looked, waited, ended};
 }
 
 const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -2145,8 +2154,12 @@ function lateCall(t, root, id, input) {
 }
 
 // Claude Code can write the current call's record after its hook starts: in
-// Q92's tests, up to 5.9 s after the record's own time. The hook waits 1.3 s
-// for it (before this change it waited 300 ms, then let the call through).
+// Q92's tests, up to 5.9 s after the record's own time, for the first of two
+// calls in a message. The hook waits for it until 4 s after Node's start. In
+// Q93 it waited 1.3 s from the wait's start, then denied the call as not
+// found, and before Q93 it waited 300 ms, then let the call through. The
+// 2,600 ms case fails on Q93's hook (e025017), and the slow start on a hook
+// whose 4 s run from the wait's start, which runs past the deadline.
 test('the hook waits for the current call to reach the transcript, then judges it, and denies a call that never comes', {timeout: 120_000}, async () => {
   const root = makeRepo();
   const t = new Transcript(root).prompt();
@@ -2164,12 +2177,25 @@ test('the hook waits for the current call to reach the transcript, then judges i
   await pause(700);
   appendFileSync(path, lateCall(t, root, 'toolu_later', input));
   assert.equal(reasonOf((await two.done).stdout), REASON_LOOKUP, 'the call came 700 ms after the first look and was judged');
-  // Never written: denied, and only after the wait.
-  const three = watched(payload(t, path, 'Write', input, 'toolu_never', {cwd: root}));
-  assert.notEqual(await three.looked, null, 'the hook exited without reading the transcript');
-  assert.equal(reasonOf((await three.done).stdout), REASON_UNSEEN, 'a call never written is denied');
-  const waited = three.waited();
-  assert.ok(waited !== null && waited >= 1280, `denied ${Math.round(waited)} ms after its first look, before the 1.3 s wait was over`);
+  // Appended 2,600 ms after the first look: past Q93's 1.3 s wait, and about
+  // as far inside this one.
+  const latest = watched(payload(t, path, 'Write', input, 'toolu_latest', {cwd: root}));
+  assert.notEqual(await latest.looked, null, 'the hook exited without reading the transcript');
+  await pause(2600);
+  appendFileSync(path, lateCall(t, root, 'toolu_latest', input));
+  assert.equal(reasonOf((await latest.done).stdout), REASON_LOOKUP, 'the call came 2,600 ms after the first look and was judged');
+  // Never written: denied, and only once 4 s have passed since Node's start.
+  const never = watched(payload(t, path, 'Write', input, 'toolu_never', {cwd: root}));
+  assert.notEqual(await never.looked, null, 'the hook exited without reading the transcript');
+  assert.equal(reasonOf((await never.done).stdout), REASON_UNSEEN, 'a call never written is denied');
+  const ended = never.ended();
+  assert.ok(ended !== null && ended >= 4000, `denied ${Math.round(ended)} ms after Node's start, before the wait was over`);
+  // Never written, with 3 s of Node's start gone before the hook runs: the
+  // wait still ends 4 s after the start, so the deny is the one for a call
+  // not found, not the one for running out of time.
+  const slow = watched(payload(t, path, 'Write', input, 'toolu_never', {cwd: root}), {GATE_SLOW_START: '3000'});
+  assert.notEqual(await slow.looked, null, 'the hook exited without reading the transcript');
+  assert.equal(reasonOf((await slow.done).stdout), REASON_UNSEEN, 'after a slow start, a call never written is denied as not found');
 });
 
 // The wait is timed on performance.now, as the deadline is, so a step of the
@@ -2193,7 +2219,7 @@ test('a step of the wall clock during the wait for the current call neither ends
   assert.equal(reasonOf((await ahead.done).stdout), REASON_LOOKUP, 'the wall clock stepped a minute ahead, and the call that came 300 ms later was judged');
   const back = watched(payload(t, path, 'Write', input, 'toolu_back', {cwd: root}), {GATE_CLOCK_STEP: '-60000'});
   assert.notEqual(await back.looked, null, 'the hook exited without reading the transcript');
-  assert.equal(reasonOf((await back.done).stdout), REASON_UNSEEN, 'the wall clock stepped a minute back, and a call never written was denied as not found after the 1.3 s wait');
+  assert.equal(reasonOf((await back.done).stdout), REASON_UNSEEN, 'the wall clock stepped a minute back, and a call never written was denied as not found after the wait');
 });
 
 test('a lowered deadline also ends the wait for the current call, which is then denied as late', {timeout: 60_000}, async () => {
@@ -2205,11 +2231,12 @@ test('a lowered deadline also ends the wait for the current call, which is then 
   const path = t.write();
   const input = {file_path: join(root, 'x.txt'), content: 'x'};
   // The deadline is 600 ms after Node's start. The call reaches the
-  // transcript 1,100 ms after the hook's first look: inside the 1.3 s wait,
-  // past the deadline. The gate is out of time then, so it denies the call
-  // as late, in this session's transcript and in another session's, where a
-  // call it can't find would pass. A hook whose wait ignores the deadline
-  // finds the call and lets it through.
+  // transcript 1,100 ms after the hook's first look: inside the wait, which
+  // runs until 4 s after Node's start, and past the deadline. The gate is
+  // out of time then, so it denies the call as late, in this session's
+  // transcript and in another session's, where a call it can't find would
+  // pass. A hook whose wait ignores the deadline finds the call and lets it
+  // through.
   for (const [session, where] of [['sess-1', "this session's transcript"], ['sess-2', "another session's transcript"]]) {
     const id = `toolu_slow_${session}`;
     const one = watched(payload(t, path, 'Write', input, id, {cwd: root, session_id: session}), {LESSONS_GATE_DEADLINE_MS: '600'});
@@ -2291,10 +2318,11 @@ test('a record that holds the call in a shape the gate does not read lets it thr
 // The look for this session's records checks the deadline too. A 33 MB
 // transcript of short lines that pass its quick text test and fail to parse
 // takes it seconds (3.5 s on the PC this was written on, and over 1.1 s on
-// each CI system at 134d106). With the deadline 1.8 s after Node's start,
-// the 1.3 s wait ends before it (about 1.36 s after the start here), and the
-// look stops there and denies. It fails on 1f68aba, which read all 32 MB and
-// let the call through.
+// each CI system at 134d106). With the deadline 4.5 s after Node's start,
+// the wait ends before it (its last look starts at 4 s and reads the 32 MB
+// window), and the look stops there and denies. It fails on 1f68aba, which
+// read all 32 MB and let the call through. With Q93's 1.3 s wait the
+// deadline was 1.8 s; at 1.8 s the wait itself now runs out of time first.
 test("the look for this session's records stops at the deadline", {timeout: 60_000}, () => {
   const root = makeRepo();
   const input = {file_path: join(root, 'x.txt'), content: 'x'};
@@ -2305,7 +2333,7 @@ test("the look for this session's records stops at the deadline", {timeout: 60_0
   writeFileSync(path, `${JSON.stringify({sessionId: 'sess-1', type: 'user', message: {role: 'user', content: 'x'}})}\n`);
   for (let n = 0; n < 33; n++) appendFileSync(path, block);
   const p = {session_id: 'sess-1', transcript_path: path, cwd: root, prompt_id: 'prompt-1', hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: input, tool_use_id: 'toolu_never'};
-  assert.equal(gate(p, {LESSONS_GATE_DEADLINE_MS: '1800'}).reason, REASON_LATE);
+  assert.equal(gate(p, {LESSONS_GATE_DEADLINE_MS: '4500'}).reason, REASON_LATE);
 });
 
 test('the hook imports only fs, path and crypto, and calls no write, spawn or network function', () => {
