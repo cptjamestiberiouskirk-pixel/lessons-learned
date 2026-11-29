@@ -48,7 +48,7 @@ A good entry: its rule says what to do next time, and someone who wasn't in the 
 - Why: CONFIRMED from the transcript (lines 65215 to 65221): the message's records are two thinking blocks and five calls, and the second thinking block starts with `Lessons checked:`. Its length is RULED OUT as the cause: of the 87 text blocks that start with the line in the session's transcript up to line 65,296, five are over 300 characters (up to 2,273), and the other thinking block that starts with it is 96. Why it was recorded as thinking is not known.
 - Rule going forward: a line written alone can still be lost. After the gate hook denies a call for the line, read how the message was recorded (its text and thinking blocks) before naming a cause, then write the line again alone and retry.
 - Evidence: `PLAYBOOK.md`, search "as the only text of the message that makes the call"
-- Status: open
+- Status: promoted to PLAYBOOK "Working with the lessons gate"
 
 ## 2026-11-26: Three claims in round 6's record went past the sources they named
 - What went wrong: in Q87 (e28b921), review round 7 found three lines of `dev/release-state.md` that their own sources contradict. RS-D-q87-commit-wording said "Twelve places" next to a `git grep` that prints 14 lines. The round 6 bullet said the deadline was lowered to 400 ms "as `tests/gate.test.mjs` does", and the tests lower it to 1 ms. Its F4 said "in each case on record" the thinking held no line, and transcript line 28030 is a thinking record that holds only a line. Seen again in round 8 (0e83484): round 7's record named the lint's leads for this lesson from a run made before a later change to the step one of them was against, so it answered a lead the lint no longer gives.
@@ -160,7 +160,7 @@ A good entry: its rule says what to do next time, and someone who wasn't in the 
 - Why: HYPOTHESIZED, and it can't be checked without the lost times: the test takes its ratio past a fixed cost of about 110 ms, and the quarter run is only about 85 ms past it, so one slow run of either lifts the ratio past 8.
 - Rule going forward: when the release check fails a timing test, run that test alone at once, 5 times on the new code and 5 on the old, and record each ratio in `dev/release-state.md` before calling it noise. A second failure of the same test gets its margin past the fixed cost widened, test first.
 - Evidence: `dev/release-state.md`, search "RS-T-commitheavy-wsl"
-- Status: open
+- Status: promoted to PLAYBOOK "Writing a timing test"
 
 ## 2026-11-24: A macOS hang that passed on its rerun was logged as a one-off, and it hit four runs
 - What went wrong: after PR 17 merged, a hook child killed at 60 s on macOS CI was logged in `dev/release-state.md` as a one-off flake, because the rerun of that job passed. Two earlier runs held the same kill on their first attempt, rerun until green and recorded nowhere. PR 18's first attempt hit it twice more: seven kills in four runs.
