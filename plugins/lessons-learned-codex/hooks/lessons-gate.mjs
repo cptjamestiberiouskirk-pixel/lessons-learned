@@ -47,7 +47,9 @@ const POLL_EVERY = 15; // ms between looks for the current call
 // and the first of two calls in a message 2,321 and 5,927 ms after it. The
 // wait is timed from Node's start, as DEADLINE is, not from its own start:
 // its last look starts once 4 s have passed, however long Node took to
-// start, and leaves about 2 s before DEADLINE to read the turn. A lowered
+// start, and leaves about 2 s before DEADLINE to read the turn. A hook that
+// reaches the wait after 4 s (a slow start of Node, or slow work before the
+// wait) looks only once, and has less than 2 s left. A lowered
 // LESSONS_GATE_DEADLINE_MS ends it sooner (inTime). A call still not there,
 // in a transcript that holds this session's records (ownTranscript), is
 // denied with REASON_UNSEEN.

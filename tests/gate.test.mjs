@@ -2189,7 +2189,9 @@ test('the hook waits for the current call to reach the transcript, then judges i
   assert.notEqual(await never.looked, null, 'the hook exited without reading the transcript');
   assert.equal(reasonOf((await never.done).stdout), REASON_UNSEEN, 'a call never written is denied');
   const ended = never.ended();
-  assert.ok(ended !== null && ended >= 4000, `denied ${Math.round(ended)} ms after Node's start, before the wait was over`);
+  // Under 5 s too, so a wait that runs on toward the deadline fails it
+  // (review round 1: a hook with POLL_UNTIL at 5800 passed every test).
+  assert.ok(ended !== null && ended >= 4000 && ended < 5000, `denied ${Math.round(ended)} ms after Node's start, not between 4 and 5 s`);
   // Never written, with 3 s of Node's start gone before the hook runs: the
   // wait still ends 4 s after the start, so the deny is the one for a call
   // not found, not the one for running out of time.
@@ -2428,7 +2430,8 @@ const growth = (small, full, fixed) => {
 // hook that skips one id at a time (review round 3's nojump mutant, where
 // each id scans back to the window's start: 33 s at 100,000 ids, past
 // Claude Code's 10 s timeout). The counts, 5,000 and 20,000, keep that hook's
-// runs short: its full run took about 3.4 s on a Windows PC. The deadline
+// runs short: its full run took 5.3 to 5.6 s on a Windows PC, as the call is
+// found only by the last look, 4 s after Node's start. The deadline
 // doesn't cap it, as a look that finds the call doesn't look at the clock.
 test('time: a cut record at the start of the full window that names the call many times is skipped in linear time', {timeout: 180_000}, (t2) => {
   const root = makeRepo();
