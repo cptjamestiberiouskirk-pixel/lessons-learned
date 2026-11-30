@@ -2559,7 +2559,7 @@ test('with an earlier release\'s script kept, setup hashes it again and runs its
     const early = codex ? 'copy or edit' : 'write';
     assert.ok(build.includes(`before the first ${early} of this step, write the line`), `${skill}: the line comes before the first ${early}`);
     // The message quotes the whole phrase. "once" is also in the anchor of
-    // `run` above, so a change to that word fails there first.
+    // `run` above, so removing or replacing that word fails there first.
     const timing = `once: before the first ${first} if \`PLAYBOOK.md\` already has the lessons check, or else right after the ${early} that brings the check in, before the next ${first}.`;
     assert.ok(build.includes(timing), `${skill}: step 4 gives a kept script's lookup as "${timing}"`);
     assert.ok(build.includes(`remove it before that first ${early}, once the path check`), `${skill}: a replaced script is removed before the first gated call`);
