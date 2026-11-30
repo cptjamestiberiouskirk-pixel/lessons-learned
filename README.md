@@ -94,7 +94,7 @@ Setup adds exclusions to `.gitattributes` (`export-ignore`), `package.json` `fil
 |---|---|
 | `node dev/lessons.mjs <words>` | Finds open lessons and promoted `PLAYBOOK.md` sections matching two to four topic prefixes. |
 | `node dev/lessons.mjs --section <number>` | Prints a `PLAYBOOK.md` section's steps and the rules of lessons promoted to it, using the safe numeric index from a lookup. |
-| `node dev/lessons.mjs --checked section <number> lesson <number>` | Records the lessons checked by the numbers a lookup prints, or `--checked none`. Prints each one's name under a `Lessons checked:` line, and exits `1` when a number names nothing. |
+| `node dev/lessons.mjs --checked section <number> lesson <number>` | Records the lessons checked by the numbers a lookup prints, or `--checked none`. Prints each one's name once under a `Lessons checked:` line, at most 50 and then a count, and exits `1` when a number names nothing. |
 | `node dev/lessons.mjs --check` | Validates field order, dates, statuses, hidden characters, and `PLAYBOOK.md` section links. Exits `1` on any problem. |
 | `node dev/lessons.mjs --stale` | Lists open and promoted lessons whose `Evidence` names a missing file or missing quoted line as leads to review. |
 | `node dev/lessons.mjs --lint` | Checks rules, steps, and rule files for missing paths or flags, machine-local evidence, unsettled labels, prompt-injection patterns, heading order, and token budgets. |

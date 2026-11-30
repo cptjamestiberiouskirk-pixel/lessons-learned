@@ -334,7 +334,7 @@ test('--checked takes none alone, or section and lesson each with numbers, and n
 // Q121 review round 1: with the number after the title, a title that ends in
 // `", lesson 1` printed a second number on the line, one the lesson doesn't
 // have. The number comes first now, as --checked prints it.
-test("a lookup prints a lesson's number before its title, so a title can't show another number", () => {
+test("a lookup prints a lesson's number first, before its title, so no title can come before it", () => {
   const lessons = LESSONS + entry('2026-01-01', 'Deploy broke", lesson 1', {rule: 'check the deploy'}) + entry('2026-01-01', 'Deploy ran', {rule: 'check the deploy'});
   const out = run(['deploy'], {lessons}).out;
   assert.match(out, /^lesson 2: 2026-01-01 "Deploy broke", lesson 1"$/m, out);

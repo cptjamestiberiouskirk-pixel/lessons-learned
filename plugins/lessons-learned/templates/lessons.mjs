@@ -22,9 +22,10 @@
 //   node dev/lessons.mjs --checked section <number>... lesson <number>...
 //                                    the record of the lessons checked: prints
 //                                    each section and lesson the numbers name,
-//                                    as the lookup numbered them, under a
-//                                    "Lessons checked:" line; exit 1 if a number
-//                                    names none. --checked none prints that none
+//                                    once, as the lookup numbered them, under a
+//                                    "Lessons checked:" line, at most 50 and
+//                                    then a count; exit 1 if a number names
+//                                    none. --checked none prints that none
 //                                    apply
 //   node dev/lessons.mjs             counts and this usage only
 //   node dev/lessons.mjs --all       every lesson with its status and rule
@@ -668,8 +669,9 @@ export function lookupReport(log, words) {
   const numbers = new Map([...log.sections.keys()].map((name, i) => [name, i + 1]));
   const pointer = ({section, n}) => `PLAYBOOK "${section}": follow its steps (${n} matching lesson${n > 1 ? 's' : ''})${numbers.has(section) ? `, section ${numbers.get(section)}` : ', not a section of PLAYBOOK.md: run node dev/lessons.mjs --check'}`;
   // A lesson's number is printed for --checked, for the same reason. It comes
-  // before the title, as --checked prints it, so a title that ends in
-  // `", lesson 1` can't show a number the lesson doesn't have.
+  // first, before the title, as --checked prints it, so no title can come
+  // before it or push it past the line's cut. A title can still hold other
+  // numbers, such as `", lesson 1`.
   const lessonNumbers = lessonNumbering(log);
   const items = found.map((it) => (it.entry ? `lesson ${lessonNumbers.get(it.entry)}: ${it.entry.key}\n    ${it.entry.fields['Rule going forward'] || ''}` : pointer(it)));
   const pointers = found.filter((it) => !it.entry);
