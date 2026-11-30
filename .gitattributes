@@ -10,5 +10,7 @@
 /tests export-ignore
 /.github export-ignore
 /CLAUDE.md export-ignore
+/CONTRIBUTING.md export-ignore
 /LESSONS.md export-ignore
 /PLAYBOOK.md export-ignore
+/REVIEW.md export-ignore
