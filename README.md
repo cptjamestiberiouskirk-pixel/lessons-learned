@@ -30,7 +30,7 @@ flowchart LR
   D --> E["Next Session Guardrail"]
 ```
 
-1. **Look up before acting:** Before each significant step, the agent runs `node dev/lessons.mjs <topic words>` and writes a visible `Lessons checked:` line naming the rules that apply.
+1. **Look up before acting:** Before each significant step, the agent runs `node dev/lessons.mjs <topic words>`, then records the rules that apply by the numbers the lookup prints (`node dev/lessons.mjs --checked`), which prints them back under a visible `Lessons checked:` line.
 2. **Log mistakes right away:** Any mistake, unexpected result, redo, or user correction gets a dated entry at the top of `LESSONS.md` with its root cause, rule going forward, and verifiable evidence.
 3. **Promote recurring patterns:** A lesson seen a second time becomes a concise checklist step in `PLAYBOOK.md`. Future lookups print that section's number so `node dev/lessons.mjs --section <number>` loads both the steps and their underlying lesson details.
 4. **Close only when enforced:** A lesson closes only when a test or automated tool enforces its entire rule.
@@ -117,19 +117,25 @@ An entry in `LESSONS.md`:
 - Status: open
 ```
 
-Before a step, the agent runs a topic lookup and records what applied:
+Before a step, the agent runs a topic lookup:
 
 ```text
 $ node dev/lessons.mjs save test
-2026-11-15 "A test read the save once, right after a toast, and saw old values"
-    a test that checks state through the save polls it after the event, and does not read it once.
 PLAYBOOK "Changing saved state": follow its steps (2 matching lessons), section 3
+2026-11-15 "A test read the save once, right after a toast, and saw old values", lesson 3
+    a test that checks state through the save polls it after the event, and does not read it once.
 -- node dev/lessons.mjs --section <number> prints a section's steps and its lessons' rules: give the section's number, never its name
+-- record the ones that apply by number, never by name: node dev/lessons.mjs --checked section <number> lesson <number>, or --checked none
 -- 3 shown; 3 lessons: 1 open, 2 promoted, 0 closed
 ```
 
+Then it records the ones that apply, by number:
+
 ```text
-Lessons checked: "A test read the save once, right after a toast, and saw old values"; PLAYBOOK "Changing saved state"
+$ node dev/lessons.mjs --checked lesson 3 section 3
+Lessons checked:
+  lesson 3: 2026-11-15 "A test read the save once, right after a toast, and saw old values"
+  section 3: PLAYBOOK "Changing saved state"
 ```
 
 </details>
@@ -138,7 +144,7 @@ Lessons checked: "A test read the save once, right after a toast, and saw old va
 
 When the plugin is installed (and once hooks are trusted via `/hooks` or Settings > Hooks in Codex), two read-only hooks help keep sessions honest in any repo whose `PLAYBOOK.md` has `## The lessons check`:
 
-- **The lessons gate (`hooks/lessons-gate.mjs`):** Runs before file edits and before shell commands containing `git commit` or `git push`. It denies the call until the current turn has a visible `Lessons checked:` line after the last commit or push (plus a `node dev/lessons.mjs <words>` lookup when the repo holds a recognized script release).
+- **The lessons gate (`hooks/lessons-gate.mjs`):** Runs before file edits and before shell commands containing `git commit` or `git push`. It denies the call until the current turn has a visible `Lessons checked:` line after the last commit or push (plus a `node dev/lessons.mjs <words>` lookup when the repo holds a recognized script release, and there a record made with `node dev/lessons.mjs --checked` counts as the line).
 - **The lint hook (`hooks/lessons-lint.mjs`):** Runs after edits to `LESSONS.md`, `PLAYBOOK.md`, or configured rule files using the plugin's own bundled copy of `lessons.mjs`. It reports up to 9 findings (plus `second-sighting` and `dup-rule` overlap leads when adding a new lesson) without blocking the edit.
 
 <details>
