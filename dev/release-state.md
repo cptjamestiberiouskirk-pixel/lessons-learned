@@ -4,7 +4,7 @@ Where each release's review stands: the review rounds run, and what was found an
 
 Labels: CONFIRMED (reproduced), INFERRED (read from code), HYPOTHESIZED, RULED OUT (checked and fine).
 
-## Unreleased: the lessons gate takes the record from a tool call (Q121)
+## 0.5.0: the lessons gate takes the record from a tool call (Q121)
 
 Base: main ab46039 (PR 27 merged), rebased onto a23d57d (PR 28 merged) at 2026-11-29 23:37 local. Branch `claude/gate-evidence-in-call`. The Supervisor's Q121 (2026-11-29, 21:55 local), on the user's "Yes, build option E" typed in the Supervisor: the gate takes its evidence from a tool call's input; keep 5cb3eb7's 4 s wait; options C (accept thinking) and D (fail open) are rejected.
 
@@ -55,7 +55,20 @@ Base: main ab46039 (PR 27 merged), rebased onto a23d57d (PR 28 merged) at 2026-1
   - The release check (`node dev/release-check.mjs --allow-skip`, 01:48 to 01:57 local, 2026-11-30): 9 checks, 7 passed. `node --test` on Windows passed (10 skipped). Under WSL (v18.19.1): 514 pass, 0 fail, 20 skipped. Shared files (8 pairs), `--check` (90 lessons, 0 bad), the lint (0 errors, 1 warning) and both `claude plugin validate` runs passed. "versions agree" FAILs, as the bump waits for the user. ESLint was skipped, not installed here; CI runs it.
   - For the release: Claude Code keeps a plugin's cached copy while the version it computes matches the one `installed_plugins.json` records, and the manifest's `version` comes first (`code.claude.com/docs/en/plugins/loading.md`, read 2026-11-30). So this branch reaches no installed copy until the version changes. After an update, a running session's hooks keep the old copy until `/reload-plugins` or a restart.
 
-## Unreleased: the gate waits until 4 s after its start for the current call
+### 0.5.0 release (2026-11-30, from main 8fe1de3 with the version bump, fingerprint e6fbdd65)
+
+The user typed "release 0.5.0" in the Supervisor, which relayed it. Version 0.5.0 is in both plugins' manifests, the Codex pair and the script's header. The script's fingerprint is now `e6fbdd657db38749bc55b6d7eb040dcbdaf1ad54c3fda6f6b48ea83516cf8218`, in both hooks and both SKILL.md files. CHANGELOG's Unreleased is now 0.5.0 (2026-11-30), and the 13 sections here named Unreleased are named for it.
+
+- The release check (`node dev/release-check.mjs --allow-skip`, 02:52 to 03:02 local): 9 checks, 8 passed. "versions agree" passed: claude, codex, the script header and the CHANGELOG top are 0.5.0. `node --test` on Windows passed (10 skipped). Under WSL (v18.19.1): 514 pass, 0 fail, 20 skipped. ESLint skipped, not installed here; CI runs it.
+- Claude Code (`run-setup.ps1`), on fresh test repos:
+  - `node-app` turn 1: all parts missing but the exclusion, both offers listed, and it waited. The repo was unchanged. USD 0.26.
+  - Turn 2, "Go ahead.": built the four files, and ran `node dev/lessons.mjs setup` and `--checked none` in one call. Checked in the repo: fingerprint e6fbdd65, `--check` 0 bad, `--doctor` exit 0, `package.json` unchanged, `core.hooksPath` empty, no staging folder left. USD 3.10 over 33 turns.
+  - `full-app`: "present, this release", fingerprint e6fbdd65, changed nothing (`git status` clean, one commit). Checked in the repo: `--check` 0 bad, `--doctor` exit 0. USD 0.44.
+  - The refused calls (4 in turn 2, 7 in `full-app`) were commands chained with `;` or `$LASTEXITCODE`, outside the allow list.
+- Codex: not run. It needs the Codex plugin reinstalled from this checkout and put back afterwards, which changes the user's install, so it waits for the user. Q121's Codex side has had no live run.
+- **RS-A-releasefingerprint** (after the v0.5.0 tag): add e6fbdd65 to RELEASED in the gate with `// v0.5.0`, and `v0.5.0` to RELEASES in `tests/gate.test.mjs`. Add it to both skills' "Earlier releases" lists, and rename their "0.4.0 to this release" to "0.4.0 to 0.5.0". Both plugin READMEs' "(0.2.0 to 0.4.0)" becomes "(0.2.0 to 0.5.0)".
+
+## 0.5.0: the gate waits until 4 s after its start for the current call
 
 Base: main e025017 (PR 25 merged). Branch `claude/late-record-wait-4s`, scratch `q94/`. The user's request on 2026-11-29, from a Deep Belt session: keep the 6 s deadline, wait about 4 s for the call's record, deny a call never found with a reason that says to retry it alone, test a record that comes late and one that never comes, plan first, and don't push. The user approved the plan ("Go ahead") the same day. At the user's "Yes, rebase here" the same day, both commits were rebased onto main 27137eb (PR 26 merged), 18:40 to 18:42 local.
 
@@ -81,7 +94,7 @@ Base: main e025017 (PR 25 merged). Branch `claude/late-record-wait-4s`, scratch 
   - **R2-T1, low** (its flake risk INFERRED; the rule it broke CONFIRMED from PLAYBOOK "Writing a timing test" step 4). Round 1's F2 fix asserted a budget in milliseconds, `ended < 5000`, where that step says one is measured and recorded, not asserted. **Fix:** the never-written case asserts only `ended >= 4000` again, and a new test, "the wait for the current call ends at least 2 s before the gate's deadline", reads `POLL_UNTIL` and `DEADLINE` from the gate's source, as the deadline's test reads `DEADLINE`. It fails on the 5800 mutant ("POLL_UNTIL 5800 ms, DEADLINE 6000 ms") and passes on the fix. **Measured** by the reviewer, 15 runs each (scratch `r2/tests/probe-ended.test.mjs`), when the never-written case's hook exits: 4,003.8 to 4,075.0 ms after Node's start on Windows (Node 26.13.1), 4,002.6 to 4,015.5 ms under WSL (Node 18.19.1).
   - **RULED OUT:** the hook copies (one blob c5d2aa4, 0 bytes over 0x7F); the round 1 wording against the code, by a probe that counts the hook's `fstatSync` checks of the transcript's handle with Node's start spun 0, 3,900, 4,500 and 6,500 ms (246, 9, 3 and 2 checks; the first three denied as not found, the last as late); F2 on the mutant and the fix; the F3 comment; other shipped text, which makes no claim about the 2 s left.
 
-## Unreleased: the Codex docs on the gate's deadline (RS-D-q93-codex-deadline-text)
+## 0.5.0: the Codex docs on the gate's deadline (RS-D-q93-codex-deadline-text)
 
 Base: main e025017 (PR 25 merged). The user's "Yes, fix them here" on 2026-11-26, typed in this session, under their rule to keep the docs current.
 
@@ -163,7 +176,7 @@ Base: main e025017 (PR 25 merged). The user's "Yes, fix them here" on 2026-11-26
   - **RULED OUT** by the reviewer, not rerun here: every text row 37 calls one that may name git passes `mayNameGit`; the CHANGELOG line, which agrees with rows 37 and 39 and line 71; the READMEs, `hooks.json` files and hook comments agreeing, but for R6-2; R6-1, R6-3, RS-H-codex-workdir-cwd, R7-1 and R7-2 against `git grep`, the code and the run files; the R8-1 to R8-4 figures, verdicts and times, and this session's rerun at 22:59; the Checks bullet against its run file; 0e410c5's `Verified:` line and its order; `--check`, `--doctor` and `--stale`; no dash or non-ASCII byte in the 13 added lines, and `git diff --check`; the hook unchanged (blob 6711d71 in both copies); the live PR body's line 12.
 - **Checks** (after round 9's fixes, on the tree of the commit that makes them, but for this bullet, written after the check ended; `--doctor`, which reads this file for LESSONS.md's Evidence searches, ran again after it: 0 errors, 0 warnings). `node dev/release-check.mjs`, 2026-11-29 14:18 to 14:25 local: 9 checks, 8 passed, 1 failed, the same results as after the fixes of rounds 2 to 8 on 2026-11-26 (20:36 to 20:42, 21:01 to 21:07, 21:24 to 21:29, 21:46 to 21:52, 22:14 to 22:19, 22:40 to 22:45 and 23:01 to 23:07). "versions agree" fails as expected while the CHANGELOG's top is Unreleased. `node --test` passes on Windows, 10 skipped. Under WSL (Node 18.19.1): 500 pass, 0 fail, 20 skipped. ESLint, the shared files (8 pairs), the lessons lint (0 errors, 0 warnings, 6 silenced) and both `claude plugin validate` runs pass.
 
-## Unreleased: the gate denies a call whose record it can't find in time (Q93)
+## 0.5.0: the gate denies a call whose record it can't find in time (Q93)
 
 Base: main 209db04 (PR 24 merged). The Supervisor's Q93, from Q92: a call passed the gate when its own record reached the transcript after the gate's 300 ms wait. The user chose "both" (wait longer, then deny) on 2026-11-26. Where the deny applies is option B, the Supervisor's call under the user's option B delegation: "the user's "both" was about the late-record hole, and B fails closed exactly there". The user confirmed B, and option 2 for round 1's F1 (below), on 2026-11-26 at 14:10, typing "Keep it" in the Supervisor session (as the Supervisor reports).
 
@@ -249,7 +262,7 @@ Base: main 209db04 (PR 24 merged). The Supervisor's Q93, from Q92: a call passed
   - **RULED OUT** by the reviewer, not rerun here: the README and the `DEADLINE` comment against the code (each part of the reading goes on to the next look or its end, and no catch swallows `LATE`); what a user needs (the 10 s timeout's risk is in SECURITY.md, which the README links); SECURITY.md, the CHANGELOG, `hooks.json` and the hook's comments agreeing; round 8's figures and records against their sources, but for R9-1; the test comment and the lesson against the transcript; `--check`, `--doctor` and `--stale`; 923265e's Verified line; the hook copies differing or holding a non-ASCII byte, or a dash in the added lines; a CI failure on 923265e (all 7 jobs pass).
 - **Checks** (after round 9's fixes, on the tree of round 9's commit but for this bullet, written after the check ended; `--doctor`, which reads this file for LESSONS.md's Evidence searches, ran again after it: 0 errors, 0 warnings). `node dev/release-check.mjs`, 18:31 to 18:36 local: 9 checks, 8 passed, 1 failed. "versions agree" fails as expected while the CHANGELOG's top is Unreleased. `node --test` passes on Windows, 10 skipped. Under WSL (Node 18.19.1): 500 pass, 0 fail, 20 skipped. ESLint, the shared files (8 pairs), the lessons lint (0 errors, 0 warnings, 6 silenced) and both `claude plugin validate` runs pass.
 
-## Unreleased: the gate's deny says where the line goes (Q87)
+## 0.5.0: the gate's deny says where the line goes (Q87)
 
 Base: main 3ba7a88 (PR 23 merged). The Supervisor's Q87: the two deny reasons only, so Q93 (what the gate does with a call whose record lands late) can go on top. The wait, and what the gate allows and denies, are as they were.
 
@@ -355,7 +368,7 @@ Base: main 3ba7a88 (PR 23 merged). The Supervisor's Q87: the two deny reasons on
   - After round 3's fixes (03:25 to 03:29 local, scratch `q87/round3-fixes/release-check.txt`): 8 of 9 passed, "versions agree" failing as before. `node --test` on Windows passed with 10 skipped; under WSL, 489 pass, 0 fail, 20 skipped. ESLint, the shared files, the lessons lint (0 warnings) and both `claude plugin validate` runs passed. The two hook copies are the same blob (da9992e) with no byte past ASCII, and no line added since c966005 holds an em or en dash. The changed gate, run once, gives both new reasons, and README line 90 equals the lookup deny (`-ceq`, 03:24 local).
   - After round 4's fixes (04:19 to 04:23 local, scratch `q87/round4-fixes/release-check.txt`): 8 of 9 passed, "versions agree" failing as before. `node --test` on Windows passed with 10 skipped; under WSL, 489 pass, 0 fail, 20 skipped. ESLint, the shared files, the lessons lint (0 warnings, after both stale Evidence searches were moved to the new text) and both `claude plugin validate` runs passed. The gate tests alone: 126 of 128 pass, 2 skipped. The two hook copies are the same blob (a55b58f) with no byte past ASCII, and no line added since 9e06674 holds an em or en dash. The changed gate, run once, gives both new reasons, equal to the tests' and to README line 90 (`-ceq`, 04:19 local).
 
-## Unreleased: six forms the gate's reading missed, read as each shell does (Q83)
+## 0.5.0: six forms the gate's reading missed, read as each shell does (Q83)
 
 Base: main ef7c97d (PR 22 merged). The Supervisor's Q83: the six forms Q82 left in SECURITY.md's known limits, each with a failing test on main first, and, added to it, how Codex treats a hook it times out.
 
@@ -426,7 +439,7 @@ Base: main ef7c97d (PR 22 merged). The Supervisor's Q83: the six forms Q82 left 
     - Alone on this PC (Windows, Node 26.13.1, 21:27 local, alternating; scratch `q83/win24/ratios-out.txt`): 5 of 5 passed on aca1c5a's hook, at 2.3 to 2.7, and 5 of 5 on main's (blob 4d8ae7c), at 1.7 to 2.5. Each run exited 0.
     - The margin is thin in one way. The quarter run is only 7 to 21 ms past the fixed cost here, and 21 to 68 ms on CI's Windows Node 24, so the divisor is often `FLOOR`, and a slow stretch on the fixed-cost runs alone lifts the ratio. This is the test's first failure. The rule in LESSONS.md ("The WSL release check failed a growth test once") widens its margin past the fixed cost at a second.
 
-## Unreleased: a CR and an escape before a line end, read as each shell does (Q82)
+## 0.5.0: a CR and an escape before a line end, read as each shell does (Q82)
 
 Base: main 8167664 (PR 21 merged). The Supervisor's Q82: the top-level reading joined an escape before CR LF, which bash on Linux and pwsh read as escaping the CR (Bugbot on PR 21, in the Q79 section below).
 
@@ -446,7 +459,7 @@ Base: main 8167664 (PR 21 merged). The Supervisor's Q82: the top-level reading j
 - **The hook timeout, settled and fixed** (the Supervisor, after PR 22 opened: RS-H-q79-timeout, INFERRED since cg-0547). CONFIRMED in Claude Code 2.1.332 (scratch `q82/timeout/`): `run.ps1` runs one headless Haiku turn in a scratch repo with a bare local remote, the installed plugin off, and `wrapper.mjs` as the Bash and PowerShell hook at a 10 second timeout. The wrapper runs the PR head's gate (08e9084) on a synthetic turn that ends in the live call: the line, a lookup, then 8.4 MB of calls in the slowest shape with CR LF line ends, the last followed by a push in Q82's form, which only the split readings find (main's gate allows the same turn at 1 MB, the PR head denies it). Locally the gate denied at 6.4 MB in 10.65 s. In the run, a control push the gate denies in 0.1 s was denied; the other push left a `hook_cancelled` record (`timedOut: true`, `timeoutMs: 10000`, `durationMs: 10353`), then ran (`* [new branch] main -> main`; the bare remote's `refs/heads/main` was the repo's head). Cost 0.011 USD. **Fix, test first:** the gate stops reading 6 seconds after Node starts (`DEADLINE`; `inTime()` at each `walk` and every 65,536 steps of `tokenize`) and denies with `REASON_LATE`, which `notRun` knows. `LESSONS_GATE_DEADLINE_MS` lowers it, never raises it. Four new tests (an out-of-time edit and push in Claude Code, an out-of-time push and patch in Codex, a call denied for lack of time never ran, the deadline at least 3 seconds inside each hooks.json timeout) fail on 08e9084 and pass. On the fixed gate the same probe denied at 6,063 to 6,079 ms, 3 of 3 locally, and the same billed run denied both pushes and the remote stayed empty (cost 0.0054 USD). Where the deadline denies (`q82/time-turn.mjs`, best of 2): CR LF shape 2 MB passed in 4,849 ms, 2.5 and 3 MB denied at 6,075 and 6,069; LF 5 MB passed in 5,432, 6 MB denied at 6,069. Codex's handling of a timed-out hook was not tried; the deadline covers it the same way while Node starts within 4 seconds. **Mutants** (scratch `q82/timeout/mut-deadline.mjs`): 4 of 6 killed (no check in `walk`, an empty knob read as 0, `notRun` without `REASON_LATE`, running out of time letting the call through). Two survive, without the `tokenize` check and with the knob allowed to raise the deadline: each changes only a run past 6 seconds, which the tests don't make (PLAYBOOK "Writing a timing test" step 4: a budget is measured, not asserted).
 - **Known limits** (SECURITY.md; each CONFIRMED in its shell, and allowed by main's gate and this one): a here-doc tag holding a character such as `+`; `$'\n'` in a script for `bash -c`; U+FEFF before `#` in PowerShell; `` `n `` in a double-quoted `pwsh -Command`; one PowerShell word the gate can't place together with an in-word escape before CR LF in the same command, which no one pair reads right. `git` spelled with quotes or a line join (`g'i't push`) joins the list of what the gate can't see, as it reads a call only when its text holds `git`. The two CR entries Q79 listed are fixed.
 
-## Unreleased: the gate's reading of $( ) (Q79)
+## 0.5.0: the gate's reading of $( ) (Q79)
 
 Base: main 44770f5 (PR 20 merged). The Supervisor's cg-0214, widened by cg-0325 to how `close` reads any `$( )`.
 
@@ -470,7 +483,7 @@ Base: main 44770f5 (PR 20 merged). The Supervisor's cg-0214, widened by cg-0325 
   - **RS-T-commitheavy-wsl** (seen once, cause HYPOTHESIZED): the release check after round 2 failed "time: reading a commit-heavy turn grows linearly" under WSL (Node 18.19.1: 455 pass, 1 fail, 20 skipped). The check prints only the failing test's name, so that run's times are lost. Rerun under WSL from a copy on its own file system (scratch `q79/wsl-time.mjs`), 5 times on the new gate and 5 on main's, every run passed: ratios 2.6 to 3.5 on the new gate and 2.7 to 3.1 on main's, against the limit of 8. At full size the new gate took 353 to 378 ms and main's 301 to 311 ms. No recent CI run failed it; the first attempts of the two runs with a second attempt failed only on the macOS hook kill. The cause is likely the small margin: the quarter run is only about 85 ms past a fixed cost of about 110 ms, so one slow run of either can lift the ratio past 8. A second failure gets that margin widened, test first.
 - **Bugbot on PR 21** (Low): `close` doesn't join an escape before CR LF, while the top-level reading does. Checked in the shells (scratch `q79/crlf/`, `q79/crlf2/`, a stub git): WSL bash 5.2.21 and pwsh 7.7.0 read the escape as escaping the CR, so a `#` on the next line starts a comment, and Git Bash 5.3.15 joins the lines. `close` reads it as WSL bash and pwsh do, and in these cases the legacy reading ends the `$( )` where Git Bash does. No change: on 7 cases in a `$( )`, every one the new gate allows main allows too, and no shell runs its push. Two that main misses and WSL bash or pwsh run are now denied. A mutant whose `close` joins the lines lets both through again (scratch `q79/crlf/mutate.mjs`). The top-level reading, the same on main, joins: `echo a\`, CR LF, `#b'`, then `git push`, then `# '` runs its push in WSL bash and in pwsh, and both gates allow it (CONFIRMED, low). It is in SECURITY.md's known limits, and its fix joins **RS-A-q79-closegaps**: at the top, in PowerShell, read an escape before CR LF as escaping the CR, as `close` does; in bash, read it both ways, since Git Bash joins the lines and bash on Linux doesn't. Fixed in Q82 (above).
 
-## Unreleased: unreached, the reach of the lessons check's topic words (Q57)
+## 0.5.0: unreached, the reach of the lessons check's topic words (Q57)
 
 Base: main 7261818 (PR 18 merged; begun on its head 2165584, whose tree is the same). After lip-service's registry check (`src/registry.mjs`, `lookupPrints` and `topicWords`).
 
@@ -530,7 +543,7 @@ Base: main 7261818 (PR 18 merged; begun on its head 2165584, whose tree is the s
   - **RS-D-step1-powershell-sections** (INFERRED, low): `powershell` prints 5 sections, where `bash` and `hook` print 1 or 2, so a step that needs only line 459's rule gets those too. `archive` reaches only 459 but is an odd topic for step 1, and `pwsh` is broader. Kept as is.
   - **RS-D-step1-e2e-spelling** (INFERRED, nit): `e2e` finds only words that start with `e2e`. A lesson that writes "end-to-end" is not found by it. No lesson does today.
 
-## Unreleased: the lint hook (phase 4) and step 6
+## 0.5.0: the lint hook (phase 4) and step 6
 
 Base: 50a1f1e on main 1d3f303 (PR 16 merged).
 
@@ -594,7 +607,7 @@ Base: 50a1f1e on main 1d3f303 (PR 16 merged).
 - **Follow-up for the user:** the Codex live run of the lint hook (HYPOTHESIZED to work from the Codex docs, never run). It needs `lessons-learned-codex` installed from this checkout and the new PostToolUse hook trusted in `/hooks`. Held at weekly usage 97% (the Supervisor, 2026-11-24).
 - **Supervisor decision 2** (relayed under the user's instruction, 2026-11-24): the template's "The lessons check" now opens "Run it first in a session, before any other command, read-only ones included, with words for the task; then before each of these steps: ...". The section is 5,783 bytes, about 1,446 tokens of its 1,500 budget. This repo's own PLAYBOOK opening line differs (it lists this repo's own steps) and is left for the user.
 
-## Unreleased: a section's lessons from Status, and --section (Q40, Q41)
+## 0.5.0: a section's lessons from Status, and --section (Q40, Q41)
 
 Base: 4b98e11 (PR 15's head; PR 15 was open and CLEAN when this began, not merged). From lip-service's growth research, 2026-11-23.
 
@@ -644,7 +657,7 @@ Base: 4b98e11 (PR 15's head; PR 15 was open and CLEAN when this began, not merge
 - **Earlier, LESSONS.md was at 15,993 of its 16,000 token budget.** To make room, the Evidence of 5 promoted lessons was shortened (since restored, above) to a search of the file that holds it (for example the 0.2.1 session briefs, now a search of REVIEW.md). No rule or cause was changed.
 - **RS-A-hardpath** (INFERRED, read from code, found in round 1): the lookup's `--section` line and `problemsLine` name `dev/lessons.mjs`. A repo that moved the script, which the skill allows, sees the wrong path. This predates Q41, which adds one more such line. Left for a later release.
 
-## Unreleased: --leads and --pairs (phase 3)
+## 0.5.0: --leads and --pairs (phase 3)
 
 Base: 7d59289 (PR 14's head). Plan: `lessons-defense-plan.md` revision 5, items 3, 5 and 6. The claims it rests on were settled first, read only: the Deep Belt "after" text is committed now, and performance-factory's rule files are untracked. A recorded parallel owner wasn't found in performance-factory, so nothing is built on it.
 
@@ -702,7 +715,7 @@ Base: 7d59289 (PR 14's head). Plan: `lessons-defense-plan.md` revision 5, items 
   - Minor: the newline reset in the curly pass can't run, since `pastedOutput` passes one line at a time. Kept as a guard.
 - **Mutants after round 3:** 49 (scratch `p3/mutants.mjs`), each killed by the test written for it on 2026-11-24, `pairs-quadratic-words` included in this run.
 
-## Unreleased: the playbook template's steps 3, 5 and 6
+## 0.5.0: the playbook template's steps 3, 5 and 6
 
 Base: 1f95a46. The wording started from lip-service's draft: step 5 merges lessons that share a rule into one short step, and step 3 follows a step with its lessons' specifics.
 
