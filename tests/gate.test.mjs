@@ -1917,13 +1917,21 @@ function releaseScript(tag) {
   }
 }
 
-test('a repo with an earlier release\'s script still needs a lookup', (t) => {
+test('a repo with an earlier release\'s script still needs a lookup, and its record counts', (t) => {
   const found = RELEASES.map((tag) => [tag, releaseScript(tag)]).filter(([, text]) => text !== null);
   if (!found.length) return t.skip('no release tags in this clone');
   for (const [tag, text] of found) {
     const root = makeRepo({script: {text}});
     assert.equal(edit(root, (s) => s.newMessage().text(LINE)).reason, REASON_LOOKUP, `${tag}: a line alone`);
     assert.equal(edit(root, ready).deny, false, `${tag}: a lookup and a line`);
+    // Where the lookup doesn't name --checked, REASON_LOOKUP asks for the
+    // record as `--checked line`. A release answers it with its usage and exit
+    // 2, and the line may be lost to a thinking block. The record still counts.
+    const old = spawnSync(process.execPath, ['dev/lessons.mjs', '--checked', 'line'], {cwd: root, encoding: 'utf8'});
+    assert.equal(old.status, 2, `${tag}: answers --checked line with exit 2`);
+    const call = (s) => s.newMessage().thinking(LINE).use('toolu_old', 'Bash', {command: 'node dev/lessons.mjs --checked line'}).result('toolu_old', `Exit code 2\n${old.stdout}${old.stderr}`, true);
+    assert.equal(edit(root, (s) => call(s.lookup())).deny, false, `${tag}: a lookup and the record, the line only in thinking`);
+    assert.equal(edit(root, call).reason, REASON_LOOKUP, `${tag}: the record with no lookup`);
   }
 });
 
