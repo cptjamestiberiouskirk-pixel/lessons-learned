@@ -3,41 +3,41 @@
 
   # lessons-learned
 
-  **Repo-local lessons log, checklists, and guardrails so coding agents stop repeating the same mistakes.**
+  **A lessons-learned log and playbook for each repo, so coding agents stop repeating the same mistakes.**
 
   [![Tests](https://github.com/cptjamestiberiouskirk-pixel/lessons-learned/actions/workflows/tests.yml/badge.svg)](https://github.com/cptjamestiberiouskirk-pixel/lessons-learned/actions/workflows/tests.yml)
   [![Release](https://img.shields.io/github/v/release/cptjamestiberiouskirk-pixel/lessons-learned)](https://github.com/cptjamestiberiouskirk-pixel/lessons-learned/releases)
   [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
   [![Node.js >=22](https://img.shields.io/badge/node-%3E%3D22-339933.svg?logo=node.js&logoColor=white)](#requirements)
 
-  [How It Works](#how-it-works) | [Install and Setup](#install-and-setup) | [What Lives in the Repo](#what-lives-in-the-repo) | [CLI Reference](#cli-reference) | [Hooks and Guardrails](#hooks-and-guardrails) | [Security](#security) | [Development](#development)
+  [How It Works](#how-it-works) | [Install and Setup](#install-and-setup) | [What Lives in the Repo](#what-lives-in-the-repo) | [CLI Reference](#cli-reference) | [Hooks](#hooks) | [Security](#security) | [Development](#development)
 </div>
 
 ---
 
-Coding agents forget a project's mistakes between sessions, so the same bugs and workflow traps come back. `lessons-learned` is a plugin for Claude Code and Codex that adds a structured lessons log (`LESSONS.md`), a checklist playbook (`PLAYBOOK.md`), and a zero-dependency lookup and lint script (`dev/lessons.mjs`) directly into a repository.
+Coding agents forget a project's mistakes between sessions, so the same bugs come back. `lessons-learned` is a plugin for Claude Code and Codex that adds a lessons log (`LESSONS.md`), a playbook (`PLAYBOOK.md`), and a lookup script (`dev/lessons.mjs`) to a repo.
 
-Everything setup writes lives inside the repository itself. Once a repo is set up from one tool, every clone and every agent session can use the check, with or without the plugin installed.
+Everything setup writes stays inside the repo. Once a repo is set up, every clone and agent session can use the check, even without the plugin installed.
 
 ## How It Works
 
 ```mermaid
 flowchart LR
-  A["Agent Mistake / Review Finding"] --> B["LESSONS.md"]
+  A["Mistake or Review Finding"] --> B["LESSONS.md"]
   B -->|"Seen twice"| C["PLAYBOOK.md"]
   B --> D["dev/lessons.mjs"]
   C --> D
-  D --> E["Next Session Guardrail"]
+  D --> E["Next Session Check"]
 ```
 
-1. **Look up before acting:** Before each significant step, the agent runs `node dev/lessons.mjs <topic words>`, then records the rules that apply by the numbers the lookup prints (`node dev/lessons.mjs --checked`), which prints them back under a visible `Lessons checked:` line.
-2. **Log mistakes right away:** Any mistake, unexpected result, redo, or user correction gets a dated entry at the top of `LESSONS.md` with its root cause, rule going forward, and verifiable evidence.
-3. **Promote recurring patterns:** A lesson seen a second time becomes a concise checklist step in `PLAYBOOK.md`. Future lookups print that section's number so `node dev/lessons.mjs --section <number>` loads both the steps and their underlying lesson details.
-4. **Close only when enforced:** A lesson closes only when a test or automated tool enforces its entire rule.
+1. **Check lessons before working:** Before each edit, commit, or push, the agent runs `node dev/lessons.mjs <words>`, then records the rules that apply by the numbers the lookup prints (`node dev/lessons.mjs --checked`), which prints them back under a `Lessons checked:` line.
+2. **Log mistakes as they happen:** Any mistake, redo, or correction gets a dated entry at the top of `LESSONS.md` with what went wrong, why, the rule going forward, and evidence.
+3. **Promote a lesson seen twice:** When a mistake happens a second time, add it as a step in `PLAYBOOK.md`. Lookups show that section's number, and `node dev/lessons.mjs --section <number>` prints its steps and rules.
+4. **Close only when enforced:** A lesson closes only when a test or tool enforces its rule automatically.
 
 ## Install and Setup
 
-This repository is a plugin marketplace holding two copies of the plugin that share the exact same templates and hooks:
+This repo holds two copies of the plugin with the same templates and hooks:
 
 - **Claude Code:** [plugins/lessons-learned](plugins/lessons-learned/README.md)
 - **Codex:** [plugins/lessons-learned-codex](plugins/lessons-learned-codex/README.md)
@@ -69,22 +69,22 @@ In the ChatGPT desktop app, you can also open the Plugins directory and choose *
 
 ### What Setup Does
 
-Setup inspects the repository first (including existing gotchas files or older releases of `dev/lessons.mjs`), presents a file-by-file plan, and writes nothing until you approve it. It adds only what is missing, keeps the lessons files out of shipped packages and archives, and optionally offers a CI step or pre-commit hook running `node dev/lessons.mjs --doctor` if you ask for one.
+Setup inspects the repo first, shows what it plans to write, and waits for your approval. It adds only what is missing, marks the lessons files to stay out of releases and git archives, and can add a CI check or pre-commit hook running `node dev/lessons.mjs --doctor` if you want one.
 
 ### Requirements
 
-Node.js 22 or later for `dev/lessons.mjs`. The script imports only Node's built-in modules and installs zero npm packages. In a project that does not use Node.js, setup asks whether Node is acceptable for a dev-only script or which language to port it to.
+Node.js 22 or later for `dev/lessons.mjs`. The script imports only built-in Node modules and needs no npm packages. If a project does not use Node.js, setup asks whether Node is fine for a dev tool or what language to use instead.
 
 ## What Lives in the Repo
 
-| Path | Purpose | Shipped in User Releases? |
+| Path | Purpose | Shipped in releases? |
 |---|---|---|
 | `LESSONS.md` | Dated log of mistakes, root causes, rules going forward, evidence, and status (`open`, `promoted`, `closed`). | Excluded |
 | `PLAYBOOK.md` | Recurring checklists: "The lessons check", "Checking your work", and sections promoted from `LESSONS.md`. | Excluded |
 | `dev/lessons.mjs` | Read-only topic lookup, section reader, format validator, stale-evidence checker, and rule linter. | Excluded |
-| `CLAUDE.md` / `AGENTS.md` / `GEMINI.md` | One entry-point line pointing every agent session at "The lessons check" in `PLAYBOOK.md`. | Repo-dependent |
+| `CLAUDE.md` / `AGENTS.md` / `GEMINI.md` | One line pointing sessions at "The lessons check" in `PLAYBOOK.md`. | Repo-dependent |
 
-Setup adds exclusions to `.gitattributes` (`export-ignore`), `package.json` `files`, `.npmignore`, or your build include list so development logs stay out of published artifacts.
+Setup adds exclusions to `.gitattributes` (`export-ignore`), `package.json` `files`, `.npmignore`, or your build include list so development logs stay out of published packages and release archives.
 
 ## CLI Reference
 
@@ -100,7 +100,7 @@ Setup adds exclusions to `.gitattributes` (`export-ignore`), `package.json` `fil
 | `node dev/lessons.mjs --lint` | Checks rules, steps, and rule files for missing paths or flags, machine-local evidence, unsettled labels, prompt-injection patterns, heading order, and token budgets. |
 | `node dev/lessons.mjs --doctor` | Runs `--lint` and prints a health and token-budget summary for CI and pre-commit checks. Exits `1` on errors only. |
 | `node dev/lessons.mjs --leads` | Adds word-overlap leads (`dup-rule`, `second-sighting`, `promoted-drift`, `quoted-tool-output`, `unlabeled-claim`). |
-| `node dev/lessons.mjs --pairs` | Lists candidate rule and step pairs that share a topic and carry opposing cues for human review. |
+| `node dev/lessons.mjs --pairs` | Lists rules and steps on the same topic that seem in tension, for review. |
 
 Add `--all` to include silenced lint findings (`<!-- lint-ignore <rule>: <reason> -->`), or `--json` for structured CI output.
 
@@ -141,12 +141,12 @@ Lessons checked:
 
 </details>
 
-## Hooks and Guardrails
+## Hooks
 
-When the plugin is installed (and once hooks are trusted via `/hooks` or Settings > Hooks in Codex), two read-only hooks help keep sessions honest in any repo whose `PLAYBOOK.md` has `## The lessons check`:
+When the plugin is installed (and hooks are trusted in `/hooks` or Settings > Hooks in Codex), two hooks run in repos whose `PLAYBOOK.md` has `## The lessons check`:
 
-- **The lessons gate (`hooks/lessons-gate.mjs`):** Runs before file edits and before shell commands containing `git commit` or `git push`. It denies the call until the current turn has a visible `Lessons checked:` line after the last commit or push (plus a `node dev/lessons.mjs <words>` lookup when the repo holds a recognized script release, and there a record made with `node dev/lessons.mjs --checked` counts as the line).
-- **The lint hook (`hooks/lessons-lint.mjs`):** Runs after edits to `LESSONS.md`, `PLAYBOOK.md`, or configured rule files using the plugin's own bundled copy of `lessons.mjs`. It reports up to 9 findings (plus `second-sighting` and `dup-rule` overlap leads when adding a new lesson) without blocking the edit.
+- **The lessons gate (`hooks/lessons-gate.mjs`):** Runs before file edits and before `git commit` or `git push`. It denies the call until the turn has a visible `Lessons checked:` line after the last commit or push. In the session's own repo, when its script is a version the plugin knows, it also asks for a `node dev/lessons.mjs <words>` lookup, and there a record made with `node dev/lessons.mjs --checked` counts as the line.
+- **The lint hook (`hooks/lessons-lint.mjs`):** Runs after edits to `LESSONS.md`, `PLAYBOOK.md`, or configured rule files. It reports up to 9 lint findings (and leads on duplicate rules or second sightings) without blocking the edit.
 
 <details>
 <summary><strong>Hook scope, opt-out, and known limits</strong></summary>
@@ -157,10 +157,10 @@ When the plugin is installed (and once hooks are trusted via `/hooks` or Setting
 
 </details>
 
-## Works Alongside Other Agent Tools
+## Other tools
 
-- **[Trailmark](https://github.com/cptjamestiberiouskirk-pixel/trailmark):** Trailmark stores bounded session handoffs outside the repo, while `lessons-learned` stores durable project rules inside `LESSONS.md` and `PLAYBOOK.md`. They write to different places and complement each other. A handoff can reference a lesson as `LESSONS.md "<title>"` without copying its rule text.
-- **[Elephant-Goldfish Model](https://github.com/google/elephant-goldfish-model):** Writes design specs under `docs/designs/` and runs stateless review passes. A finding that keeps coming back across design or code reviews is a strong candidate for a lesson entry.
+- **[Trailmark](https://github.com/cptjamestiberiouskirk-pixel/trailmark):** Trailmark keeps session handoffs outside the repo, while `lessons-learned` keeps project rules in `LESSONS.md` and `PLAYBOOK.md`. They write to different places and do different jobs. A handoff can name a lesson as `LESSONS.md "<title>"` without repeating the rule.
+- **[Elephant-Goldfish Model](https://github.com/google/elephant-goldfish-model):** Writes design specs under `docs/designs/` and review reports. A finding that keeps coming back in its reviews is a good candidate for a lesson.
 
 ## Security
 
