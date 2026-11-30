@@ -5,7 +5,7 @@
 ## Shared Files Check
 
 - [ ] If `templates/lessons.mjs` changed, both plugin copies, `dev/lessons.mjs`, both `SKILL.md` fingerprints, and `FINGERPRINT` in both `lessons-gate.mjs` copies are updated.
-- [ ] Shared files (`LICENSE`, `templates/*`, `hooks/*`) and the Codex `plugin.json` pair remain byte-for-byte identical.
+- [ ] Shared files (`LICENSE`, `templates/*`, `hooks/*.mjs`) and the Codex `plugin.json` pair remain byte-for-byte identical.
 - [ ] Documentation and skill edits use plain prose with short sentences and no em or en dashes.
 - [ ] User-visible changes are noted in `CHANGELOG.md` if applicable.
 

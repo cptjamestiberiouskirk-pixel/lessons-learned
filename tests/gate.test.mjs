@@ -1899,7 +1899,7 @@ test('a fingerprint mismatch drops the lookup and changes the reason; line endin
 
 // Each release's script, from its tag. A clone without the tags (CI checks out
 // one commit) has none, and the tests that need them skip.
-const RELEASES = ['v0.2.0', 'v0.2.1', 'v0.3.0', 'v0.3.1', 'v0.4.0'];
+const RELEASES = ['v0.2.0', 'v0.2.1', 'v0.3.0', 'v0.3.1', 'v0.4.0', 'v0.5.0'];
 // The release tags in this clone (vX.Y.Z), or none where git can't list them.
 function releaseTags() {
   try {
@@ -1924,9 +1924,11 @@ test('a repo with an earlier release\'s script still needs a lookup, and its rec
     const root = makeRepo({script: {text}});
     assert.equal(edit(root, (s) => s.newMessage().text(LINE)).reason, REASON_LOOKUP, `${tag}: a line alone`);
     assert.equal(edit(root, ready).deny, false, `${tag}: a lookup and a line`);
-    // Where the lookup doesn't name --checked, REASON_LOOKUP asks for the
-    // record as `--checked line`. A release answers it with its usage and exit
-    // 2, and the line may be lost to a thinking block. The record still counts.
+    // Where the lookup doesn't name --checked, as before v0.5.0, REASON_LOOKUP
+    // asks for the record as `--checked line`. The releases before v0.5.0
+    // answer it with their usage and exit 2, and v0.5.0 with an error about its
+    // argument and exit 2. The line may be lost to a thinking block. The record
+    // still counts.
     const old = spawnSync(process.execPath, ['dev/lessons.mjs', '--checked', 'line'], {cwd: root, encoding: 'utf8'});
     assert.equal(old.status, 2, `${tag}: answers --checked line with exit 2`);
     const call = (s) => s.newMessage().thinking(LINE).use('toolu_old', 'Bash', {command: 'node dev/lessons.mjs --checked line'}).result('toolu_old', `Exit code 2\n${old.stdout}${old.stderr}`, true);
