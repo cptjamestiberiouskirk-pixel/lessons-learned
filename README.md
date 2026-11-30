@@ -30,7 +30,7 @@ flowchart LR
   D --> E["Next Session Check"]
 ```
 
-1. **Check lessons before working:** Before each edit, commit, or push, the agent runs `node dev/lessons.mjs <words>` and prints a `Lessons checked:` line naming the rules that apply.
+1. **Check lessons before working:** Before each edit, commit, or push, the agent runs `node dev/lessons.mjs <words>`, then records the rules that apply by the numbers the lookup prints (`node dev/lessons.mjs --checked`), which prints them back under a `Lessons checked:` line.
 2. **Log mistakes as they happen:** Any mistake, redo, or correction gets a dated entry at the top of `LESSONS.md` with what went wrong, why, the rule going forward, and evidence.
 3. **Promote a lesson seen twice:** When a mistake happens a second time, add it as a step in `PLAYBOOK.md`. Lookups show that section's number, and `node dev/lessons.mjs --section <number>` prints its steps and rules.
 4. **Close only when enforced:** A lesson closes only when a test or tool enforces its rule automatically.
@@ -94,6 +94,7 @@ Setup adds exclusions to `.gitattributes` (`export-ignore`), `package.json` `fil
 |---|---|
 | `node dev/lessons.mjs <words>` | Finds open lessons and promoted `PLAYBOOK.md` sections matching two to four topic prefixes. |
 | `node dev/lessons.mjs --section <number>` | Prints a `PLAYBOOK.md` section's steps and the rules of lessons promoted to it, using the safe numeric index from a lookup. |
+| `node dev/lessons.mjs --checked section <number> lesson <number>` | Records the lessons checked by the numbers a lookup prints, or `--checked none`. Prints each one's name once under a `Lessons checked:` line, at most 50 and then a count, and exits `1` when a number names nothing. |
 | `node dev/lessons.mjs --check` | Validates field order, dates, statuses, hidden characters, and `PLAYBOOK.md` section links. Exits `1` on any problem. |
 | `node dev/lessons.mjs --stale` | Lists open and promoted lessons whose `Evidence` names a missing file or missing quoted line as leads to review. |
 | `node dev/lessons.mjs --lint` | Checks rules, steps, and rule files for missing paths or flags, machine-local evidence, unsettled labels, prompt-injection patterns, heading order, and token budgets. |
@@ -117,19 +118,25 @@ An entry in `LESSONS.md`:
 - Status: open
 ```
 
-Before a step, the agent runs a topic lookup and records what applied:
+Before a step, the agent runs a topic lookup:
 
 ```text
 $ node dev/lessons.mjs save test
-2026-11-15 "A test read the save once, right after a toast, and saw old values"
-    a test that checks state through the save polls it after the event, and does not read it once.
 PLAYBOOK "Changing saved state": follow its steps (2 matching lessons), section 3
+lesson 3: 2026-11-15 "A test read the save once, right after a toast, and saw old values"
+    a test that checks state through the save polls it after the event, and does not read it once.
 -- node dev/lessons.mjs --section <number> prints a section's steps and its lessons' rules: give the section's number, never its name
+-- record the ones that apply by number, never by name: node dev/lessons.mjs --checked section <number> lesson <number>, or --checked none
 -- 3 shown; 3 lessons: 1 open, 2 promoted, 0 closed
 ```
 
+Then it records the ones that apply, by number:
+
 ```text
-Lessons checked: "A test read the save once, right after a toast, and saw old values"; PLAYBOOK "Changing saved state"
+$ node dev/lessons.mjs --checked lesson 3 section 3
+Lessons checked:
+  lesson 3: 2026-11-15 "A test read the save once, right after a toast, and saw old values"
+  section 3: PLAYBOOK "Changing saved state"
 ```
 
 </details>
@@ -138,7 +145,7 @@ Lessons checked: "A test read the save once, right after a toast, and saw old va
 
 When the plugin is installed (and hooks are trusted in `/hooks` or Settings > Hooks in Codex), two hooks run in repos whose `PLAYBOOK.md` has `## The lessons check`:
 
-- **The lessons gate (`hooks/lessons-gate.mjs`):** Runs before file edits and before `git commit` or `git push`. It denies the call until the turn has a visible `Lessons checked:` line after the last commit or push (and a `node dev/lessons.mjs <words>` lookup when the repo has the script).
+- **The lessons gate (`hooks/lessons-gate.mjs`):** Runs before file edits and before `git commit` or `git push`. It denies the call until the turn has a visible `Lessons checked:` line after the last commit or push. In the session's own repo, when its script is a version the plugin knows, it also asks for a `node dev/lessons.mjs <words>` lookup, and there a record made with `node dev/lessons.mjs --checked` counts as the line.
 - **The lint hook (`hooks/lessons-lint.mjs`):** Runs after edits to `LESSONS.md`, `PLAYBOOK.md`, or configured rule files. It reports up to 9 lint findings (and leads on duplicate rules or second sightings) without blocking the edit.
 
 <details>

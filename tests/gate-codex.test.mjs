@@ -20,8 +20,8 @@ const GATE = process.env.LESSONS_GATE_SCRIPT || join(PLUGIN, 'hooks/lessons-gate
 const TEMPLATE = readFileSync(join(PLUGIN, 'templates/lessons.mjs'), 'utf8');
 const PLAYBOOK = readFileSync(join(PLUGIN, 'templates/PLAYBOOK.md'), 'utf8');
 const OFF = ' To turn this check off: LESSONS_GATE=off (see the lessons-learned README).';
-const REASON_LOOKUP = "Lessons check (PLAYBOOK.md, 'The lessons check'): run `node dev/lessons.mjs <2-4 topic words>` from the repo's top folder and let it finish. Then, just before the call, write a short `Lessons checked:` line alone as your reply's text (a line in thinking or a quoted mention doesn't count), and retry. A new turn (any new message to you but a background task's notice) uses both up, and so does any command with a `git commit` or `git push` in it, even one that fails or never reaches it. If this deny comes back, do both again as above. If it still comes back, check that the lookup finished before the call started and ran from the repo's top folder, with any `cd` there giving the path as its first argument (not a variable or `$(...)`), and that your reply's text starts with exactly `Lessons checked:`." + OFF;
-const REASON_LINE = "Lessons check (PLAYBOOK.md, 'The lessons check'): just before the call, write a short `Lessons checked:` line naming the lessons that apply, alone as your reply's text (a line in thinking or a quoted mention doesn't count), and retry. A new turn (any new message to you but a background task's notice) uses the line up, and so does any command with a `git commit` or `git push` in it, even one that fails or never reaches it. If this deny comes back, write the line again as above, starting it with exactly `Lessons checked:`." + OFF;
+const REASON_LOOKUP = "Lessons check (PLAYBOOK.md, 'The lessons check'): run `node dev/lessons.mjs <2-4 topic words>` from the repo's top folder and let it finish. Then, from the same folder, record the lessons that apply by the numbers it printed: `node dev/lessons.mjs --checked section <number> lesson <number>`, or `node dev/lessons.mjs --checked none`. Where its output doesn't name `--checked` (an older dev/lessons.mjs, which doesn't know the record), also write a short `Lessons checked:` line naming the lessons that apply, as your reply's text, and run the record as `node dev/lessons.mjs --checked line`. That script prints its usage for it, but the gate reads the record's command, not its output, so the record counts. Then retry. A new turn (any new message to you but a background task's notice) uses both up, and so does any command with a `git commit` or `git push` in it, even one that fails or never reaches it. If this deny comes back, do both again as above. If it still comes back, check that both finished before the call started and ran from the repo's top folder, with any `cd` there giving the path as its first argument (not a variable or `$(...)`)." + OFF;
+const REASON_LINE = "Lessons check (PLAYBOOK.md, 'The lessons check'): write a short `Lessons checked:` line naming the lessons that apply, as your reply's text, and retry. A line in thinking or a quoted mention doesn't count. Here a `node dev/lessons.mjs --checked` record doesn't count either: the call is in a repo other than the session's, or that repo's dev/lessons.mjs isn't this plugin's. A new turn (any new message to you but a background task's notice) uses the line up, and so does any command with a `git commit` or `git push` in it, even one that fails or never reaches it. If this deny comes back, write the line again, starting it with exactly `Lessons checked:`." + OFF;
 const REASON_LATE = "Lessons check (PLAYBOOK.md, 'The lessons check'): the gate ran out of time before it could read this turn up to the call, so it denies the call rather than let it through unread. Retry it in the next turn. If this deny keeps coming back, tell the user that the gate runs out of time in this session." + OFF;
 const LINE = 'Lessons checked: none apply';
 const LOOKUP = 'node dev/lessons.mjs hook test';
@@ -255,6 +255,22 @@ test('codex: a lookup that ran earlier counts, and one in the current command be
   assert.equal(command(root, `git commit -m x; ${LOOKUP}`, (r) => r.say(LINE)).deny, true, 'a lookup after it');
   assert.equal(command(root, 'git status', () => {}).deny, false, 'not a commit or push');
   assert.equal(command(makeRepo({check: false}), 'git push', () => {}).deny, false, 'a repo without the check');
+});
+
+// Q121: a `node dev/lessons.mjs --checked` command that ran counts as the
+// line, as in Claude Code (tests/gate.test.mjs, "a --checked record").
+test('codex: a --checked record that ran counts as the line, and is never a lookup', () => {
+  const root = makeRepo();
+  const record = 'node dev/lessons.mjs --checked none';
+  const out = {output: 'Lessons checked: none apply'};
+  assert.equal(patch(root, (r) => r.lookup().ran(record, out)).deny, false, 'a lookup, then the record');
+  assert.equal(patch(root, (r) => r.ran(record, out)).reason, REASON_LOOKUP, 'a record with no lookup');
+  assert.equal(patch(root, (r) => r.say(LINE).ran(record, out)).reason, REASON_LOOKUP, 'a record is not a lookup');
+  assert.equal(patch(root, (r) => r.lookup().ran(record, {...out, status: 'declined'})).reason, REASON_LOOKUP, 'a record that never ran');
+  assert.equal(command(root, `${record}; git commit -m x`, (r) => r.lookup()).deny, false, 'a record before the commit');
+  assert.equal(command(root, `git commit -m x; ${record}`, (r) => r.lookup()).reason, REASON_LOOKUP, 'a record after it');
+  assert.equal(patch(root, (r) => r.lookup().ran(record, out).ran('git commit -m x')).reason, REASON_LOOKUP, 'a commit used it up');
+  assert.equal(patch(makeRepo({script: 'other'}), (r) => r.lookup().ran(record, out)).reason, REASON_LINE, "not this plugin's script");
 });
 
 // Q83: the hook read a call only when its text held "git" (tests/gate.test.mjs,

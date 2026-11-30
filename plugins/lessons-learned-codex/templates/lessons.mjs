@@ -15,9 +15,18 @@
 //                                    fields (not Status) that starts with one of
 //                                    the words, case ignored ("save" finds "saved"),
 //                                    with their rules; promoted ones as a pointer
-//                                    to their section; closed ones not at all
+//                                    to their section; closed ones not at all.
+//                                    Each open lesson shows its number
 //   node dev/lessons.mjs --section <number> a PLAYBOOK section's steps, and the
 //                                    rules of the lessons whose Status names it
+//   node dev/lessons.mjs --checked section <number>... lesson <number>...
+//                                    the record of the lessons checked: prints
+//                                    each section and lesson the numbers name,
+//                                    once, as the lookup numbered them, under a
+//                                    "Lessons checked:" line, at most 50 and
+//                                    then a count; exit 1 if a number names
+//                                    none. --checked none prints that none
+//                                    apply
 //   node dev/lessons.mjs             counts and this usage only
 //   node dev/lessons.mjs --all       every lesson with its status and rule
 //   node dev/lessons.mjs --check     checks the format; exit 1 if anything is wrong
@@ -77,7 +86,8 @@ import {fileURLToPath} from 'node:url';
 
 export const VERSION = '0.4.0';
 export const USAGE =
-  'usage: node dev/lessons.mjs [--dir <folder>] [--check | --all | --stale | --lint [--leads] [--all] [--json] | --doctor [--leads] [--all] [--json] | --leads | --pairs [--json] | --section <number> | <word>...]';
+  'usage: node dev/lessons.mjs [--dir <folder>] [--check | --all | --stale | --lint [--leads] [--all] [--json] | --doctor [--leads] [--all] [--json] | --leads | --pairs [--json] | --section <number> | --checked none | --checked [section <number>...] [lesson <number>...] | <word>...]';
+export const CHECKED_FORM = '--checked takes none alone, or section and lesson, each followed by the numbers a lookup printed: --checked section 3 lesson 12';
 export const FIELDS = ['What went wrong', 'Why', 'Rule going forward', 'Evidence', 'Status'];
 const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_LINE = 2000; // characters of one printed line
@@ -658,11 +668,17 @@ export function lookupReport(log, words) {
   // a section's name, which is repo text, in a shell command.
   const numbers = new Map([...log.sections.keys()].map((name, i) => [name, i + 1]));
   const pointer = ({section, n}) => `PLAYBOOK "${section}": follow its steps (${n} matching lesson${n > 1 ? 's' : ''})${numbers.has(section) ? `, section ${numbers.get(section)}` : ', not a section of PLAYBOOK.md: run node dev/lessons.mjs --check'}`;
-  const items = found.map((it) => (it.entry ? `${it.entry.key}\n    ${it.entry.fields['Rule going forward'] || ''}` : pointer(it)));
+  // A lesson's number is printed for --checked, for the same reason. It comes
+  // first, before the title, as --checked prints it, so no title can come
+  // before it or push it past the line's cut. A title can still hold other
+  // numbers, such as `", lesson 1`.
+  const lessonNumbers = lessonNumbering(log);
+  const items = found.map((it) => (it.entry ? `lesson ${lessonNumbers.get(it.entry)}: ${it.entry.key}\n    ${it.entry.fields['Rule going forward'] || ''}` : pointer(it)));
   const pointers = found.filter((it) => !it.entry);
   const lines = items.slice(0, MAX_SHOWN);
   if (items.length > MAX_SHOWN) lines.push(`... and ${items.length - MAX_SHOWN} more, not printed: use more specific words`);
   if (pointers.length) lines.push('-- node dev/lessons.mjs --section <number> prints a section\'s steps and its lessons\' rules: give the section\'s number, never its name');
+  lines.push('-- record the ones that apply by number, never by name: node dev/lessons.mjs --checked section <number> lesson <number>, or --checked none');
   lines.push(`-- ${shown} shown; ${log.totals}`);
   // Every session pays to read a lookup, so one past its budget says so.
   const size = tokens(lines.join('\n'));
@@ -722,6 +738,66 @@ export function sectionReport(log, name) {
   const budget = log.settings.budget.section;
   if (size > budget) lines.push(`-- size-budget: this section and its lessons' rules are about ${size} tokens, over the section budget of ${budget}: split the section, or close lessons a test or tool now enforces in full`);
   return {ok: true, lines};
+}
+
+// Each lesson's number, counted from 1 at the oldest entry, so a new lesson,
+// which goes at the top of LESSONS.md, changes no other lesson's number.
+function lessonNumbering(log) {
+  return new Map(log.entries.map((e, i) => [e, log.entries.length - i]));
+}
+
+// --checked: the record of the lessons checked, "The lessons check" step 2.
+// Its values are `none` alone, or `section` and `lesson`, each followed by
+// numbers as a lookup prints them. A session gives numbers, never a title or
+// a section's name: those are repo text, and a shell runs a $(...) or
+// backtick in them before node starts. The lessons gate reads the command
+// itself, so the record counts as the session's "Lessons checked:" line
+// wherever the gate asks for a lookup. Returns the numbers as {kind, n}, none
+// for `none`, or null when the values are not of that form.
+export function checkedRefs(words) {
+  if (words.length === 1 && words[0] === 'none') return [];
+  const refs = [];
+  let kind = null;
+  let count = 0;
+  for (const w of words) {
+    if (w === 'section' || w === 'lesson') {
+      if (kind && !count) return null;
+      kind = w;
+      count = 0;
+    } else if (kind && /^[0-9]{1,9}$/.test(w)) {
+      refs.push({kind, n: Number(w)});
+      count++;
+    } else return null;
+  }
+  return kind && count ? refs : null;
+}
+
+// The record's lines: each section and lesson the numbers name, once, in the
+// order first given, under a "Lessons checked:" line, for the user to read.
+// At most MAX_SHOWN are printed, and the rest are counted, as a lookup's are.
+// Returns {lines, code}, with code 1 when a number names nothing, printed or
+// not.
+export function checkedReport(log, refs) {
+  if (!refs.length) return {code: 0, lines: ['Lessons checked: none apply']};
+  const sections = [...log.sections.values()];
+  const entries = log.entries;
+  const lines = ['Lessons checked:'];
+  const seen = new Set();
+  let code = 0;
+  let rest = 0; // numbers past the cap
+  let restBad = 0; // of those, the ones that name nothing
+  // The filter drops a number given again, so each is printed once.
+  for (const {kind, n} of refs.filter(({kind, n}) => !seen.has(`${kind} ${n}`) && seen.add(`${kind} ${n}`))) {
+    const named = kind === 'section' ? (n >= 1 && n <= sections.length ? sections[n - 1] : null) : (n >= 1 && n <= entries.length ? entries[entries.length - n] : null);
+    if (!named) code = 1;
+    if (lines.length > MAX_SHOWN) {
+      rest++;
+      if (!named) restBad++;
+    } else if (kind === 'section') lines.push(named ? `  section ${n}: PLAYBOOK "${named.label}"` : `  section ${n}: no section ${n} in PLAYBOOK.md, which has ${sections.length}`);
+    else lines.push(named ? `  lesson ${n}: ${named.date} "${named.label}"` : `  lesson ${n}: no lesson ${n} in LESSONS.md, which has ${entries.length}`);
+  }
+  if (rest) lines.push(`  ... and ${rest} more, not printed${restBad ? `, ${restBad} of them naming no section or lesson` : ''}`);
+  return {code, lines};
 }
 
 // The line every mode but --check ends with when the log has format problems.
@@ -1508,7 +1584,7 @@ const WEAK_SHARED = 4;
 // left unchanged are not a pair. A test keeps this list the same as the
 // template's steps.
 export const SHIPPED_STEPS = new Set([
-  '571da1f9351a8b54', '382527a74578856c', 'eb67b4a4326bbfbc', '74058ac1afb648eb', '38dd8e6d512dcef7', '6762c6796d9085c1',
+  '571da1f9351a8b54', '787b7219285e39ac', 'a8fefcdd757c9340', '74058ac1afb648eb', '38dd8e6d512dcef7', '6762c6796d9085c1',
   '593310ba476f9a3c', '1723d7cd773a3a79', '777077b20da876e2', 'bf077e03e5a79af5', '98fe0333a5b322b7',
 ]);
 export const stepKey = (text) => createHash('sha256').update(text.replace(/\s+/g, ' ').trim()).digest('hex').slice(0, 16);
@@ -1898,11 +1974,16 @@ function parseArgs(args) {
   let all = false; // --all after --lint or --doctor
   let json = false;
   let leads = false;
+  let checked = false;
   let section = null;
   const words = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
-    if (a === '--section') {
+    if (a === '--checked') {
+      // Its values are the words, wherever they are.
+      if (checked || (mode !== 'counts' && mode !== 'words')) return null;
+      checked = true;
+    } else if (a === '--section') {
       if (mode !== 'counts' || words.length || args[i + 1] === undefined || args[i + 1].startsWith('-') || !args[i + 1].trim()) return null;
       mode = 'section';
       section = args[++i].trim();
@@ -1936,6 +2017,10 @@ function parseArgs(args) {
       words.push(a.toLowerCase());
     }
   }
+  if (checked) {
+    if (mode !== 'words') return null;
+    mode = 'checked';
+  }
   // --leads alone is --lint --leads, and so is --all --leads.
   if (leads && mode === 'counts') mode = 'lint';
   else if (leads && mode === 'all') {
@@ -1955,6 +2040,12 @@ function main() {
     return;
   }
   const {dir, mode, words, all, json, leads, section} = parsed;
+  const refs = mode === 'checked' ? checkedRefs(words) : null;
+  if (mode === 'checked' && !refs) {
+    say(CHECKED_FORM);
+    process.exitCode = 2;
+    return;
+  }
   const log = loadLog(dir);
   if (log.error) {
     if (json) console.log(JSON.stringify({version: VERSION, error: show(log.error)}));
@@ -1987,6 +2078,14 @@ function main() {
     const end = problemsLine(log);
     if (end) say(end);
     process.exitCode = ok ? 0 : 1;
+    return;
+  }
+  if (mode === 'checked') {
+    const {lines, code} = checkedReport(log, refs);
+    lines.forEach((l) => say(l));
+    const end = problemsLine(log);
+    if (end) say(end);
+    process.exitCode = code;
     return;
   }
   const lines = mode === 'counts' ? countsReport(log) : mode === 'all' ? allReport(log) : mode === 'stale' ? staleReport(log) : lookupReport(log, words);

@@ -222,7 +222,7 @@ test('a log of 80,000 entries is checked in linear time (the duplicate check is 
 
 test('a lookup and --all print 50 lessons, and name how many more there are past that', () => {
   const log = (n) => LESSONS + Array.from({length: n}, (_, i) => entry(`Flood ${i}`, 'a rule')).join('');
-  const printed = (out) => out.split('\n').filter((l) => /^2026-01-01 "Flood/.test(l) || /^\[open\] 2026-01-01 "Flood/.test(l)).length;
+  const printed = (out) => out.split('\n').filter((l) => /^lesson \d+: 2026-01-01 "Flood/.test(l) || /^\[open\] 2026-01-01 "Flood/.test(l)).length;
   for (const args of [['flood'], ['--all']]) {
     const fifty = run(withFiles({lessons: log(50)}), args).out;
     assert.equal(printed(fifty), 50, fifty);

@@ -2,10 +2,11 @@
 // lessons-gate.mjs from the lessons-learned plugin: a PreToolUse hook for
 // Claude Code and for Codex (the same file in both copies). In a repo whose
 // PLAYBOOK.md has "## The lessons check", it denies an edit, a git commit or a
-// git push until the session has written a visible "Lessons checked:" line in
-// this turn, after its last commit or push to that repo, and, where the
-// session's own repo has this plugin's dev/lessons.mjs, has run a lookup with
-// it.
+// git push until, in this turn and after its last commit or push to that repo,
+// the session has run a lookup and recorded the lessons checked, both with its
+// own repo's dev/lessons.mjs where that is this plugin's script. Elsewhere it
+// asks for a visible "Lessons checked:" line in the reply's text, which counts
+// as the record in the session's own repo too.
 //
 // A nudge, not a security boundary: shell writes and other tools get past it.
 // It reads the target repo's PLAYBOOK.md, its dev/lessons.mjs (for the hash)
@@ -24,11 +25,13 @@ import {createHash} from 'node:crypto';
 
 // The fingerprint of this release's templates/lessons.mjs, as the setup skill
 // computes it (sha256 of the text with CRLF made LF). A test keeps it equal.
-const FINGERPRINT = '24884e95499ad2e54735c16fb81bc027508ab69776cf854d8aa4c00cfd59b90f';
+const FINGERPRINT = '33761f01dc2d30a8b364f1c1de092b3b97153d890be48e92835f3a3194661130';
 // The fingerprints of the released scripts, from each release tag's
 // templates/lessons.mjs. Each takes `node dev/lessons.mjs <word>...` as a
-// lookup, so a repo set up by an older release still needs one. Any other
-// script is a mismatch: it may not be a lookup at all.
+// lookup, so a repo set up by an older release still needs one. None knows
+// --checked and each prints its usage for it, but the gate reads the
+// command, not its output, so the record counts there too. Any other script
+// is a mismatch: it may not be a lookup at all.
 const RELEASED = new Set([
   'e6b41bf9d1ddda284178590e08a7abcdf6c5b0d7877f05b2b7290f3dc9ffa130', // v0.2.0
   'ec55848c3c07540568dd52be8e0a2cba47408f153490ae7976b9cd591333e455', // v0.2.1
@@ -68,19 +71,22 @@ const HEADING = '## The lessons check';
 // Fixed text, so nothing from the repo reaches the agent through the hook.
 const DENY_MARK = 'Lessons check (PLAYBOOK.md';
 const OFF = ' To turn this check off: LESSONS_GATE=off (see the lessons-learned README).';
-const REASON_LOOKUP = `${DENY_MARK}, 'The lessons check'): run \`node dev/lessons.mjs <2-4 topic words>\` from the repo's top folder and let it finish. Then, just before the call, write a short \`Lessons checked:\` line alone as your reply's text (a line in thinking or a quoted mention doesn't count), and retry. A new turn (any new message to you but a background task's notice) uses both up, and so does any command with a \`git commit\` or \`git push\` in it, even one that fails or never reaches it. If this deny comes back, do both again as above. If it still comes back, check that the lookup finished before the call started and ran from the repo's top folder, with any \`cd\` there giving the path as its first argument (not a variable or \`$(...)\`), and that your reply's text starts with exactly \`Lessons checked:\`.${OFF}`;
-const REASON_LINE = `${DENY_MARK}, 'The lessons check'): just before the call, write a short \`Lessons checked:\` line naming the lessons that apply, alone as your reply's text (a line in thinking or a quoted mention doesn't count), and retry. A new turn (any new message to you but a background task's notice) uses the line up, and so does any command with a \`git commit\` or \`git push\` in it, even one that fails or never reaches it. If this deny comes back, write the line again as above, starting it with exactly \`Lessons checked:\`.${OFF}`;
+const REASON_LOOKUP = `${DENY_MARK}, 'The lessons check'): run \`node dev/lessons.mjs <2-4 topic words>\` from the repo's top folder and let it finish. Then, from the same folder, record the lessons that apply by the numbers it printed: \`node dev/lessons.mjs --checked section <number> lesson <number>\`, or \`node dev/lessons.mjs --checked none\`. Where its output doesn't name \`--checked\` (an older dev/lessons.mjs, which doesn't know the record), also write a short \`Lessons checked:\` line naming the lessons that apply, as your reply's text, and run the record as \`node dev/lessons.mjs --checked line\`. That script prints its usage for it, but the gate reads the record's command, not its output, so the record counts. Then retry. A new turn (any new message to you but a background task's notice) uses both up, and so does any command with a \`git commit\` or \`git push\` in it, even one that fails or never reaches it. If this deny comes back, do both again as above. If it still comes back, check that both finished before the call started and ran from the repo's top folder, with any \`cd\` there giving the path as its first argument (not a variable or \`$(...)\`).${OFF}`;
+const REASON_LINE = `${DENY_MARK}, 'The lessons check'): write a short \`Lessons checked:\` line naming the lessons that apply, as your reply's text, and retry. A line in thinking or a quoted mention doesn't count. Here a \`node dev/lessons.mjs --checked\` record doesn't count either: the call is in a repo other than the session's, or that repo's dev/lessons.mjs isn't this plugin's. A new turn (any new message to you but a background task's notice) uses the line up, and so does any command with a \`git commit\` or \`git push\` in it, even one that fails or never reaches it. If this deny comes back, write the line again, starting it with exactly \`Lessons checked:\`.${OFF}`;
 const REASON_LATE = `${DENY_MARK}, 'The lessons check'): the gate ran out of time before it could read this turn up to the call, so it denies the call rather than let it through unread. Retry it in the next turn. If this deny keeps coming back, tell the user that the gate runs out of time in this session.${OFF}`;
 const REASON_UNSEEN = `${DENY_MARK}, 'The lessons check'): the gate didn't find this call in the session's transcript in time, so it denies the call rather than let it through unread. Retry it as the only call in your next reply. If this deny keeps coming back, tell the user that the gate can't find calls in this session's transcript.${OFF}`;
 // Earlier wording of the reasons, so a call denied by an older copy is known:
-// 0.4.0's two texts, and the out-of-time text main had from Q82 until Q93
-// (no release holds it, but copies installed from the marketplace then do),
-// each without OFF. Each such reason is one of them followed by OFF, so
-// matching by includes finds it.
+// 0.4.0's two texts, the out-of-time text main had from Q82 until Q93, and
+// the two texts main had from Q87 (209db04) until Q121 (no release holds
+// those three, but copies installed from the marketplace then do), each
+// without OFF. Each such reason is one of them followed by OFF, so matching
+// by includes finds it.
 const OLD_REASONS = [
   `${DENY_MARK}, 'The lessons check'): run \`node dev/lessons.mjs <2-4 topic words>\`, write a visible \`Lessons checked:\` line, then retry.`,
   `${DENY_MARK}, 'The lessons check'): write a visible \`Lessons checked:\` line naming the lessons that apply, then retry.`,
   `${DENY_MARK}, 'The lessons check'): this turn holds more commands than the gate can read in time, so it denies the call rather than let it through unread. Retry it in the next turn.`,
+  `${DENY_MARK}, 'The lessons check'): run \`node dev/lessons.mjs <2-4 topic words>\` from the repo's top folder and let it finish. Then, just before the call, write a short \`Lessons checked:\` line alone as your reply's text (a line in thinking or a quoted mention doesn't count), and retry. A new turn (any new message to you but a background task's notice) uses both up, and so does any command with a \`git commit\` or \`git push\` in it, even one that fails or never reaches it. If this deny comes back, do both again as above. If it still comes back, check that the lookup finished before the call started and ran from the repo's top folder, with any \`cd\` there giving the path as its first argument (not a variable or \`$(...)\`), and that your reply's text starts with exactly \`Lessons checked:\`.`,
+  `${DENY_MARK}, 'The lessons check'): just before the call, write a short \`Lessons checked:\` line naming the lessons that apply, alone as your reply's text (a line in thinking or a quoted mention doesn't count), and retry. A new turn (any new message to you but a background task's notice) uses the line up, and so does any command with a \`git commit\` or \`git push\` in it, even one that fails or never reaches it. If this deny comes back, write the line again as above, starting it with exactly \`Lessons checked:\`.`,
 ];
 const LS = String.fromCharCode(0x2028);
 const PS = String.fromCharCode(0x2029);
@@ -1451,13 +1457,17 @@ function walk(command, dialect, cwd, out = [], depth = 0, legacy = false, split 
     if (name === 'node') {
       const at = args.findIndex((a) => !a.text.startsWith('-'));
       if (at < 0 || program(args[at].text) !== 'lessons.mjs') continue;
-      let topic = false;
+      let word = false;
+      let checked = false;
       for (let j = at + 1; j < args.length; j++) {
         // A section name is not a topic word: --section prints no open lesson.
         if (args[j].text === '--dir' || args[j].text === '--section') j++;
-        else if (!args[j].text.startsWith('-')) topic = true;
+        else if (args[j].text === '--checked') checked = true;
+        else if (!args[j].text.startsWith('-')) word = true;
       }
-      if (topic) out.push({kind: 'lookup', script: args[at].dyn ? null : move(here, args[at])});
+      // With --checked the words name the lessons checked: a record of them,
+      // which counts as the line, and never a lookup.
+      if (word) out.push({kind: checked ? 'record' : 'lookup', script: args[at].dyn ? null : move(here, args[at])});
     }
   }
   return out;
@@ -1791,9 +1801,10 @@ function judge(records, id, ctx) {
 }
 
 // The verdict, built up in the turn's order: text that may hold the line, and
-// the commits, pushes and lookups of each call that ran. A commit or push to a
-// gated repo uses up the line and the lookup. Last, the current call: a
-// lookup before its first such commit or push counts.
+// the commits, pushes, lookups and records of each call that ran. A record
+// run with the session repo's own script counts as the line. A commit or push
+// to a gated repo uses up the line and the lookup. Last, the current call: a
+// lookup or record before its first such commit or push counts.
 function verdict(ctx) {
   let line = false;
   let lookup = false;
@@ -1801,6 +1812,8 @@ function verdict(ctx) {
     for (const e of events) {
       if (e.kind === 'lookup') {
         if (ctx.isScript(e.script)) lookup = true;
+      } else if (e.kind === 'record') {
+        if (ctx.isScript(e.script)) line = true;
       } else if (ctx.gated(e.dir)) {
         if (stopAtGated) return;
         line = false;

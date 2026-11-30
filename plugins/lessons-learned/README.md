@@ -5,7 +5,7 @@ A lessons-learned log and a playbook for Claude Code, kept in each repo.
 Claude Code forgets a project's mistakes between sessions, so the same ones come back. This plugin sets up a small system in the repo that stops that:
 
 - **`LESSONS.md`**: a dated log of what went wrong, why, and the rule going forward, with evidence.
-- **`PLAYBOOK.md`**: checklists for the project's recurring work. Its first section, "The lessons check", is what Claude runs before each significant step: look up the lessons that apply, write a visible `Lessons checked:` line, follow the rules, and log anything that goes wrong before moving on. A lesson seen twice becomes a playbook step. Its second section, "Checking your work", says what to run and report before calling a change done: run it the way it is used, list what ran and what didn't, make a test for a fix fail before the fix, never weaken a check to pass it, and stop after three failed fixes.
+- **`PLAYBOOK.md`**: checklists for the project's recurring work. Its first section, "The lessons check", is what Claude runs before each significant step: look up the lessons that apply, record them by the numbers the lookup prints (`node dev/lessons.mjs --checked`, which prints them back under a visible `Lessons checked:` line), follow the rules, and log anything that goes wrong before moving on. A lesson seen twice becomes a playbook step. Its second section, "Checking your work", says what to run and report before calling a change done: run it the way it is used, list what ran and what didn't, make a test for a fix fail before the fix, never weaken a check to pass it, and stop after three failed fixes.
 - **`dev/lessons.mjs`**: finds lessons by topic and checks the format of both files. `--stale` lists lessons whose evidence names a file that is gone, or text that file no longer holds, as leads for evidence to fix, and names a file it didn't check or search. It reads and never writes. `--lint` finds rules a session may not be able to follow: files, commands and flags that aren't there, evidence another reader can't open, unsettled labels, text that reads like an injected instruction, the playbook's headings and steps, and a size budget.
 - **One line in `CLAUDE.md`** that points every session at the lessons check, and in `AGENTS.md` too when the repo is also worked on from Codex or another agent that reads it (Cursor, Windsurf, OpenCode, GitHub Copilot), or in `GEMINI.md` for Gemini CLI.
 
@@ -47,20 +47,28 @@ A lesson:
 - Status: open
 ```
 
-Before a step, Claude looks up what applies and says so:
+Before a step, Claude looks up what applies:
 
 ```
 $ node dev/lessons.mjs save test
-2026-11-15 "A test read the save once, right after a toast, and saw old values"
-    a test that checks state through the save polls it after the event, and does not read it once.
 PLAYBOOK "Changing saved state": follow its steps (2 matching lessons), section 3
+lesson 3: 2026-11-15 "A test read the save once, right after a toast, and saw old values"
+    a test that checks state through the save polls it after the event, and does not read it once.
 -- node dev/lessons.mjs --section <number> prints a section's steps and its lessons' rules: give the section's number, never its name
+-- record the ones that apply by number, never by name: node dev/lessons.mjs --checked section <number> lesson <number>, or --checked none
 -- 3 shown; 3 lessons: 1 open, 2 promoted, 0 closed
 ```
 
+Then it records the ones that apply, by number:
+
 ```
-Lessons checked: "A test read the save once, right after a toast, and saw old values"; PLAYBOOK "Changing saved state"
+$ node dev/lessons.mjs --checked lesson 3 section 3
+Lessons checked:
+  lesson 3: 2026-11-15 "A test read the save once, right after a toast, and saw old values"
+  section 3: PLAYBOOK "Changing saved state"
 ```
+
+`--checked` takes `section` and `lesson`, each followed by one or more numbers, or `none` alone, which prints `Lessons checked: none apply`. It prints each number once, at most 50 of them, then a count of the rest. A number that names nothing is printed as `no lesson 9 in LESSONS.md, which has 3`, and the script exits 1. Any other form, a title among them, prints the form it takes and exits 2. A lesson's number counts from the oldest entry, so a new lesson added at the top doesn't change the others'. Claude gives numbers, never a title: a title is text from the repo, which a shell could run. Where the command can't run, Claude writes the `Lessons checked:` line in its reply instead.
 
 `node dev/lessons.mjs --section 3` prints that section's steps, then the rule of each lesson whose Status is `promoted to PLAYBOOK "Changing saved state"`. Claude gives the number the lookup printed, never the section's name: a name is text from the repo, and a shell runs a `$(...)` in it. You can give a name yourself. A lesson's Status is what links it to its section, so a section needs no list of its lessons. Without Node, a search of `LESSONS.md` for that Status finds them.
 
@@ -84,11 +92,13 @@ Node.js 22 or later for `dev/lessons.mjs`. It uses only Node's built-in modules.
 
 ## The lessons gate
 
-The plugin has two hooks: the gate, here, and the lint hook, below. In a repo whose `PLAYBOOK.md` has the section "The lessons check", the gate runs before each edit (Edit, Write, MultiEdit, NotebookEdit), and before each Bash or PowerShell command that holds a `git commit` or `git push`. It denies the call until Claude has written a visible `Lessons checked:` line in this turn, after its last commit or push to that repo. A turn that starts with a background task's notification carries on the turn before it. In the repo the session works in, where its `dev/lessons.mjs` is this plugin's version or an earlier release's (0.2.0 to 0.4.0), Claude must also have run a lookup with it (`node dev/lessons.mjs <words>`). The denial tells Claude what to do, and Claude retries:
+The plugin has two hooks: the gate, here, and the lint hook, below. In a repo whose `PLAYBOOK.md` has the section "The lessons check", the gate runs before each edit (Edit, Write, MultiEdit, NotebookEdit), and before each Bash or PowerShell command that holds a `git commit` or `git push`. It denies the call until Claude has recorded the lessons checked in this turn, after its last commit or push to that repo. A turn that starts with a background task's notification carries on the turn before it. In the repo the session works in, where its `dev/lessons.mjs` is this plugin's version or an earlier release's (0.2.0 to 0.4.0), Claude must have run a lookup with it (`node dev/lessons.mjs <words>`), and then either a record with it (`node dev/lessons.mjs --checked ...`) or a visible `Lessons checked:` line in its reply. The gate reads the record's command, not its output, so a record counts even where an earlier release's script prints its usage for it. Elsewhere only the line counts. The record is there because the line can be lost: the API can return text written before a call as a summarized thinking block, which the gate doesn't read. The denial tells Claude what to do, and Claude retries:
 
 ```
-Lessons check (PLAYBOOK.md, 'The lessons check'): run `node dev/lessons.mjs <2-4 topic words>` from the repo's top folder and let it finish. Then, just before the call, write a short `Lessons checked:` line alone as your reply's text (a line in thinking or a quoted mention doesn't count), and retry. A new turn (any new message to you but a background task's notice) uses both up, and so does any command with a `git commit` or `git push` in it, even one that fails or never reaches it. If this deny comes back, do both again as above. If it still comes back, check that the lookup finished before the call started and ran from the repo's top folder, with any `cd` there giving the path as its first argument (not a variable or `$(...)`), and that your reply's text starts with exactly `Lessons checked:`. To turn this check off: LESSONS_GATE=off (see the lessons-learned README).
+Lessons check (PLAYBOOK.md, 'The lessons check'): run `node dev/lessons.mjs <2-4 topic words>` from the repo's top folder and let it finish. Then, from the same folder, record the lessons that apply by the numbers it printed: `node dev/lessons.mjs --checked section <number> lesson <number>`, or `node dev/lessons.mjs --checked none`. Where its output doesn't name `--checked` (an older dev/lessons.mjs, which doesn't know the record), also write a short `Lessons checked:` line naming the lessons that apply, as your reply's text, and run the record as `node dev/lessons.mjs --checked line`. That script prints its usage for it, but the gate reads the record's command, not its output, so the record counts. Then retry. A new turn (any new message to you but a background task's notice) uses both up, and so does any command with a `git commit` or `git push` in it, even one that fails or never reaches it. If this deny comes back, do both again as above. If it still comes back, check that both finished before the call started and ran from the repo's top folder, with any `cd` there giving the path as its first argument (not a variable or `$(...)`). To turn this check off: LESSONS_GATE=off (see the lessons-learned README).
 ```
+
+Elsewhere the deny asks for the line, as the reply's text, and says that a record doesn't count there.
 
 A repo already set up is gated as soon as the plugin with the hook is installed or updated. Edits to the repo's own `LESSONS.md`, anything under `.git/`, and anything under `.claude/` but its `settings*.json` files, are never gated, and neither are subagents. In other repos the hook does nothing. It only reads: the repo's `PLAYBOOK.md` and `dev/lessons.mjs`, and the session's transcript. It looks at the clock at points as it reads. Once 6 seconds have passed, it denies the call at its next look at the clock, since Claude Code runs a call whose hook its 10 second timeout ends; the next turn starts fresh. Until that look its reading goes on, so a call it finds by then can still be judged. If it can't find the call's own record in the session's transcript within 4 seconds of its start (Claude Code can write it late, in one test 5.9 seconds after the record's own time, for the first of two calls in a reply), it denies the call too, and asks for a retry as the only call of the next reply. A call whose record comes late, or that over 1 MB of later records follow in the transcript, can take up to those 4 seconds to be judged. To turn it off, set `LESSONS_GATE=off` in the `env` of your Claude Code settings. See [SECURITY.md](https://github.com/cptjamestiberiouskirk-pixel/lessons-learned/blob/main/SECURITY.md).
 
@@ -100,4 +110,4 @@ It runs the plugin's own copy of the script, imported into its own process, neve
 
 ## Limits
 
-The gate is a nudge, not an enforcement boundary: a write through the shell or another tool gets past it, and so does a commit it can't see in the command (a git alias, or a script that commits). Apart from those two denies, it lets a call through whenever it can't tell, and it checks that the line is there, not that it names the right lessons. Test runs are still checked by hand. The script checks only the format of the two files, not whether the check was run. The Codex plugin ships the same two hooks, which Codex runs once you trust them (`/hooks` in the Codex CLI, Settings > Hooks in the desktop app); its README says how it differs.
+The gate is a nudge, not an enforcement boundary: a write through the shell or another tool gets past it, and so does a commit it can't see in the command (a git alias, or a script that commits). Apart from those two denies, it lets a call through whenever it can't tell, and it checks that the line or the record is there, not that it names the right lessons. Test runs are still checked by hand. The script checks only the format of the two files, not whether the check was run. The Codex plugin ships the same two hooks, which Codex runs once you trust them (`/hooks` in the Codex CLI, Settings > Hooks in the desktop app); its README says how it differs.

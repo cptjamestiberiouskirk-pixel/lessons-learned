@@ -2,6 +2,8 @@
 
 A dated log of what went wrong while working on the lessons-learned plugin, newest first. For development only: it sits outside `plugins/lessons-learned`, so an installed plugin never includes it. When to add, promote or close an entry: `PLAYBOOK.md`, "The lessons check".
 
+Budget: lessons 32000, section 1600
+
 Format, checked by `node dev/lessons.mjs --check`. A field's text may go on over indented lines.
 
 ```
@@ -14,6 +16,20 @@ Format, checked by `node dev/lessons.mjs --check`. A field's text may go on over
 ```
 
 A good entry: its rule says what to do next time, and someone who wasn't in the session can follow it. It is about this project, not general advice. Its evidence can be checked later: a commit, a test's name, or a file in backticks by its path from the repo root, with `, search "text"` for text the file holds on one line, at most 200 UTF-16 units, where an emoji counts as two (`node dev/lessons.mjs --stale` checks both). A name counts as a file only if it holds a `/` or ends in an extension that starts with a letter (`.md`, not `.7z`), and has only letters, digits, `.`, `_`, `-` and `/`: `Makefile` alone, or `app/[id]/page.tsx`, is skipped. And no open lesson covers it already: look it up first. If one does, that lesson has now been seen a second time, so promote it (`PLAYBOOK.md`, "The lessons check", step 5).
+
+## 2026-11-29: Gated edits after a resume went out with a note or no text, again
+- What went wrong: on `claude/gate-evidence-in-call`, after the session was resumed from a summary, three messages that edited `SECURITY.md`, both READMEs, both `hooks.json` files, `CHANGELOG.md` and `tests/gate.test.mjs` held a note to the user or no text, not the `Lessons checked:` line alone, against PLAYBOOK "Working with the lessons gate" step 1. A fourth, an edit of `dev/release-state.md` that fixed a time, held a note, after this entry was written. The gate passed each one, as the turn already held a line. This is the second time the rule of "Gated edits went out in messages whose text was a note to the user" was seen.
+- Why: the harness asked for a few words to the user on what I was doing, and I put them, or nothing, in the message with the next edits, taking the turn's earlier line as enough.
+- Rule going forward: a note to the user goes in a message with a read or a test run, and each message with a gated edit holds the line alone, as step 1 says, later in the same turn too.
+- Evidence: `PLAYBOOK.md`, search "as the only text of the message that makes the call"
+- Status: promoted to PLAYBOOK "Working with the lessons gate"
+
+## 2026-11-29: A backslash pair in a Bash tool command reached bash as one, inside single quotes too
+- What went wrong: on `claude/gate-evidence-in-call`, a script given to `node -` through a quoted heredoc in the Bash tool wrote the gate's two new deny texts with their backtick escapes gone, and the gate failed to load (`SyntaxError: Unexpected identifier 'node'`). PLAYBOOK "Editing files" step 1 already said to use the Edit or Write tool for text with a backslash.
+- Why: I took a quoted heredoc to pass its text as it is. In this Bash tool it doesn't: `printf '%s\n' 'two backslashes: \\ end'` printed one backslash, and `node -` given `'a\\b'` in a quoted heredoc got a string of length 2.
+- Rule going forward: as "Editing files" step 1 says, text with a backslash goes into a file through the Edit or Write tool. In the Bash tool, single quotes and a quoted heredoc don't keep a backslash pair either.
+- Evidence: the two probes in Why, run in the Bash tool on 2026-11-29; the fix, a script written with the Write tool that builds the backslash with `String.fromCharCode(92)`.
+- Status: promoted to PLAYBOOK "Editing files"
 
 ## 2026-11-29: The plan for a longer wait named one kind of call it slows, and the suite showed a second
 - What went wrong: on `claude/late-record-wait-4s`, the plan for the gate's 4 s wait said that a call whose record comes late waits longer, and that single calls don't change. The suite, timed on main's tree and on the change, showed a second kind: a call that over 1 MB of later records follow is found only by the last look, the one that reads the whole window, so it now waits 4 s, not 1.3 s. One growth test's 9 timed runs each took the whole wait.
@@ -82,7 +98,7 @@ A good entry: its rule says what to do next time, and someone who wasn't in the 
 - What went wrong: in Q87 (6c00b22), the hook's comment on `OLD_REASONS`, the tests' labels and the release state said it also covered the reasons without OFF "from the copies before" 0.4.0. Review round 1 found no such copy: all 29 commits that touch the hook, from 1ef561b on, hold OFF.
 - Why: CONFIRMED with `git log` on the hook and a search of each commit's copy for OFF. The claim came from the shape of the old list, not from the history.
 - Rule going forward: a comment or doc that names earlier versions of a file is checked against `git log -- <file>` and the text of each commit's copy before it is written.
-- Evidence: `plugins/lessons-learned/hooks/lessons-gate.mjs`, search "0.4.0's two texts, and the out-of-time text main had from Q82"
+- Evidence: `plugins/lessons-learned/hooks/lessons-gate.mjs`, search "0.4.0's two texts, the out-of-time text main had from Q82 until Q93"
 - Status: open
 
 ## 2026-11-26: The release state cited transcript records by their 0-based index

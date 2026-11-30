@@ -79,13 +79,17 @@ function log(rules) {
   return LESSONS + rules.map((rule, i) =>
     `\n## 2026-01-01: Case ${i}\n- What went wrong: x\n- Why: x\n- Rule going forward: ${rule}\n- Evidence: x\n- Status: open\n`).join('');
 }
-// The printed rule of each case, by its number, from a lookup's output.
-function printedRules(out) {
+// The printed rule of each case, by its number, from a lookup's output of a
+// log of `count` cases. A lesson's key line starts with its number for
+// --checked, counted from the oldest entry, so case i is lesson count - i.
+function printedRules(out, count) {
   const lines = out.split(/\r?\n/);
   const rules = new Map();
   lines.forEach((line, i) => {
-    const m = line.match(/^2026-01-01 "Case (\d+)"$/);
-    if (m) rules.set(Number(m[1]), (lines[i + 1] || '').replace(/^ {4}/, ''));
+    const m = line.match(/^lesson (\d+): 2026-01-01 "Case (\d+)"$/);
+    if (!m) return;
+    assert.equal(Number(m[1]), count - Number(m[2]), line);
+    rules.set(Number(m[2]), (lines[i + 1] || '').replace(/^ {4}/, ''));
   });
   return rules;
 }
@@ -108,7 +112,7 @@ for (const seed of SEEDS) {
   const where = (i) => `seed ${seed}, case ${i}: ${codes(rules[i])}`;
 
   test(`seed ${seed}: printed text holds no hidden character but tab, a joiner or an emoji selector`, () => {
-    const printed = printedRules(run(text, ['case']).out);
+    const printed = printedRules(run(text, ['case']).out, CASES);
     assert.equal(printed.size, CASES);
     for (const [i, line] of printed) {
       for (const m of line.matchAll(CANDIDATE)) {
@@ -118,15 +122,15 @@ for (const seed of SEEDS) {
   });
 
   test(`seed ${seed}: printing is idempotent (printed text, printed again, is unchanged)`, () => {
-    const once = printedRules(run(text, ['case']).out);
+    const once = printedRules(run(text, ['case']).out, CASES);
     assert.equal(once.size, CASES);
-    const again = printedRules(run(log(rules.map((_, i) => once.get(i))), ['case']).out);
+    const again = printedRules(run(log(rules.map((_, i) => once.get(i))), ['case']).out, CASES);
     assert.equal(again.size, CASES);
     for (const [i, line] of once) assert.equal(again.get(i), line, where(i));
   });
 
   test(`seed ${seed}: --check and the lookup agree on which rules hide something`, () => {
-    const printed = printedRules(run(text, ['case']).out);
+    const printed = printedRules(run(text, ['case']).out, CASES);
     assert.equal(printed.size, CASES);
     const lineOf = ruleLines(text);
     const reported = new Set();
@@ -158,7 +162,7 @@ for (const seed of SEEDS) {
       for (let n = 1950 + Math.floor(next() * 200); n > 0; n--) text += PIECES[Math.floor(next() * PIECES.length)];
       return `${text}z`;
     });
-    const printed = printedRules(run(log(long), ['case']).out);
+    const printed = printedRules(run(log(long), ['case']).out, long.length);
     assert.equal(printed.size, long.length);
     for (const [i, line] of printed) {
       const m = line.match(/^(.*?)(?: \[cut: (\d+) more characters\])?$/s);
