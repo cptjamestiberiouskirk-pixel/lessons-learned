@@ -2552,13 +2552,18 @@ test('with an earlier release\'s script kept, setup hashes it again and runs its
     assert.match(build.slice(run, run + 300), /right after the (write|copy or edit) that brings the check in/, `${skill}: step 4 runs that lookup once a write brings the lessons check in`);
     assert.match(build, /shows `dev` as a `folder` and the script as a plain `file`/, `${skill}: step 4 removes a script only from a plain dev folder`);
     if (skill.includes('codex')) assert.match(build, /before the first copy or edit of this step, write the line/, `${skill}: the line comes before the first copy or edit`);
+    // The first call the gate checks: any Write or Edit in Claude Code, an
+    // apply_patch in Codex (a copy through node is not gated there).
+    const first = skill.includes('codex') ? 'edit' : 'write';
+    assert.ok(build.includes(`once: before the first ${first} if \`PLAYBOOK.md\` already has the lessons check`), `${skill}: a kept script's lookup comes before the first ${first}`);
+    assert.ok(build.includes(`remove it before that first ${skill.includes('codex') ? 'copy or edit' : 'write'}, once the path check`), `${skill}: a replaced script is removed before the first gated call`);
   }
   const old = RELEASES.map(releaseScript).find((text) => text !== null);
   if (old === undefined) return t.skip('no release tags in this clone');
   for (const [name, playbook] of [['no PLAYBOOK.md yet', null], ['a PLAYBOOK.md without the check', '# Playbook\n\n## Other\n']]) {
     const root = makeRepo({script: {text: old}, playbook: playbook ?? ''});
     if (playbook === null) rmSync(join(root, 'PLAYBOOK.md'));
-    assert.equal(edit(root, (s) => s.newMessage().text(LINE)).deny, false, `${name}: the line alone lets the first write through`);
+    assert.equal(edit(root, () => {}).deny, false, `${name}: before the check is in, the gate asks for nothing`);
     writeFileSync(join(root, 'PLAYBOOK.md'), PLAYBOOK);
     assert.equal(edit(root, (s) => s.newMessage().text(LINE)).reason, REASON_LOOKUP, `${name}: once the check is in, a line alone`);
     assert.equal(edit(root, (s) => s.newMessage().text(LINE).lookup()).deny, false, `${name}: once the check is in, the line, then the lookup`);
