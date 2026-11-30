@@ -86,13 +86,13 @@ codex plugin remove lessons-learned-codex@lessons-learned-codex
 codex plugin add lessons-learned-codex@lessons-learned-codex
 ```
 
-Then start a new chat. Codex may list the plugin's hooks as changed or new: the lessons gate, and the lint hook, which 0.5.0 adds. It runs a plugin's hook only after you trust it, and keeps the trust for each hook on its own, so trust each one it lists. In the CLI, run `/hooks` in a chat. In the desktop app, open Settings > Hooks.
+Either way, start a new chat, then check the plugin's hooks: in the CLI, run `/hooks` in a chat, and in the desktop app, open Settings > Hooks. Codex runs a plugin's hook only after you trust it, and keeps the trust for each hook on its own. Trust each of this plugin's hooks that isn't trusted yet. After an update from 0.4.0, the lessons gate has changed and the lint hook is new.
 
-An update doesn't change the files in a repo you set up. To bring a repo up to date, run setup again in that repo. Setup names the release the repo's script came from and lists what changed since. It asks before it replaces `dev/lessons.mjs`. It also offers, each on its own, the parts of `PLAYBOOK.md`'s "The lessons check" and of the `LESSONS.md` header that differ from this release. A new step in the lessons check, such as 0.5.0's record, comes in only through that offer.
+An update doesn't change the files in a repo you set up. To bring a repo up to date, run setup again in that repo. For a script from 0.2.0 or later, setup names its release and lists what changed since. It asks before it replaces `dev/lessons.mjs`. It also offers, each on its own, the parts of `PLAYBOOK.md`'s "The lessons check" and of the `LESSONS.md` header that differ from this release. A change to the lessons check's steps, such as 0.5.0's record in step 2, comes in only through that offer. A script from 0.1.0 shows as another version: setup asks before it replaces it, and you compare `PLAYBOOK.md` with the template yourself, as the 0.2.0 notes in `CHANGELOG.md` say.
 
 ### What Setup Does
 
-Setup inspects the repo first, shows what it plans to write, and waits for your approval. It adds only what is missing, marks the lessons files to stay out of releases and git archives, and can add a CI check or pre-commit hook running `node dev/lessons.mjs --doctor` if you want one.
+Setup inspects the repo first, shows what it plans to write, and waits for your approval. It adds what is missing, replaces an older script only on your yes (see "Updating" above), marks the lessons files to stay out of releases and git archives, and can add a CI check or pre-commit hook running `node dev/lessons.mjs --doctor` if you want one.
 
 ### Requirements
 
