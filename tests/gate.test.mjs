@@ -1131,6 +1131,18 @@ test('the gate\'s deadline is well inside the timeout hooks.json gives it, in bo
   }
 });
 
+// The wait for the current call ends 4 s after Node's start, which leaves
+// 2 s before the deadline to read the turn. Checked in the source, as a
+// budget in milliseconds is measured, not asserted. Fails on review round
+// 1's mutant, POLL_UNTIL at 5800, which passed every test then.
+test('the wait for the current call ends at least 2 s before the gate\'s deadline', () => {
+  const src = readFileSync(GATE, 'utf8');
+  const until = /^const POLL_UNTIL = (\d+);/m.exec(src);
+  const deadline = /^const DEADLINE = (\d+);/m.exec(src);
+  assert.ok(until && deadline, 'const POLL_UNTIL = <ms>; and const DEADLINE = <ms>; in the gate');
+  assert.ok(Number(deadline[1]) - Number(until[1]) >= 2000, `POLL_UNTIL ${until[1]} ms, DEADLINE ${deadline[1]} ms`);
+});
+
 // bash on Linux reads a CR inside a word as part of it, so `a<CR>b` is one
 // folder, which Windows can't name. The push ran in WSL bash 5.2.
 test('a CR inside a folder name is part of it', {skip: process.platform === 'win32' && 'no CR in a Windows file name'}, () => {
@@ -2189,9 +2201,9 @@ test('the hook waits for the current call to reach the transcript, then judges i
   assert.notEqual(await never.looked, null, 'the hook exited without reading the transcript');
   assert.equal(reasonOf((await never.done).stdout), REASON_UNSEEN, 'a call never written is denied');
   const ended = never.ended();
-  // Under 5 s too, so a wait that runs on toward the deadline fails it
-  // (review round 1: a hook with POLL_UNTIL at 5800 passed every test).
-  assert.ok(ended !== null && ended >= 4000 && ended < 5000, `denied ${Math.round(ended)} ms after Node's start, not between 4 and 5 s`);
+  // How long past 4 s it ends is measured, not asserted (dev/release-state.md).
+  // The test of the 2 s before the deadline checks POLL_UNTIL in the source.
+  assert.ok(ended !== null && ended >= 4000, `denied ${Math.round(ended)} ms after Node's start, before the wait was over`);
   // Never written, with 3 s of Node's start gone before the hook runs: the
   // wait still ends 4 s after the start, so the deny is the one for a call
   // not found, not the one for running out of time.
