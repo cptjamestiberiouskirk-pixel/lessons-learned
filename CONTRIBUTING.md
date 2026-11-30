@@ -1,6 +1,6 @@
 # Contributing to lessons-learned
 
-Thank you for helping improve `lessons-learned`. Before making changes, read [CLAUDE.md](CLAUDE.md), [PLAYBOOK.md](PLAYBOOK.md), [REVIEW.md](REVIEW.md), and [SECURITY.md](SECURITY.md).
+Before making changes, read [CLAUDE.md](CLAUDE.md), [PLAYBOOK.md](PLAYBOOK.md), [REVIEW.md](REVIEW.md), and [SECURITY.md](SECURITY.md).
 
 ## Reporting Security Issues
 
@@ -54,7 +54,7 @@ node dev/release-check.mjs
 
 Note: always invoke `node --test` with no path argument so Node 22 and newer versions discover `tests/*.test.mjs` identically. While `CHANGELOG.md` has `## Unreleased` at the top between tagged releases, `versions agree` in `release-check.mjs` will report `FAIL` until the release version is stamped.
 
-End your commit message body with a `Verified:` line stating each check that ran and what its output printed, or `Verified: none` with the reason. Do not add AI co-author trailers or generated-by footers.
+End your commit message with a `Verified:` line naming each check that ran and what it printed, or `Verified: none` and why. Do not add co-author trailers.
 
 ## License
 
