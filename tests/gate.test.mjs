@@ -2558,7 +2558,9 @@ test('with an earlier release\'s script kept, setup hashes it again and runs its
     const first = codex ? 'edit' : 'write';
     const early = codex ? 'copy or edit' : 'write';
     assert.ok(build.includes(`before the first ${early} of this step, write the line`), `${skill}: the line comes before the first ${early}`);
-    assert.ok(build.includes(`once: before the first ${first} if \`PLAYBOOK.md\` already has the lessons check, or else right after the ${early} that brings the check in, before the next ${first}.`), `${skill}: a kept script's lookup comes before the first ${first}, or right after the ${early} that brings the check in, before the next ${first}`);
+    // The message quotes the whole phrase, so a change to any part of it is named.
+    const timing = `once: before the first ${first} if \`PLAYBOOK.md\` already has the lessons check, or else right after the ${early} that brings the check in, before the next ${first}.`;
+    assert.ok(build.includes(timing), `${skill}: step 4 gives a kept script's lookup as "${timing}"`);
     assert.ok(build.includes(`remove it before that first ${early}, once the path check`), `${skill}: a replaced script is removed before the first gated call`);
     assert.ok(build.includes(`was removed before the first ${early}, as above`), `${skill}: the copy paragraph places the removal as above`);
   }
