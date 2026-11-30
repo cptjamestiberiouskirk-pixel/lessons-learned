@@ -667,9 +667,11 @@ export function lookupReport(log, words) {
   // a section's name, which is repo text, in a shell command.
   const numbers = new Map([...log.sections.keys()].map((name, i) => [name, i + 1]));
   const pointer = ({section, n}) => `PLAYBOOK "${section}": follow its steps (${n} matching lesson${n > 1 ? 's' : ''})${numbers.has(section) ? `, section ${numbers.get(section)}` : ', not a section of PLAYBOOK.md: run node dev/lessons.mjs --check'}`;
-  // A lesson's number is printed for --checked, for the same reason.
+  // A lesson's number is printed for --checked, for the same reason. It comes
+  // before the title, as --checked prints it, so a title that ends in
+  // `", lesson 1` can't show a number the lesson doesn't have.
   const lessonNumbers = lessonNumbering(log);
-  const items = found.map((it) => (it.entry ? `${it.entry.key}, lesson ${lessonNumbers.get(it.entry)}\n    ${it.entry.fields['Rule going forward'] || ''}` : pointer(it)));
+  const items = found.map((it) => (it.entry ? `lesson ${lessonNumbers.get(it.entry)}: ${it.entry.key}\n    ${it.entry.fields['Rule going forward'] || ''}` : pointer(it)));
   const pointers = found.filter((it) => !it.entry);
   const lines = items.slice(0, MAX_SHOWN);
   if (items.length > MAX_SHOWN) lines.push(`... and ${items.length - MAX_SHOWN} more, not printed: use more specific words`);
@@ -768,26 +770,31 @@ export function checkedRefs(words) {
   return kind && count ? refs : null;
 }
 
-// The record's lines: each section and lesson the numbers name, in the order
-// given, under a "Lessons checked:" line, for the user to read. Returns
-// {lines, code}, with code 1 when a number names nothing.
+// The record's lines: each section and lesson the numbers name, once, in the
+// order first given, under a "Lessons checked:" line, for the user to read.
+// At most MAX_SHOWN are printed, and the rest are counted, as a lookup's are.
+// Returns {lines, code}, with code 1 when a number names nothing, printed or
+// not.
 export function checkedReport(log, refs) {
   if (!refs.length) return {code: 0, lines: ['Lessons checked: none apply']};
   const sections = [...log.sections.values()];
   const entries = log.entries;
   const lines = ['Lessons checked:'];
+  const seen = new Set();
   let code = 0;
-  for (const {kind, n} of refs) {
-    if (kind === 'section') {
-      const s = n >= 1 && n <= sections.length ? sections[n - 1] : null;
-      lines.push(s ? `  section ${n}: PLAYBOOK "${s.label}"` : `  section ${n}: no section ${n} in PLAYBOOK.md, which has ${sections.length}`);
-      if (!s) code = 1;
-    } else {
-      const e = n >= 1 && n <= entries.length ? entries[entries.length - n] : null;
-      lines.push(e ? `  lesson ${n}: ${e.date} "${e.label}"` : `  lesson ${n}: no lesson ${n} in LESSONS.md, which has ${entries.length}`);
-      if (!e) code = 1;
-    }
+  let rest = 0; // numbers past the cap
+  let restBad = 0; // of those, the ones that name nothing
+  // The filter drops a number given again, so each is printed once.
+  for (const {kind, n} of refs.filter(({kind, n}) => !seen.has(`${kind} ${n}`) && seen.add(`${kind} ${n}`))) {
+    const named = kind === 'section' ? (n >= 1 && n <= sections.length ? sections[n - 1] : null) : (n >= 1 && n <= entries.length ? entries[entries.length - n] : null);
+    if (!named) code = 1;
+    if (lines.length > MAX_SHOWN) {
+      rest++;
+      if (!named) restBad++;
+    } else if (kind === 'section') lines.push(named ? `  section ${n}: PLAYBOOK "${named.label}"` : `  section ${n}: no section ${n} in PLAYBOOK.md, which has ${sections.length}`);
+    else lines.push(named ? `  lesson ${n}: ${named.date} "${named.label}"` : `  lesson ${n}: no lesson ${n} in LESSONS.md, which has ${entries.length}`);
   }
+  if (rest) lines.push(`  ... and ${rest} more, not printed${restBad ? `, ${restBad} of them naming no section or lesson` : ''}`);
   return {code, lines};
 }
 

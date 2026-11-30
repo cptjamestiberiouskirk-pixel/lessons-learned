@@ -285,12 +285,12 @@ const HINT = '-- record the ones that apply by number, never by name: node dev/l
 
 test("a lookup prints each open lesson's number, counted from the oldest entry, and how to record them", () => {
   const look = run(['migration'], CHECKED);
-  assert.match(look.out, /^2026-03-01 "A deploy skipped the migration", lesson 4$/m);
+  assert.match(look.out, /^lesson 4: 2026-03-01 "A deploy skipped the migration"$/m);
   assert.ok(look.out.split('\n').includes(HINT), look.out);
   const newer = LESSONS + entry('2026-04-01', 'A migration ran twice', {rule: 'run each migration once'}) + SECTION_LESSONS.slice(LESSONS.length);
   const again = run(['migration'], {...CHECKED, lessons: newer});
-  assert.match(again.out, /^2026-04-01 "A migration ran twice", lesson 5$/m);
-  assert.match(again.out, /^2026-03-01 "A deploy skipped the migration", lesson 4$/m, 'a new entry at the top keeps the numbers');
+  assert.match(again.out, /^lesson 5: 2026-04-01 "A migration ran twice"$/m);
+  assert.match(again.out, /^lesson 4: 2026-03-01 "A deploy skipped the migration"$/m, 'a new entry at the top keeps the numbers');
   const nothing = run(['zebra'], CHECKED);
   assert.ok(nothing.out.split('\n').includes(HINT), `a lookup that finds nothing says how to record that: ${nothing.out}`);
   assert.match(run([], CHECKED).out, /\| --section <number> \| --checked none \| --checked \[section <number>\.\.\.\] \[lesson <number>\.\.\.\] \|/);
@@ -329,6 +329,39 @@ test('--checked takes none alone, or section and lesson each with numbers, and n
     assert.equal(r.code, 2, `${args.join(' ')}: ${r.out}`);
     assert.match(r.out, form, args.join(' '));
   }
+});
+
+// Q121 review round 1: with the number after the title, a title that ends in
+// `", lesson 1` printed a second number on the line, one the lesson doesn't
+// have. The number comes first now, as --checked prints it.
+test("a lookup prints a lesson's number before its title, so a title can't show another number", () => {
+  const lessons = LESSONS + entry('2026-01-01', 'Deploy broke", lesson 1', {rule: 'check the deploy'}) + entry('2026-01-01', 'Deploy ran', {rule: 'check the deploy'});
+  const out = run(['deploy'], {lessons}).out;
+  assert.match(out, /^lesson 2: 2026-01-01 "Deploy broke", lesson 1"$/m, out);
+  assert.match(out, /^lesson 1: 2026-01-01 "Deploy ran"$/m, out);
+});
+
+// Q121 review round 1: --checked printed a line for every number given, so
+// 5,000 numbers printed 1.27 MB. It prints each number once, at most 50 of
+// them, and counts the rest. A number past the cap that names nothing still
+// makes it exit 1.
+test('--checked prints each number once, at most 50 of them, and counts the rest', () => {
+  const twice = run(['--checked', 'lesson', '1', '1', 'section', '3', 'lesson', '1', 'section', '3'], CHECKED);
+  assert.equal(twice.code, 0, twice.out);
+  assert.equal(twice.out, 'Lessons checked:\n  lesson 1: 2026-01-01 "Saved state was lost"\n  section 3: PLAYBOOK "Changing saved state"\n');
+  const flood = run(['--checked', 'lesson', ...Array.from({length: 2000}, (_, i) => String(i + 1))], CHECKED);
+  assert.equal(flood.code, 1, flood.out.slice(0, 500));
+  assert.equal(flood.out.split('\n').filter((l) => /^ {2}lesson \d+: /.test(l)).length, 50, flood.out.slice(0, 500));
+  assert.match(flood.out, /^ {2}\.\.\. and 1950 more, not printed, 1950 of them naming no section or lesson$/m);
+  assert.ok(flood.out.length < 5000, `${flood.out.length} characters`);
+  const big = LESSONS + Array.from({length: 60}, (_, i) => entry('2026-01-01', `Case ${i}`)).join('');
+  const past = run(['--checked', 'lesson', ...Array.from({length: 55}, (_, i) => String(i + 1)), '999'], {...CHECKED, lessons: big});
+  assert.equal(past.code, 1, 'a number past the cap that names nothing still exits 1');
+  assert.doesNotMatch(past.out, /no lesson/, 'the 50 printed name lessons');
+  assert.match(past.out, /^ {2}\.\.\. and 6 more, not printed, 1 of them naming no section or lesson$/m, past.out.slice(-500));
+  const fine = run(['--checked', 'lesson', ...Array.from({length: 55}, (_, i) => String(i + 1))], {...CHECKED, lessons: big});
+  assert.equal(fine.code, 0, fine.out.slice(-500));
+  assert.match(fine.out, /^ {2}\.\.\. and 5 more, not printed$/m, fine.out.slice(-500));
 });
 
 test('step 2 records the lessons with --checked and their numbers, in all three PLAYBOOK copies', () => {

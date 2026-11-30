@@ -94,6 +94,7 @@ Setup adds exclusions to `.gitattributes` (`export-ignore`), `package.json` `fil
 |---|---|
 | `node dev/lessons.mjs <words>` | Finds open lessons and promoted `PLAYBOOK.md` sections matching two to four topic prefixes. |
 | `node dev/lessons.mjs --section <number>` | Prints a `PLAYBOOK.md` section's steps and the rules of lessons promoted to it, using the safe numeric index from a lookup. |
+| `node dev/lessons.mjs --checked section <number> lesson <number>` | Records the lessons checked by the numbers a lookup prints, or `--checked none`. Prints each one's name under a `Lessons checked:` line, and exits `1` when a number names nothing. |
 | `node dev/lessons.mjs --check` | Validates field order, dates, statuses, hidden characters, and `PLAYBOOK.md` section links. Exits `1` on any problem. |
 | `node dev/lessons.mjs --stale` | Lists open and promoted lessons whose `Evidence` names a missing file or missing quoted line as leads to review. |
 | `node dev/lessons.mjs --lint` | Checks rules, steps, and rule files for missing paths or flags, machine-local evidence, unsettled labels, prompt-injection patterns, heading order, and token budgets. |
@@ -122,7 +123,7 @@ Before a step, the agent runs a topic lookup:
 ```text
 $ node dev/lessons.mjs save test
 PLAYBOOK "Changing saved state": follow its steps (2 matching lessons), section 3
-2026-11-15 "A test read the save once, right after a toast, and saw old values", lesson 3
+lesson 3: 2026-11-15 "A test read the save once, right after a toast, and saw old values"
     a test that checks state through the save polls it after the event, and does not read it once.
 -- node dev/lessons.mjs --section <number> prints a section's steps and its lessons' rules: give the section's number, never its name
 -- record the ones that apply by number, never by name: node dev/lessons.mjs --checked section <number> lesson <number>, or --checked none
