@@ -274,3 +274,74 @@ test('a lookup prints each section\'s number, --section takes it, and step 3 nev
     assert.doesNotMatch(step3, /--section "/, `${copy}: step 3 puts a section's name in a command`);
   }
 });
+
+// Q121: the record of the lessons checked. The API can return a note written
+// before a tool call as a summarized thinking block, which the lessons gate
+// never reads, and a tool call's input is stored as written. So step 2 runs
+// --checked with the numbers a lookup printed, never a name or a title, and
+// the script prints them back for the user to read.
+const CHECKED = {lessons: SECTION_LESSONS, playbook: SECTION_BOOK};
+const HINT = '-- record the ones that apply by number, never by name: node dev/lessons.mjs --checked section <number> lesson <number>, or --checked none';
+
+test("a lookup prints each open lesson's number, counted from the oldest entry, and how to record them", () => {
+  const look = run(['migration'], CHECKED);
+  assert.match(look.out, /^2026-03-01 "A deploy skipped the migration", lesson 4$/m);
+  assert.ok(look.out.split('\n').includes(HINT), look.out);
+  const newer = LESSONS + entry('2026-04-01', 'A migration ran twice', {rule: 'run each migration once'}) + SECTION_LESSONS.slice(LESSONS.length);
+  const again = run(['migration'], {...CHECKED, lessons: newer});
+  assert.match(again.out, /^2026-04-01 "A migration ran twice", lesson 5$/m);
+  assert.match(again.out, /^2026-03-01 "A deploy skipped the migration", lesson 4$/m, 'a new entry at the top keeps the numbers');
+  const nothing = run(['zebra'], CHECKED);
+  assert.ok(nothing.out.split('\n').includes(HINT), `a lookup that finds nothing says how to record that: ${nothing.out}`);
+  assert.match(run([], CHECKED).out, /\| --section <number> \| --checked none \| --checked \[section <number>\.\.\.\] \[lesson <number>\.\.\.\] \|/);
+});
+
+test('--checked prints the sections and lessons it is given by number, or none', () => {
+  const none = run(['--checked', 'none'], CHECKED);
+  assert.equal(none.code, 0, none.out);
+  assert.equal(none.out, 'Lessons checked: none apply\n');
+  const some = run(['--checked', 'section', '3', '4', 'lesson', '4'], CHECKED);
+  assert.equal(some.code, 0, some.out);
+  assert.equal(some.out, 'Lessons checked:\n  section 3: PLAYBOOK "Changing saved state"\n  section 4: PLAYBOOK "Deploying"\n  lesson 4: 2026-03-01 "A deploy skipped the migration"\n');
+  const cased = run(['--checked', 'Lesson', '1'], CHECKED);
+  assert.equal(cased.code, 0, cased.out);
+  assert.match(cased.out, /^ {2}lesson 1: 2026-01-01 "Saved state was lost"$/m);
+  const missing = run(['--checked', 'section', '9', 'lesson', '0', '2'], CHECKED);
+  assert.equal(missing.code, 1, missing.out);
+  assert.match(missing.out, /^ {2}section 9: no section 9 in PLAYBOOK\.md, which has 4$/m);
+  assert.match(missing.out, /^ {2}lesson 0: no lesson 0 in LESSONS\.md, which has 4$/m);
+  assert.match(missing.out, /^ {2}lesson 2: 2026-01-15 "A cache went stale"$/m);
+  // A name is printed, never run: the command holds only numbers.
+  const book = `${SECTION_BOOK}\n## Ship $(touch marker)\n\n1. Ship it.\n`;
+  assert.match(run(['--checked', 'section', '5'], {...CHECKED, playbook: book}).out, /^ {2}section 5: PLAYBOOK "Ship \$\(touch marker\)"$/m);
+});
+
+test('--checked takes none alone, or section and lesson each with numbers, and no other mode', () => {
+  const usage = /^usage: node dev\/lessons\.mjs /m;
+  const form = /^--checked takes none alone, or section and lesson, each followed by the numbers a lookup printed: --checked section 3 lesson 12$/m;
+  for (const args of [['--checked'], ['--checked', '--checked', 'none'], ['--checked', 'none', '--check'], ['--check', '--checked', 'none'], ['--checked', 'none', '--json'], ['--section', '3', '--checked', 'none'], ['--checked', 'none', '--section', '3'], ['--checked', 'section', '-3'], ['--checked', 'none', '--leads']]) {
+    const r = run(args, CHECKED);
+    assert.equal(r.code, 2, `${args.join(' ')}: ${r.out}`);
+    assert.match(r.out, usage, args.join(' '));
+  }
+  for (const args of [['--checked', '3'], ['--checked', 'section'], ['--checked', 'section', 'lesson', '1'], ['--checked', 'lesson', '1', 'section'], ['--checked', 'none', 'section', '3'], ['--checked', 'none', 'none'], ['--checked', 'deploy'], ['--checked', 'section', '3x'], ['--checked', 'section', '1e3'], ['--checked', 'section', '1234567890'], ['deploy', '--checked', 'none']]) {
+    const r = run(args, CHECKED);
+    assert.equal(r.code, 2, `${args.join(' ')}: ${r.out}`);
+    assert.match(r.out, form, args.join(' '));
+  }
+});
+
+test('step 2 records the lessons with --checked and their numbers, in all three PLAYBOOK copies', () => {
+  for (const copy of [TEMPLATES, resolve(TEMPLATES, '../../lessons-learned-codex/templates'), resolve(TEMPLATES, '../../..')]) {
+    const lines = readFileSync(join(copy, 'PLAYBOOK.md'), 'utf8').split(/\r?\n/);
+    const at = lines.indexOf('## The lessons check');
+    const step2 = lines.slice(at).find((l) => l.startsWith('2. '));
+    assert.match(step2, /`node dev\/lessons\.mjs --checked section <number> lesson <number>`/, copy);
+    // The none form may follow the full command as `--checked none`, to keep
+    // the section within its budget.
+    assert.match(step2, /`(node dev\/lessons\.mjs )?--checked none`/, copy);
+    assert.doesNotMatch(step2, /<the titles|--checked "/, `${copy}: step 2 puts a title in the record`);
+    const step3 = lines.slice(at).find((l) => l.startsWith('3. Follow each rule named.'));
+    assert.doesNotMatch(step3, /named in that line/, `${copy}: step 3 names the step 2 line, which is a command now`);
+  }
+});

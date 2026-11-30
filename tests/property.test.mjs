@@ -79,12 +79,13 @@ function log(rules) {
   return LESSONS + rules.map((rule, i) =>
     `\n## 2026-01-01: Case ${i}\n- What went wrong: x\n- Why: x\n- Rule going forward: ${rule}\n- Evidence: x\n- Status: open\n`).join('');
 }
-// The printed rule of each case, by its number, from a lookup's output.
+// The printed rule of each case, by its number, from a lookup's output. A
+// lesson's key line ends in its number for --checked.
 function printedRules(out) {
   const lines = out.split(/\r?\n/);
   const rules = new Map();
   lines.forEach((line, i) => {
-    const m = line.match(/^2026-01-01 "Case (\d+)"$/);
+    const m = line.match(/^2026-01-01 "Case (\d+)", lesson \d+$/);
     if (m) rules.set(Number(m[1]), (lines[i + 1] || '').replace(/^ {4}/, ''));
   });
   return rules;

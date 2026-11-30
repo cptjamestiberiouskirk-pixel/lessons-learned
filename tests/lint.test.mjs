@@ -189,6 +189,15 @@ test('SHIPPED_STEPS holds the key of each step of the playbook template, and no 
   assert.deepEqual([...(SHIPPED_STEPS || [])].sort(), [...want].sort(), `SHIPPED_STEPS should be: ${want.map((k) => `'${k}'`).join(', ')}`);
 });
 
+// Every repo set up starts from the templates, so a template part over its
+// budget warns in each of them. In Q121 a longer step 2 took "The lessons
+// check" to about 1,564 tokens, over the section budget of 1,500.
+test('the templates, as setup copies them, lint with no size-budget finding', () => {
+  const T = resolve(HERE, '../plugins/lessons-learned/templates');
+  const {json} = lint({'LESSONS.md': readFileSync(join(T, 'LESSONS.md'), 'utf8'), 'PLAYBOOK.md': readFileSync(join(T, 'PLAYBOOK.md'), 'utf8')});
+  assert.deepEqual(json.findings.filter((f) => f.rule === 'size-budget'), [], 'a template part is over its budget');
+});
+
 test('--pairs prints at most 40 pairs, strongest first, and says how many it found', () => {
   const steps = [];
   for (let k = 0; k < 60; k++) steps.push(`${2 * k + 1}. Never push the release branch number${k} from a script.`, `${2 * k + 2}. Always push the release branch from the release script.`);
