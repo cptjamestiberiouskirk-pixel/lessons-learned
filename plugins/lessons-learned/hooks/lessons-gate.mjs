@@ -25,7 +25,7 @@ import {createHash} from 'node:crypto';
 
 // The fingerprint of this release's templates/lessons.mjs, as the setup skill
 // computes it (sha256 of the text with CRLF made LF). A test keeps it equal.
-const FINGERPRINT = '33761f01dc2d30a8b364f1c1de092b3b97153d890be48e92835f3a3194661130';
+const FINGERPRINT = 'e6fbdd657db38749bc55b6d7eb040dcbdaf1ad54c3fda6f6b48ea83516cf8218';
 // The fingerprints of the released scripts, from each release tag's
 // templates/lessons.mjs. Each takes `node dev/lessons.mjs <word>...` as a
 // lookup, so a repo set up by an older release still needs one. None knows

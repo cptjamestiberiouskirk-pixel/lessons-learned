@@ -49,6 +49,19 @@ test('the Codex copy has one skill, lessons-setup, with only a name and a descri
   assert.match(front[1], /^name: lessons-setup$/m);
 });
 
+// A script the user kept may be one setup never checked. Step 5 hashes it
+// before it runs anything with it.
+test('both skills run the fingerprint command in step 5 before they run the repo\'s script', () => {
+  for (const [name, skill] of [['setup', claudeSkill], ['lessons-setup', codexSkill]]) {
+    const verify = skill.slice(skill.indexOf('### 5. Verify'), skill.indexOf('### 6. Report'));
+    const run = verify.indexOf('`node dev/lessons.mjs');
+    const hash = verify.indexOf('fingerprint command');
+    assert.ok(run >= 0 && hash >= 0, `${name}: step 5 names the script and the fingerprint command`);
+    assert.ok(hash < run, `${name}: step 5 runs the repo's script before its fingerprint command`);
+    assert.match(verify.slice(hash, run), /this plugin's value/, `${name}: step 5 runs the script only on this plugin's value`);
+  }
+});
+
 test('the Codex skill names no Claude Code placeholder, tool or slash command', () => {
   assert.doesNotMatch(codexSkill, /\$\{CLAUDE_|CLAUDE_PLUGIN_ROOT|Read tool|Write tool|\/lessons-learned:|lessons-learned:setup/);
 });

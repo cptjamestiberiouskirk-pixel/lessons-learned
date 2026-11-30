@@ -67,9 +67,32 @@ codex plugin add lessons-learned-codex@lessons-learned-codex
 
 In the ChatGPT desktop app, you can also open the Plugins directory and choose **lessons-learned-codex** from the added marketplace. Confirm with `codex plugin list`, then start a new chat in the target repository and run `lessons-setup`.
 
+### Updating
+
+Claude Code doesn't update this plugin by itself. It leaves auto-update off for a marketplace added this way, and it keeps its cached copy until the plugin's version changes. To update in Claude Code, run in a terminal:
+
+```sh
+claude plugin marketplace update lessons-learned
+claude plugin update lessons-learned@lessons-learned
+```
+
+Then start a new session. A session that is already open keeps the old hooks until you run `/reload-plugins` in it.
+
+Codex may refresh a marketplace added from GitHub when it starts, and that can bring in the new release by itself. To see which version you have, run `codex plugin list`. If it still shows the old one, update in a terminal:
+
+```sh
+codex plugin marketplace upgrade lessons-learned-codex
+codex plugin remove lessons-learned-codex@lessons-learned-codex
+codex plugin add lessons-learned-codex@lessons-learned-codex
+```
+
+Either way, start a new chat, then check the plugin's hooks: in the CLI, run `/hooks` in a chat, and in the desktop app, open Settings > Hooks. Codex runs a plugin's hook only after you trust it, and keeps the trust for each hook on its own. Trust each of this plugin's hooks that isn't trusted yet. After an update from 0.4.0, the lessons gate has changed and the lint hook is new.
+
+An update doesn't change the files in a repo you set up. To bring a repo up to date, run setup again in that repo. For a script from 0.2.0 or later, setup names its release and lists what changed since. It asks before it replaces `dev/lessons.mjs`. It also offers, each on its own, the parts of `PLAYBOOK.md`'s "The lessons check" and of the `LESSONS.md` header that differ from this release. A change to the lessons check's steps, such as 0.5.0's record in step 2, comes in only through that offer. A script from 0.1.0 shows as another version: setup asks before it replaces it, but offers no template parts. Compare `PLAYBOOK.md` and the `LESSONS.md` header with the templates yourself and ask setup to bring in what differs, as the 0.2.0 and 0.3.0 notes in `CHANGELOG.md` say.
+
 ### What Setup Does
 
-Setup inspects the repo first, shows what it plans to write, and waits for your approval. It adds only what is missing, marks the lessons files to stay out of releases and git archives, and can add a CI check or pre-commit hook running `node dev/lessons.mjs --doctor` if you want one.
+Setup inspects the repo first, shows what it plans to write, and waits for your approval. It adds what is missing, replaces an older script only on your yes (see "Updating" above), marks the lessons files to stay out of releases and git archives, and can add a CI check or pre-commit hook running `node dev/lessons.mjs --doctor` if you want one.
 
 ### Requirements
 
