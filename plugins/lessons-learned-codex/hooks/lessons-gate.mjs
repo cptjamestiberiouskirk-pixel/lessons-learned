@@ -28,16 +28,17 @@ import {createHash} from 'node:crypto';
 const FINGERPRINT = 'e6fbdd657db38749bc55b6d7eb040dcbdaf1ad54c3fda6f6b48ea83516cf8218';
 // The fingerprints of the released scripts, from each release tag's
 // templates/lessons.mjs. Each takes `node dev/lessons.mjs <word>...` as a
-// lookup, so a repo set up by an older release still needs one. None knows
-// --checked and each prints its usage for it, but the gate reads the
-// command, not its output, so the record counts there too. Any other script
-// is a mismatch: it may not be a lookup at all.
+// lookup, so a repo set up by an older release still needs one. Those
+// before v0.5.0 don't know --checked and print their usage for it, but the
+// gate reads the command, not its output, so the record counts there too.
+// Any other script is a mismatch: it may not be a lookup at all.
 const RELEASED = new Set([
   'e6b41bf9d1ddda284178590e08a7abcdf6c5b0d7877f05b2b7290f3dc9ffa130', // v0.2.0
   'ec55848c3c07540568dd52be8e0a2cba47408f153490ae7976b9cd591333e455', // v0.2.1
   'ae8257c08a861066ec1bc5c4eca66b88e4a3e44ba68bde7c17111964041a1622', // v0.3.0
   '86d3cd28d4d1cbb16eeb04e21fc9bbe542cc86ac1326c03d84deb09f8e5d04ea', // v0.3.1
   '909da94a2c53a0b0e46aa7d34e4d3e483bb080d4a822a37a94248400cf39881a', // v0.4.0
+  'e6fbdd657db38749bc55b6d7eb040dcbdaf1ad54c3fda6f6b48ea83516cf8218', // v0.5.0
 ]);
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
