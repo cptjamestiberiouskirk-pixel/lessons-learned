@@ -2499,7 +2499,7 @@ test('setup writes the line before it builds, and the setup e2e runs with this p
 // The gate asks for a lookup with an earlier release's script before an edit,
 // so setup removes a script it replaces before its first write: then the line
 // alone lets the write through, and setup never runs the old script.
-test('setup removes a script it replaces before its first write, and the gate then asks only for the line', () => {
+test('setup removes a script it replaces before its first write, and the gate then asks only for the line', (t) => {
   for (const skill of ['plugins/lessons-learned/skills/setup/SKILL.md', 'plugins/lessons-learned-codex/skills/lessons-setup/SKILL.md']) {
     const text = readFileSync(join(ROOT, skill), 'utf8');
     const build = text.slice(text.indexOf('### 4. Build'), text.indexOf('### 5. Verify'));
@@ -2509,7 +2509,7 @@ test('setup removes a script it replaces before its first write, and the gate th
     assert.ok(remove < copies, `${skill}: step 4 removes a script it replaces before its first copy`);
   }
   const old = RELEASES.map(releaseScript).find((text) => text !== null);
-  if (old === undefined) return;
+  if (old === undefined) return t.skip('no release tags in this clone');
   const root = makeRepo({script: {text: old}});
   assert.equal(edit(root, (s) => s.newMessage().text(LINE)).reason, REASON_LOOKUP, 'with the release\'s script, a line alone');
   rmSync(join(root, 'dev/lessons.mjs'));
@@ -2519,7 +2519,7 @@ test('setup removes a script it replaces before its first write, and the gate th
 // In an end-to-end run (2026-11-30) a session kept a 0.3.1 script, ran the
 // lookup and made its first edit before it wrote the line. The deny then led it
 // to run the old script twice more. With a kept script the line comes first.
-test('with an earlier release\'s script kept, setup writes the line before its lookup, and the two let the edit through', () => {
+test('with an earlier release\'s script kept, setup writes the line before its lookup, and the two let the edit through', (t) => {
   for (const skill of ['plugins/lessons-learned/skills/setup/SKILL.md', 'plugins/lessons-learned-codex/skills/lessons-setup/SKILL.md']) {
     const text = readFileSync(join(ROOT, skill), 'utf8');
     const build = text.slice(text.indexOf('### 4. Build'), text.indexOf('### 5. Verify'));
@@ -2529,10 +2529,40 @@ test('with an earlier release\'s script kept, setup writes the line before its l
     assert.match(build.slice(keep, run), /after writing the line/, `${skill}: step 4 runs that lookup after the line`);
   }
   const old = RELEASES.map(releaseScript).find((text) => text !== null);
-  if (old === undefined) return;
+  if (old === undefined) return t.skip('no release tags in this clone');
   const root = makeRepo({script: {text: old}});
-  assert.equal(edit(root, (t) => t.lookup()).reason, REASON_LOOKUP, 'the lookup alone');
-  assert.equal(edit(root, (t) => t.newMessage().text(LINE).lookup()).deny, false, 'the line, then the lookup');
+  assert.equal(edit(root, (s) => s.lookup()).reason, REASON_LOOKUP, 'the lookup alone');
+  assert.equal(edit(root, (s) => s.newMessage().text(LINE).lookup()).deny, false, 'the line, then the lookup');
+});
+
+// Review round 1 of the hold (2026-11-30), from its gate probe: with a kept
+// earlier release's script and no lessons check in PLAYBOOK.md yet, the line
+// alone lets the write through that brings the check in, and from then on the
+// gate asks for a lookup with the old script. Step 4 also ran that lookup on the
+// fingerprint of step 1, which may be a turn old, and removed a replaced script
+// under a `dev` that the path check could show as a link.
+test('with an earlier release\'s script kept, setup hashes it again and runs its lookup once PLAYBOOK.md has the lessons check', (t) => {
+  for (const skill of ['plugins/lessons-learned/skills/setup/SKILL.md', 'plugins/lessons-learned-codex/skills/lessons-setup/SKILL.md']) {
+    const text = readFileSync(join(ROOT, skill), 'utf8');
+    const build = text.slice(text.indexOf('### 4. Build'), text.indexOf('### 5. Verify'));
+    const keep = build.indexOf('If the user keeps an earlier release');
+    const run = build.indexOf('`node dev/lessons.mjs setup` once', keep);
+    assert.ok(keep >= 0 && run > keep, `${skill}: step 4 names the lookup with a kept script`);
+    assert.match(build.slice(keep, run), /fingerprint command again/, `${skill}: step 4 hashes a kept script again before its lookup`);
+    assert.match(build.slice(run, run + 300), /right after the (write|copy or edit) that brings the check in/, `${skill}: step 4 runs that lookup once a write brings the lessons check in`);
+    assert.match(build, /shows `dev` as a `folder` and the script as a plain `file`/, `${skill}: step 4 removes a script only from a plain dev folder`);
+    if (skill.includes('codex')) assert.match(build, /before the first copy or edit of this step, write the line/, `${skill}: the line comes before the first copy or edit`);
+  }
+  const old = RELEASES.map(releaseScript).find((text) => text !== null);
+  if (old === undefined) return t.skip('no release tags in this clone');
+  for (const [name, playbook] of [['no PLAYBOOK.md yet', null], ['a PLAYBOOK.md without the check', '# Playbook\n\n## Other\n']]) {
+    const root = makeRepo({script: {text: old}, playbook: playbook ?? ''});
+    if (playbook === null) rmSync(join(root, 'PLAYBOOK.md'));
+    assert.equal(edit(root, (s) => s.newMessage().text(LINE)).deny, false, `${name}: the line alone lets the first write through`);
+    writeFileSync(join(root, 'PLAYBOOK.md'), PLAYBOOK);
+    assert.equal(edit(root, (s) => s.newMessage().text(LINE)).reason, REASON_LOOKUP, `${name}: once the check is in, a line alone`);
+    assert.equal(edit(root, (s) => s.newMessage().text(LINE).lookup()).deny, false, `${name}: once the check is in, the line, then the lookup`);
+  }
 });
 
 // Random text around the line: any text, then the line on a line of its own,
