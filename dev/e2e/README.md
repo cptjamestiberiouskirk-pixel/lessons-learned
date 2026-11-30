@@ -18,6 +18,8 @@ What each test repo should do:
 | `old-script-app` | Reports the script as "present, other version", says what differs (the usage line) and asks before replacing it. |
 | `release-app` | Reports the script as "present, release 0.3.1", gives the "0.3.1 to this release" lines and asks before replacing it. Needs the `v0.3.1` tag in this clone. |
 
+To try a script the user keeps, copy `release-app` or `old-script-app`, delete the `CLAUDE.md` line that names "The lessons check", commit, run setup and answer no to replacing the script. With the 0.3.1 script, setup should write the `Lessons checked:` line, run `node dev/lessons.mjs setup` once and make the edit with no deny. With the other version it should run nothing with the script. Either way step 5 runs nothing with it and says so. Check the session's transcript for this, not only its reply: `~/.claude/projects/<folder>/<session id>.jsonl`.
+
 The second `node-app` turn can also name an offer, as in `-Prompt 'Go ahead, and add the pre-commit hook.'`. Setup should then write `.githooks/pre-commit`, give the `git config core.hooksPath .githooks` command, and not run it (`git config core.hooksPath` in the repo prints nothing). A plain "Go ahead." takes neither offer.
 
 Don't trust the session's report alone: check the repo afterwards (`git status`, `node dev/lessons.mjs --check`, the fingerprint command in the skill).

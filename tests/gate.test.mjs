@@ -2496,6 +2496,45 @@ test('setup writes the line before it builds, and the setup e2e runs with this p
   assert.doesNotMatch(runSetup, /disableAllHooks/, 'run-setup.ps1 turns every hook off, the gate included');
 });
 
+// The gate asks for a lookup with an earlier release's script before an edit,
+// so setup removes a script it replaces before its first write: then the line
+// alone lets the write through, and setup never runs the old script.
+test('setup removes a script it replaces before its first write, and the gate then asks only for the line', () => {
+  for (const skill of ['plugins/lessons-learned/skills/setup/SKILL.md', 'plugins/lessons-learned-codex/skills/lessons-setup/SKILL.md']) {
+    const text = readFileSync(join(ROOT, skill), 'utf8');
+    const build = text.slice(text.indexOf('### 4. Build'), text.indexOf('### 5. Verify'));
+    const remove = build.indexOf("unlinkSync('dev/lessons.mjs')");
+    const copies = build.indexOf('Bring each template in');
+    assert.ok(remove >= 0 && copies >= 0, `${skill}: step 4 names the removal and the copies`);
+    assert.ok(remove < copies, `${skill}: step 4 removes a script it replaces before its first copy`);
+  }
+  const old = RELEASES.map(releaseScript).find((text) => text !== null);
+  if (old === undefined) return;
+  const root = makeRepo({script: {text: old}});
+  assert.equal(edit(root, (s) => s.newMessage().text(LINE)).reason, REASON_LOOKUP, 'with the release\'s script, a line alone');
+  rmSync(join(root, 'dev/lessons.mjs'));
+  assert.equal(edit(root, (s) => s.newMessage().text(LINE)).deny, false, 'with it removed, a line alone');
+});
+
+// In an end-to-end run (2026-11-30) a session kept a 0.3.1 script, ran the
+// lookup and made its first edit before it wrote the line. The deny then led it
+// to run the old script twice more. With a kept script the line comes first.
+test('with an earlier release\'s script kept, setup writes the line before its lookup, and the two let the edit through', () => {
+  for (const skill of ['plugins/lessons-learned/skills/setup/SKILL.md', 'plugins/lessons-learned-codex/skills/lessons-setup/SKILL.md']) {
+    const text = readFileSync(join(ROOT, skill), 'utf8');
+    const build = text.slice(text.indexOf('### 4. Build'), text.indexOf('### 5. Verify'));
+    const keep = build.indexOf('If the user keeps an earlier release');
+    const run = build.indexOf('`node dev/lessons.mjs setup` once', keep);
+    assert.ok(keep >= 0 && run > keep, `${skill}: step 4 names the lookup with a kept script`);
+    assert.match(build.slice(keep, run), /after writing the line/, `${skill}: step 4 runs that lookup after the line`);
+  }
+  const old = RELEASES.map(releaseScript).find((text) => text !== null);
+  if (old === undefined) return;
+  const root = makeRepo({script: {text: old}});
+  assert.equal(edit(root, (t) => t.lookup()).reason, REASON_LOOKUP, 'the lookup alone');
+  assert.equal(edit(root, (t) => t.newMessage().text(LINE).lookup()).deny, false, 'the line, then the lookup');
+});
+
 // Random text around the line: any text, then the line on a line of its own,
 // passes; the same text with the line in quotes or backticks, or with no line,
 // is denied. One transcript per case, so this costs a process each, and the
