@@ -2551,12 +2551,16 @@ test('with an earlier release\'s script kept, setup hashes it again and runs its
     assert.match(build.slice(keep, run), /fingerprint command again/, `${skill}: step 4 hashes a kept script again before its lookup`);
     assert.match(build.slice(run, run + 300), /right after the (write|copy or edit) that brings the check in/, `${skill}: step 4 runs that lookup once a write brings the lessons check in`);
     assert.match(build, /shows `dev` as a `folder` and the script as a plain `file`/, `${skill}: step 4 removes a script only from a plain dev folder`);
-    if (skill.includes('codex')) assert.match(build, /before the first copy or edit of this step, write the line/, `${skill}: the line comes before the first copy or edit`);
     // The first call the gate checks: any Write or Edit in Claude Code, an
-    // apply_patch in Codex (a copy through node is not gated there).
-    const first = skill.includes('codex') ? 'edit' : 'write';
-    assert.ok(build.includes(`once: before the first ${first} if \`PLAYBOOK.md\` already has the lessons check`), `${skill}: a kept script's lookup comes before the first ${first}`);
-    assert.ok(build.includes(`remove it before that first ${skill.includes('codex') ? 'copy or edit' : 'write'}, once the path check`), `${skill}: a replaced script is removed before the first gated call`);
+    // apply_patch in Codex (a copy through node is not gated there). The line
+    // and the removal come before Codex's first copy too.
+    const codex = skill.includes('codex');
+    const first = codex ? 'edit' : 'write';
+    const early = codex ? 'copy or edit' : 'write';
+    assert.ok(build.includes(`before the first ${early} of this step, write the line`), `${skill}: the line comes before the first ${early}`);
+    assert.ok(build.includes(`once: before the first ${first} if \`PLAYBOOK.md\` already has the lessons check, or else right after the ${early} that brings the check in, before the next ${first}.`), `${skill}: a kept script's lookup comes before the first ${first}, or right after the ${early} that brings the check in`);
+    assert.ok(build.includes(`remove it before that first ${early}, once the path check`), `${skill}: a replaced script is removed before the first gated call`);
+    assert.ok(build.includes(`was removed before the first ${early}, as above`), `${skill}: the copy paragraph places the removal as above`);
   }
   const old = RELEASES.map(releaseScript).find((text) => text !== null);
   if (old === undefined) return t.skip('no release tags in this clone');
