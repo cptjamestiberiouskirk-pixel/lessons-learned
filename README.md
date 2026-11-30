@@ -69,7 +69,7 @@ In the ChatGPT desktop app, you can also open the Plugins directory and choose *
 
 ### Updating
 
-An installed plugin doesn't update itself. Claude Code leaves auto-update off for a marketplace added this way, and it keeps its cached copy until the plugin's version changes. To update in Claude Code, run in a terminal:
+Claude Code doesn't update this plugin by itself. It leaves auto-update off for a marketplace added this way, and it keeps its cached copy until the plugin's version changes. To update in Claude Code, run in a terminal:
 
 ```sh
 claude plugin marketplace update lessons-learned
@@ -78,7 +78,7 @@ claude plugin update lessons-learned@lessons-learned
 
 Then start a new session. A session that is already open keeps the old hooks until you run `/reload-plugins` in it.
 
-To update in Codex:
+Codex may refresh a marketplace added from GitHub when it starts, and that can bring in the new release by itself. To see which version you have, run `codex plugin list`. If it still shows the old one, update in a terminal:
 
 ```sh
 codex plugin marketplace upgrade lessons-learned-codex
@@ -86,9 +86,9 @@ codex plugin remove lessons-learned-codex@lessons-learned-codex
 codex plugin add lessons-learned-codex@lessons-learned-codex
 ```
 
-Then start a new chat. Codex may list the lessons hook as changed. It runs a plugin's hook only after you trust it, so trust it again as you did when you installed it.
+Then start a new chat. Codex may list the plugin's hooks as changed or new: the lessons gate, and the lint hook, which 0.5.0 adds. It runs a plugin's hook only after you trust it, and keeps the trust for each hook on its own, so trust each one it lists. In the CLI, run `/hooks` in a chat. In the desktop app, open Settings > Hooks.
 
-An update doesn't change the files in a repo you set up. To bring a repo's `dev/lessons.mjs` up to date, run setup again in that repo. Setup names the release the repo's script came from, lists what changed since, and asks before it replaces the script.
+An update doesn't change the files in a repo you set up. To bring a repo up to date, run setup again in that repo. Setup names the release the repo's script came from and lists what changed since. It asks before it replaces `dev/lessons.mjs`. It also offers, each on its own, the parts of `PLAYBOOK.md`'s "The lessons check" and of the `LESSONS.md` header that differ from this release. A new step in the lessons check, such as 0.5.0's record, comes in only through that offer.
 
 ### What Setup Does
 
