@@ -14,7 +14,7 @@
 // error lets the call through, and so does anything it doesn't recognise,
 // except running out of time (past DEADLINE, at its next look at the clock,
 // it stops reading and denies) and, in Claude Code, a current call it can't
-// find within POLL_FOR in a transcript that holds this session's records,
+// find by POLL_UNTIL in a transcript that holds this session's records,
 // which it denies too.
 // LESSONS_GATE=off in its environment turns it off.
 
@@ -41,11 +41,19 @@ const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
 const CHUNK = 1024 * 1024; // bytes of transcript read at a time
 const MAX_WINDOW = 32 * 1024 * 1024; // bytes of transcript read back at most
 const POLL_EVERY = 15; // ms between looks for the current call
-// ms to wait for the current call to be on disk. Claude Code can write its
-// record after the hook starts (in one test 5.9 s after the record's own
-// time), so a call still not there, in a transcript that holds this
-// session's records (ownTranscript), is denied with REASON_UNSEEN.
-const POLL_FOR = 1300;
+// ms after Node's start until which the gate waits for the current call to
+// be on disk. Claude Code can write its record after the hook starts. In
+// Q92's tests a single call's record landed within 1,238 ms of its own time,
+// and the first of two calls in a message 2,321 and 5,927 ms after it. The
+// wait is timed from Node's start, as DEADLINE is, not from its own start:
+// its last look starts once 4 s have passed, however long Node took to
+// start, and leaves about 2 s before DEADLINE to read the turn. A hook that
+// reaches the wait after 4 s (a slow start of Node, or slow work before the
+// wait) looks only once, and has less than 2 s left. A lowered
+// LESSONS_GATE_DEADLINE_MS ends it sooner (inTime). A call still not there,
+// in a transcript that holds this session's records (ownTranscript), is
+// denied with REASON_UNSEEN.
+const POLL_UNTIL = 4000;
 const MAX_FILE = 1024 * 1024; // bytes of PLAYBOOK.md or dev/lessons.mjs read
 const MAX_PATH = 4096; // characters of a path looked at; a longer one passes
 const MAX_PARTS = 512; // names in a path looked at; a deeper one passes
@@ -1527,8 +1535,8 @@ const blocks = (r) => (r.message && Array.isArray(r.message.content) ? r.message
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 // Waits until the transcript holds the assistant record of the current call,
-// and returns where that record's line ends; null if it isn't there within
-// POLL_FOR. Each look reads the file's last chunk, and the last look reads the
+// and returns where that record's line ends; null if it isn't there by
+// POLL_UNTIL. Each look reads the file's last chunk, and the last look reads the
 // whole window, for a record that over a chunk of later records follows (the
 // large results of earlier calls of the same message). What comes after the
 // record is not read. A record cut at the start of the window read (a large
@@ -1547,11 +1555,10 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const UNREAD = -1;
 async function waitForCall(fd, id) {
   const needle = Buffer.from(JSON.stringify(id));
-  // Timed as the deadline is: a step of the wall clock (Date.now) would end
-  // the wait early, or make it run on to the deadline.
-  const start = performance.now();
+  // On the deadline's clock, from Node's start: a step of the wall clock
+  // (Date.now) would end the wait early, or make it run on to the deadline.
   for (;;) {
-    const last = performance.now() - start >= POLL_FOR;
+    const last = performance.now() >= POLL_UNTIL;
     const size = Number(fstatSync(fd).size);
     let win = last ? MAX_WINDOW : CHUNK;
     let odd = false;

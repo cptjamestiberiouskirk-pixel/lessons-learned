@@ -15,6 +15,27 @@ Format, checked by `node dev/lessons.mjs --check`. A field's text may go on over
 
 A good entry: its rule says what to do next time, and someone who wasn't in the session can follow it. It is about this project, not general advice. Its evidence can be checked later: a commit, a test's name, or a file in backticks by its path from the repo root, with `, search "text"` for text the file holds on one line, at most 200 UTF-16 units, where an emoji counts as two (`node dev/lessons.mjs --stale` checks both). A name counts as a file only if it holds a `/` or ends in an extension that starts with a letter (`.md`, not `.7z`), and has only letters, digits, `.`, `_`, `-` and `/`: `Makefile` alone, or `app/[id]/page.tsx`, is skipped. And no open lesson covers it already: look it up first. If one does, that lesson has now been seen a second time, so promote it (`PLAYBOOK.md`, "The lessons check", step 5).
 
+## 2026-11-29: The plan for a longer wait named one kind of call it slows, and the suite showed a second
+- What went wrong: on `claude/late-record-wait-4s`, the plan for the gate's 4 s wait said that a call whose record comes late waits longer, and that single calls don't change. The suite, timed on main's tree and on the change, showed a second kind: a call that over 1 MB of later records follow is found only by the last look, the one that reads the whole window, so it now waits 4 s, not 1.3 s. One growth test's 9 timed runs each took the whole wait.
+- Why: I worked out the cost from what the wait is for, late records, and not from the code: I didn't list which looks can find the call and when each runs. "Counting the search limit in code points let text past V8's slow-search threshold" says to time the worst input at a new limit, which I did, but not which inputs reach it.
+- Rule going forward: before a plan states what a longer wait or a raised limit costs, read the code for each way out of the loop it bounds, and name the inputs that take each one. Then time the suite on the base commit and on the change, test by test (each test's `duration_ms` in TAP), before the cost is reported as known.
+- Evidence: `dev/release-state.md`, search "RS-A-q94-early-window"
+- Status: open
+
+## 2026-11-29: Gated edits went out in messages whose text was a note to the user
+- What went wrong: on `claude/late-record-wait-4s`, after the session was resumed from a summary, seven gated edits (of `CHANGELOG.md`, `SECURITY.md`, `dev/release-state.md` and the plugin README) went out in messages whose text was a note to the user, with no `Lessons checked:` line or with the line after the note, against PLAYBOOK "Working with the lessons gate" step 1. The gate passed each one, as the turn already held a line.
+- Why: notes on what was running came during long test runs, and I put each one in the message with the next edit. A pass from the gate showed nothing wrong, as it checks the turn, not the message.
+- Rule going forward: before each gated edit, check that the message's only text is the line, even when the turn already holds one. A pass from the gate doesn't show the step was followed. A note goes in a message whose call the gate doesn't check (a read, a test run).
+- Evidence: `PLAYBOOK.md`, search "as the only text of the message that makes the call"
+- Status: promoted to PLAYBOOK "Working with the lessons gate"
+
+## 2026-11-29: A baseline test run read the hook while it was being edited
+- What went wrong: on `claude/late-record-wait-4s`, a background run of `tests/gate.test.mjs`, started to time the suite on main's hook, was still going when the first two edits of the wait went in. For a moment the hook named `POLL_UNTIL` before it defined it, so it threw and let the call through. "time: here-doc tags that never close are read in linear time" failed on that copy (expected the lookup deny, got a pass), and the run's 116 s can't stand for main's hook.
+- Why: the tests start the hook from the working tree for each case, so an edit during a run changes what the rest of the run tests. I started the run and went on to the edit without waiting for it to end.
+- Rule going forward: while a test run that reads a file is going, don't edit that file. Run a baseline in the background from a copy of the repo at the base commit, or wait for it to end before the first edit.
+- Evidence: `tests/gate.test.mjs`, search "here-doc tags that never close are read in linear time"
+- Status: open
+
 ## 2026-11-26: A retry put text before the Lessons checked line twice
 - What went wrong: in Q93, while fixing review round 6, a message with three Edits had a paragraph and then the `Lessons checked:` line as its text, against PLAYBOOK "Working with the lessons gate" step 1. The retry, meant to send the line alone, again had a paragraph before it, with two Edits. No record of either message holds the line: each holds an empty thinking block and one whose signature holds the word "narration", with a note and no line (lines 70981 and 71020; 71020 names the words only as a mention). So the gate hook denied the later Edits of each. The next message held only the line, recorded as a text block (line 71044), and its Edit ran. The first Edit of each of the two messages went through, INFERRED as its own record landed late: the installed gate is a copy from before Q93 (its deny has 0.4.0's text), so it has the pass-through Q93 fixes. Seen a third time on 2026-11-26, after the rule was promoted, in the Codex docs fix: a message with five Edits had a note on a probe's results, then the line, as written. Its record holds a "narration" block with the note alone, ending in two line feeds, and no text block (line 73279). The first Edit ran and the other four were denied.
 - Why: each time, a note to the user on what came next went into the message that made the calls, as it does in messages without a gated call. HYPOTHESIZED, not checked: the paragraph is why the text was recorded as narration and the line dropped. The open lesson's line 65216 is a "narration" block too, and it starts with a line written alone.
@@ -27,7 +48,7 @@ A good entry: its rule says what to do next time, and someone who wasn't in the 
 - Why: CONFIRMED from the transcript (lines 65215 to 65221): the message's records are two thinking blocks and five calls, and the second thinking block starts with `Lessons checked:`. Its length is RULED OUT as the cause: of the 87 text blocks that start with the line in the session's transcript up to line 65,296, five are over 300 characters (up to 2,273), and the other thinking block that starts with it is 96. Why it was recorded as thinking is not known.
 - Rule going forward: a line written alone can still be lost. After the gate hook denies a call for the line, read how the message was recorded (its text and thinking blocks) before naming a cause, then write the line again alone and retry.
 - Evidence: `PLAYBOOK.md`, search "as the only text of the message that makes the call"
-- Status: open
+- Status: promoted to PLAYBOOK "Working with the lessons gate"
 
 ## 2026-11-26: Three claims in round 6's record went past the sources they named
 - What went wrong: in Q87 (e28b921), review round 7 found three lines of `dev/release-state.md` that their own sources contradict. RS-D-q87-commit-wording said "Twelve places" next to a `git grep` that prints 14 lines. The round 6 bullet said the deadline was lowered to 400 ms "as `tests/gate.test.mjs` does", and the tests lower it to 1 ms. Its F4 said "in each case on record" the thinking held no line, and transcript line 28030 is a thinking record that holds only a line. Seen again in round 8 (0e83484): round 7's record named the lint's leads for this lesson from a run made before a later change to the step one of them was against, so it answered a lead the lint no longer gives.
@@ -139,7 +160,7 @@ A good entry: its rule says what to do next time, and someone who wasn't in the 
 - Why: HYPOTHESIZED, and it can't be checked without the lost times: the test takes its ratio past a fixed cost of about 110 ms, and the quarter run is only about 85 ms past it, so one slow run of either lifts the ratio past 8.
 - Rule going forward: when the release check fails a timing test, run that test alone at once, 5 times on the new code and 5 on the old, and record each ratio in `dev/release-state.md` before calling it noise. A second failure of the same test gets its margin past the fixed cost widened, test first.
 - Evidence: `dev/release-state.md`, search "RS-T-commitheavy-wsl"
-- Status: open
+- Status: promoted to PLAYBOOK "Writing a timing test"
 
 ## 2026-11-24: A macOS hang that passed on its rerun was logged as a one-off, and it hit four runs
 - What went wrong: after PR 17 merged, a hook child killed at 60 s on macOS CI was logged in `dev/release-state.md` as a one-off flake, because the rerun of that job passed. Two earlier runs held the same kill on their first attempt, rerun until green and recorded nowhere. PR 18's first attempt hit it twice more: seven kills in four runs.
