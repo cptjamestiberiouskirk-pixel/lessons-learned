@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added four feature screens (`docs/screen-1..4-*.png`, excluded from release archives) and expanded `README.md` and both plugin READMEs for 0.5.0.
+
 ## 0.5.0 (2026-11-30)
 
 The lessons check's record, `node dev/lessons.mjs --checked`, which the lessons gate counts in place of the line in the session's own repo, as the first entry below says. The gate reads more of what a shell runs, waits for the call's own record, and denies a call it can't finish reading in time. A lint hook, and `--section`, `--leads` and `--pairs`.
