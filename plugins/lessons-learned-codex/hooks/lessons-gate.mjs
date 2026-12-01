@@ -4,9 +4,10 @@
 // PLAYBOOK.md has "## The lessons check", it denies an edit, a git commit or a
 // git push until, in this turn and after its last commit or push to that repo,
 // the session has run a lookup and recorded the lessons checked, both with its
-// own repo's dev/lessons.mjs where that is this plugin's script. Elsewhere it
-// asks for a visible "Lessons checked:" line in the reply's text, which counts
-// as the record in the session's own repo too.
+// own repo's dev/lessons.mjs where that is this plugin's script or an earlier
+// release's (0.2.0 to 0.5.0). Elsewhere it asks for a visible "Lessons
+// checked:" line in the reply's text, which counts as the record in the
+// session's own repo too.
 //
 // A nudge, not a security boundary: shell writes and other tools get past it.
 // It reads the target repo's PLAYBOOK.md, its dev/lessons.mjs (for the hash)
@@ -25,7 +26,7 @@ import {createHash} from 'node:crypto';
 
 // The fingerprint of this release's templates/lessons.mjs, as the setup skill
 // computes it (sha256 of the text with CRLF made LF). A test keeps it equal.
-const FINGERPRINT = 'e6fbdd657db38749bc55b6d7eb040dcbdaf1ad54c3fda6f6b48ea83516cf8218';
+const FINGERPRINT = 'b32045eaeecbaedb2a3ded06a5686d6f9b9739109a4489eb8ef8f8bb731e8f20';
 // The fingerprints of the released scripts, from each release tag's
 // templates/lessons.mjs. Each takes `node dev/lessons.mjs <word>...` as a
 // lookup, so a repo set up by an older release still needs one. Those

@@ -21,4 +21,12 @@ Label each finding CONFIRMED (reproduced: give the exact repro), INFERRED (read 
 
 ## Rounds
 
-Each round reviews the diff since the last reviewed state. Read `dev/release-state.md` first: the earlier rounds' findings and what was ruled out. Spend the round on the new diff and on the kinds of mistakes found before, and don't recheck what was ruled out unless its code changed. The stop rule: a round finds nothing CONFIRMED in the changed code.
+Each round reviews the diff since the last reviewed state. Read `dev/release-state.md` first: the earlier rounds' findings and what was ruled out. Spend the round on the new diff and on the kinds of mistakes found before, and don't recheck what was ruled out unless its code changed.
+
+**Stop rule.** Another round runs only when the last one found a CONFIRMED finding rated low or higher in what this change itself altered in shipped files (code, or text a user reads). Nits, findings from before the change, and INFERRED ones are fixed in that round's batch or deferred; they start no round.
+
+**Records are out of scope.** `dev/release-state.md`, the PR body, commit messages and lessons are not reviewed in later rounds. A wrong record is corrected without a new round.
+
+**Cap.** At most 3 rounds per change. If the rule still asks for another, stop and ask the user, with what is open and what the rounds cost.
+
+**Usage and holds.** Before each round after the first, read plan usage. At 90% or more of a weekly limit, under a usage hold, or when usage can't be read, start no round: ask.

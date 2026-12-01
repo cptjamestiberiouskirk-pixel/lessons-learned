@@ -194,7 +194,7 @@ Then start a new chat and trust each hook that isn't trusted yet, in `/hooks` or
 
 An update doesn't change the files in a repo you set up. To bring a repo up to date, run setup again there:
 
-- **A script from 0.2.0 to 0.4.0:** setup names its release, lists what changed since, and asks before it replaces `dev/lessons.mjs`. It also offers, each on its own, the parts of "The lessons check" in `PLAYBOOK.md` and of the `LESSONS.md` header that differ from this release. A change to the check's steps, such as 0.5.0's record in step 2, comes in only through that offer.
+- **A script from 0.2.0 to 0.5.0:** setup names its release, lists what changed since, and asks before it replaces `dev/lessons.mjs`. It also offers, each on its own, the parts of "The lessons check" in `PLAYBOOK.md` and of the `LESSONS.md` header that differ from this release. A change to the check's steps, such as 0.5.0's record in step 2, comes in only through that offer. Setup doesn't offer a change to "Checking your work", such as its step 6 on review rounds: copy it from the plugin's `templates/PLAYBOOK.md`.
 - **A script from 0.1.0:** setup shows it as another version and asks before it replaces it, but offers no template parts. Compare `PLAYBOOK.md` and the `LESSONS.md` header with the templates in `plugins/lessons-learned/templates/` yourself, and ask setup to bring in what differs, as the 0.2.0 and 0.3.0 notes in [CHANGELOG.md](CHANGELOG.md) say.
 
 ## Day-to-day CLI and authoring guide

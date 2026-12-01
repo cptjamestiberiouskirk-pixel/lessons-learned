@@ -17,6 +17,20 @@ Format, checked by `node dev/lessons.mjs --check`. A field's text may go on over
 
 A good entry: its rule says what to do next time, and someone who wasn't in the session can follow it. It is about this project, not general advice. Its evidence can be checked later: a commit, a test's name, or a file in backticks by its path from the repo root, with `, search "text"` for text the file holds on one line, at most 200 UTF-16 units, where an emoji counts as two (`node dev/lessons.mjs --stale` checks both). A name counts as a file only if it holds a `/` or ends in an extension that starts with a letter (`.md`, not `.7z`), and has only letters, digits, `.`, `_`, `-` and `/`: `Makefile` alone, or `app/[id]/page.tsx`, is skipped. And no open lesson covers it already: look it up first. If one does, that lesson has now been seen a second time, so promote it (`PLAYBOOK.md`, "The lessons check", step 5).
 
+## 2026-12-01: The template's lessons check fit its budget only with the default topic words
+- What went wrong: on `claude/q122-review-rounds-c2b78a`, the Limit line got longer, and "The lessons check" in the playbook template came to about 1502 tokens, over its 1500 budget. I cut it to 1499 with the template's own four topic words, and the size test passed. The setup e2e on `node-app` put in five longer words and `--doctor` warned again at about 1502. Main had left 8 tokens of room.
+- Why: the test lints the template as shipped, with its default words, but setup replaces them, so a repo's section is larger.
+- Rule going forward: a template change that makes "The lessons check" longer keeps at least the room main left under its budget, measured with five topic words of seven letters, not only with the default words. Measure both before the setup e2e.
+- Evidence: the setup e2e `node-app` run of 2026-12-01 (turn 2), `--doctor`: "section "The lessons check" is about 1502 tokens, over its budget of 1500"; `tests/lint.test.mjs`, search "the templates, as setup copies them, lint with no size-budget finding"
+- Status: open
+
+## 2026-12-01: A wait for other heavy runs matched its own command line
+- What went wrong: on `claude/q122-review-rounds-c2b78a`, before the release check, I started a background loop that ran `Get-CimInstance Win32_Process | Where-Object CommandLine -match 'release-check|boost'` until it found nothing. Its own `pwsh -Command` line held that pattern, so it would never end. I saw it only when a count gave 11, and stopped it. Another session's waiter, a `while` loop with the same pattern, was still running then.
+- Why: the check the brief gives is meant to be run once by hand. Put in a loop, the loop's own process and its shell wrappers hold the pattern too.
+- Rule going forward: a loop that waits until no process matches a pattern runs from a PowerShell script file and leaves out its own processes and other waiters: build the pattern from parts so its text isn't in any command line, and drop lines that hold the script's name or `Get-CimInstance`. Print what matched and the count before trusting that it will end.
+- Evidence: this session's run at 09:04 local on 2026-12-01: a count of 11 matches, one of them the waiter's own `pwsh -NoProfile -Command`.
+- Status: open
+
 ## 2026-11-29: Gated edits after a resume went out with a note or no text, again
 - What went wrong: on `claude/gate-evidence-in-call`, after the session was resumed from a summary, three messages that edited `SECURITY.md`, both READMEs, both `hooks.json` files, `CHANGELOG.md` and `tests/gate.test.mjs` held a note to the user or no text, not the `Lessons checked:` line alone, against PLAYBOOK "Working with the lessons gate" step 1. A fourth, an edit of `dev/release-state.md` that fixed a time, held a note, after this entry was written. The gate passed each one, as the turn already held a line. This is the second time the rule of "Gated edits went out in messages whose text was a note to the user" was seen.
 - Why: the harness asked for a few words to the user on what I was doing, and I put them, or nothing, in the message with the next edits, taking the turn's earlier line as enough.

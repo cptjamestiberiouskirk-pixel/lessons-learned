@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The playbook template's "Checking your work" has step 6, which says when review rounds stop. Another round runs only when the last one found a confirmed problem, worse than a nit, in what the change itself altered in the files that ship. Nits, problems from before the change and unconfirmed ones start no round. Later rounds leave out the records (notes of earlier rounds, the PR description, commit messages, `LESSONS.md`). At most 3 rounds per change, then the session asks the user. Before each round after the first it reads plan usage, and at 90% or more of a weekly limit, under a usage hold, or when usage can't be read, it starts no round and asks. The user's own rules win. The script's `--pairs` doesn't pair it with the template's other steps. A repo set up before keeps its playbook: setup compares only "The lessons check" with the template, so copy step 6 from the plugin's `templates/PLAYBOOK.md` by hand.
+- The playbook template's "Limit:" line said the lessons gate asks for a lookup only where `dev/lessons.mjs` is the plugin's version. The gate asks for one with an earlier release's script (0.2.0 to 0.5.0) too, and the line now says so. The gate's header comment says the same.
 - Added four feature screens (`docs/screen-1..4-*.png`, excluded from release archives) and expanded `README.md` and both plugin READMEs for 0.5.0.
 
 ## 0.5.0 (2026-11-30)
