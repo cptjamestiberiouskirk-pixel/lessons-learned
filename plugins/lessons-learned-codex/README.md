@@ -9,7 +9,7 @@ Once a repo is set up, the plugin isn't needed to follow the check: the files ar
 Its one skill, `lessons-setup`, adds:
 
 - **`LESSONS.md`:** a dated log of what went wrong, why, and the rule going forward, with evidence.
-- **`PLAYBOOK.md`:** checklists. "The lessons check" comes first, then "Checking your work", a check of your work before a change is called done, then the steps built from the log.
+- **`PLAYBOOK.md`:** checklists. "The lessons check" comes first, then "Checking your work", a check of your work before a change is called done and when review rounds stop, then the steps built from the log.
 - **`dev/lessons.mjs`:** a small script that finds lessons by topic, records the lessons checked, checks the log's format, lists lessons whose evidence may be stale and, with `--lint`, finds rules a session may not be able to follow. It reads and never writes.
 - **One line in `AGENTS.md`** that points each chat at the check. Cursor, Windsurf, OpenCode and GitHub Copilot read `AGENTS.md` too, and setup offers the line in `GEMINI.md` for Gemini CLI.
 

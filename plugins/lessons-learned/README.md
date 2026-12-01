@@ -7,7 +7,7 @@ Claude Code forgets a project's mistakes between sessions, so the same ones come
 ## What setup adds to a repo
 
 - **`LESSONS.md`:** a dated log, newest first, of what went wrong, why, and the rule going forward, with evidence someone else can check. Each entry's Status is `open`, `promoted to PLAYBOOK "<section>"` or `closed: <the test or tool that now enforces the whole rule>`.
-- **`PLAYBOOK.md`:** checklists for the project's recurring work. Its first section, "The lessons check", is what Claude runs before each significant step: look up the lessons that apply, record them by the numbers the lookup prints, follow the rules, and log anything that goes wrong before moving on. A lesson seen twice becomes a playbook step. Its second section, "Checking your work", says what to run and report before calling a change done.
+- **`PLAYBOOK.md`:** checklists for the project's recurring work. Its first section, "The lessons check", is what Claude runs before each significant step: look up the lessons that apply, record them by the numbers the lookup prints, follow the rules, and log anything that goes wrong before moving on. A lesson seen twice becomes a playbook step. Its second section, "Checking your work", says what to run and report before calling a change done, and when review rounds stop.
 - **`dev/lessons.mjs`:** finds lessons by topic, prints a section's steps with the rules of its lessons, records the lessons checked, and checks both files. It reads and never writes.
 - **One line in `CLAUDE.md`** that points every session at the lessons check. Setup also offers it in `AGENTS.md` when the repo is worked on from Codex or another agent that reads that file (Cursor, Windsurf, OpenCode, GitHub Copilot), and in `GEMINI.md` for Gemini CLI.
 

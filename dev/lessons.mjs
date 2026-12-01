@@ -1585,7 +1585,7 @@ const WEAK_SHARED = 4;
 // template's steps.
 export const SHIPPED_STEPS = new Set([
   '571da1f9351a8b54', '787b7219285e39ac', 'a8fefcdd757c9340', '74058ac1afb648eb', '38dd8e6d512dcef7', '6762c6796d9085c1',
-  '593310ba476f9a3c', '1723d7cd773a3a79', '777077b20da876e2', 'bf077e03e5a79af5', '98fe0333a5b322b7',
+  '593310ba476f9a3c', '1723d7cd773a3a79', '777077b20da876e2', 'bf077e03e5a79af5', '98fe0333a5b322b7', 'df98e01570240511',
 ]);
 export const stepKey = (text) => createHash('sha256').update(text.replace(/\s+/g, ' ').trim()).digest('hex').slice(0, 16);
 const RULE_LINE =/^\s*(?:[-*+]|\d{1,9}\.) |\b(?:must|never|always|don't|do not)\b/i;

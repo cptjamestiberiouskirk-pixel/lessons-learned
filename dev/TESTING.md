@@ -39,7 +39,7 @@ Fix and rerun at most three times. If it still fails, stop and bring it to the u
 
 ## Reviews
 
-One reviewer per area, briefed by `REVIEW.md`, over several rounds that build on each other. `dev/release-state.md` holds each round's findings, so the next round reads them and skips what was ruled out. A new reviewer is given the diff, not the author's conclusions. Rounds stop when one finds nothing CONFIRMED in the changed code.
+One reviewer per area, briefed by `REVIEW.md`, over several rounds that build on each other. `dev/release-state.md` holds each round's findings, so the next round reads them and skips what was ruled out. A new reviewer is given the diff, not the author's conclusions. When rounds stop: `REVIEW.md` "Rounds".
 
 ## Say how each commit was verified
 
