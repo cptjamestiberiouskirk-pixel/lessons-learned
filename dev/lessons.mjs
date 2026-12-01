@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// lessons.mjs from the lessons-learned plugin, version 0.5.0.
+// lessons.mjs from the lessons-learned plugin, version 0.6.0.
 // Prints the rules in LESSONS.md for the lessons check in PLAYBOOK.md, and checks
 // the log's format. Reads LESSONS.md and PLAYBOOK.md (and, for --stale, the repo
 // files their evidence names) and writes nothing.
@@ -84,7 +84,7 @@ import {closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpath
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-export const VERSION = '0.5.0';
+export const VERSION = '0.6.0';
 export const USAGE =
   'usage: node dev/lessons.mjs [--dir <folder>] [--check | --all | --stale | --lint [--leads] [--all] [--json] | --doctor [--leads] [--all] [--json] | --leads | --pairs [--json] | --section <number> | --checked none | --checked [section <number>...] [lesson <number>...] | <word>...]';
 export const CHECKED_FORM = '--checked takes none alone, or section and lesson, each followed by the numbers a lookup printed: --checked section 3 lesson 12';
