@@ -115,7 +115,7 @@ The plugin has two hooks: the gate, here, and the lint hook, below. In a repo wh
 
 What counts depends on the repo:
 
-- **In the repo the session works in,** where its `dev/lessons.mjs` is this plugin's version or an earlier release's (0.2.0 to 0.5.0), Claude must have run a lookup with it (`node dev/lessons.mjs <words>`), and then either a record with it (`node dev/lessons.mjs --checked ...`) or a visible `Lessons checked:` line in its reply. The gate reads the record's command, not its output, so a record counts even where an earlier release's script prints its usage for it.
+- **In the repo the session works in,** where its `dev/lessons.mjs` is this plugin's version or an earlier release's (0.2.0 to 0.6.0), Claude must have run a lookup with it (`node dev/lessons.mjs <words>`), and then either a record with it (`node dev/lessons.mjs --checked ...`) or a visible `Lessons checked:` line in its reply. The gate reads the record's command, not its output, so a record counts even where an earlier release's script prints its usage for it.
 - **Elsewhere,** only the line counts.
 
 The record is there because the line can be lost: the API can return text written before a call as a summarized thinking block, which the gate doesn't read. The denial tells Claude what to do, and Claude retries:
