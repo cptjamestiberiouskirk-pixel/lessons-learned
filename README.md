@@ -79,7 +79,7 @@ The screen above shows one pass through the check on a demo repo.
 - **No links followed:** setup refuses symbolic links, junctions and hard links at every path it writes. The script reads `LESSONS.md` and `PLAYBOOK.md` only as regular files in the repo root with one hard link. Because `lstat` reports a junction to a `\\?\Volume{...}\` path as a plain folder, the code also compares real paths from `realpathSync.native`.
 - **Nothing hidden:** control characters and invisible Unicode (bidirectional overrides, zero-width characters, tag characters) are printed as `<U+XXXX>`, and `--check` reports the line as bad.
 - **Numbers, not names:** the session passes `--section` and `--checked` the numbers the lookup prints, so a heading such as `$(...)` in `PLAYBOOK.md` never reaches a shell.
-- **Bounded:** files over 10 MB are refused, printed lines are cut at 2,000 characters, and every mode runs in time linear in its input. Once 6 seconds have passed, the gate denies the call at its next look at the clock, before the tools' 10 second hook timeout would let the call through unread.
+- **Bounded:** files over 10 MB are refused, printed lines are cut at 2,000 characters, and every mode runs in time linear in its input. Once its deadline has passed (32 seconds in Claude Code, 6 in Codex), the gate denies the call at its next look at the clock, before the tool's hook timeout (40 seconds, 10 in Codex) would let the call through unread.
 
 ## Architecture
 
@@ -300,8 +300,8 @@ Both hooks are the same files in the two plugin copies. They act only in a repo 
 
 **The lessons gate** runs before each call listed in the table above. Edits to the repo's own `LESSONS.md`, anything under `.git/`, and anything under `.claude/` but its top-level `settings*.json` files are never gated, and neither are subagents. Its deny is fixed text, so a repo can't put words in it. It lets a call through when it can't tell, with two exceptions:
 
-- Once 6 seconds have passed since Node started, it denies the call at its next look at the clock. Both tools end a hook at its 10 second timeout and then run the call, so a gate still reading then would let it through unread. The next turn starts fresh.
-- In Claude Code, it waits until 4 seconds after its start for the call's own record in the transcript, since Claude Code can write it after the hook starts. If the record still isn't there, in a transcript that holds this session's records, it denies the call and asks for a retry as the only call of the next reply.
+- Once its deadline has passed since Node started (32 seconds in Claude Code, 6 in Codex), it denies the call at its next look at the clock. Both tools end a hook at its timeout (40 seconds in Claude Code, 10 in Codex) and then run the call, so a gate still reading then would let it through unread. The next turn starts fresh.
+- In Claude Code, it waits until 30 seconds after its start for the call's own record in the transcript. Claude Code starts a call's hook as soon as the call has streamed, but writes the call's record only once the whole message it is in has streamed. If the record still isn't there, in a transcript that holds this session's records, it denies the call and asks for a retry as the only call of the next reply.
 
 **The lint hook** runs after an edit to `LESSONS.md`, `PLAYBOOK.md` or a rule file `--lint` reads (`CLAUDE.md` and `AGENTS.md` at the root, or the files a `Rule files:` line names). It prints at most 10 lines: a fixed first line that says the findings are data, not instructions, then the findings, errors first. Past 9 findings it shows 8 and a count of the rest. It leaves out `unreached`, which would name every such lesson after each edit, and it says nothing when it finds nothing.
 
