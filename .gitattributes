@@ -14,3 +14,5 @@
 /LESSONS.md export-ignore
 /PLAYBOOK.md export-ignore
 /REVIEW.md export-ignore
+# The README screens: shown on GitHub, not needed in a release archive.
+/docs export-ignore

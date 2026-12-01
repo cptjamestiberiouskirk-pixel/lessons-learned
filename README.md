@@ -1,53 +1,139 @@
 <div align="center">
-  <img src="plugins/lessons-learned/.claude-plugin/icon.png" alt="lessons-learned icon" width="96" height="96" />
 
-  # lessons-learned
+<img src="plugins/lessons-learned/.claude-plugin/icon.png" alt="lessons-learned icon" width="96" height="96">
 
-  **A lessons-learned log and playbook for each repo, so coding agents stop repeating the same mistakes.**
+# lessons-learned
 
-  [![Tests](https://github.com/cptjamestiberiouskirk-pixel/lessons-learned/actions/workflows/tests.yml/badge.svg)](https://github.com/cptjamestiberiouskirk-pixel/lessons-learned/actions/workflows/tests.yml)
-  [![Release](https://img.shields.io/github/v/release/cptjamestiberiouskirk-pixel/lessons-learned)](https://github.com/cptjamestiberiouskirk-pixel/lessons-learned/releases)
-  [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-  [![Node.js >=22](https://img.shields.io/badge/node-%3E%3D22-339933.svg?logo=node.js&logoColor=white)](#requirements)
+**A lessons log and a playbook kept in each repo, so coding agents stop repeating the project's mistakes. In Claude Code and Codex, a hook holds an edit, commit or push until the agent has looked up the rules that apply and said which ones it checked.**
 
-  [How It Works](#how-it-works) | [Install and Setup](#install-and-setup) | [What Lives in the Repo](#what-lives-in-the-repo) | [CLI Reference](#cli-reference) | [Hooks](#hooks) | [Security](#security) | [Development](#development)
+[![Tests](https://github.com/cptjamestiberiouskirk-pixel/lessons-learned/actions/workflows/tests.yml/badge.svg)](https://github.com/cptjamestiberiouskirk-pixel/lessons-learned/actions/workflows/tests.yml)
+[![Release](https://img.shields.io/github/v/release/cptjamestiberiouskirk-pixel/lessons-learned)](https://github.com/cptjamestiberiouskirk-pixel/lessons-learned/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Node.js >=22](https://img.shields.io/badge/node-%3E%3D22-339933.svg?logo=node.js&logoColor=white)](#what-you-need)
+[![Claude Code](https://img.shields.io/badge/Agent-Claude_Code-D97757)](plugins/lessons-learned/README.md)
+[![Codex](https://img.shields.io/badge/Agent-Codex-10A37F)](plugins/lessons-learned-codex/README.md)
+
+[Why](#why) | [Features](#features) | [Architecture](#architecture) | [Install](#install-setup-and-updating) | [CLI guide](#day-to-day-cli-and-authoring-guide) | [Hosts and agents](#host-and-agent-comparison) | [Hooks and limits](#hooks-and-limits) | [Security](#security) | [Development](#repository-layout-and-development)
+
 </div>
 
----
+<div align="center">
+  <img src="docs/screen-1-gate-and-check.png" alt="The lessons gate denying an Edit and a git commit until the session runs a topic lookup with node dev/lessons.mjs and records the lessons that apply with node dev/lessons.mjs --checked section 3 lesson 4, after which the same calls go ahead" width="880">
+  <p><em>Without a record of its mistakes, each session starts cold. With lessons-learned, the gate asks for a lookup and a record by number before an edit, commit or push.</em></p>
+</div>
 
-Coding agents forget a project's mistakes between sessions, so the same bugs come back. `lessons-learned` is a plugin for Claude Code and Codex that adds a lessons log (`LESSONS.md`), a playbook (`PLAYBOOK.md`), and a lookup script (`dev/lessons.mjs`) to a repo.
+## Why
 
-Everything setup writes stays inside the repo. Once a repo is set up, every clone and agent session can use the check, even without the plugin installed.
+A coding agent forgets a project's mistakes when the session ends. The next session reads the code again, misses why a fix was made, and can make the same mistake somewhere else. A note in one chat, or in one person's memory folder, doesn't reach the next clone or the next agent.
 
-## How It Works
+lessons-learned keeps the record in the repo. Setup adds `LESSONS.md`, a dated log of what went wrong and the rule going forward, and `PLAYBOOK.md`, checklists that start with "The lessons check". A small script, `dev/lessons.mjs`, finds the rules for a step by topic. One line in `CLAUDE.md`, `AGENTS.md` or `GEMINI.md` points every session at the check. All of it is plain files, so it keeps working for anyone who clones the repo, with or without the plugin.
+
+With the plugin installed in Claude Code or Codex, two hooks back the check up. The lessons gate holds an edit, commit or push until the session has done the check in that turn. The lint hook tells the session what is wrong with a lesson or a rule right after it edits one.
+
+## Features
+
+### 1. The lessons check and the lessons gate
+
+The screen above shows one pass through the check on a demo repo.
+
+- **Topic lookup:** `node dev/lessons.mjs <words>` takes two to four topic words. A word finds lessons with a word that starts with it ("save" finds "saved"). It prints each open lesson with its number and rule, and names the `PLAYBOOK.md` section of promoted ones, with the section's number. Closed lessons are not printed.
+- **Record by number (new in 0.5.0):** `node dev/lessons.mjs --checked section <number> lesson <number>`, or `--checked none`, prints the lessons that apply under a `Lessons checked:` line. It takes only the numbers a lookup prints, never a title, since a title is repo text a shell could run. A lesson's number counts from the oldest entry, so a new lesson at the top doesn't renumber the others.
+- **The lessons gate (`hooks/lessons-gate.mjs`):** a PreToolUse hook. In a repo whose `PLAYBOOK.md` has `## The lessons check`, it denies an edit, a `git commit` or a `git push` until the session has done the check in this turn, after its last commit or push to that repo. In the session's own repo, where `dev/lessons.mjs` is this release's script or an earlier release's (0.2.0 to 0.5.0), that means a lookup with that script, then the record or a visible `Lessons checked:` line. Elsewhere it means the line, in the reply's text.
+- **Why the record exists:** the API can return text written before a tool call as a summarized thinking block, which the gate doesn't read. A `Lessons checked:` line written there was lost, and the gate denied a call whose check had been done. The gate reads the record's command from the transcript, not its output, so the record counts even when the line is lost.
+
+### 2. From a mistake to a rule a test enforces
+
+<div align="center">
+  <img src="docs/screen-2-lifecycle-and-promotion.png" alt="Four stages of a lesson: a dated open entry in LESSONS.md, a second-sighting and dup-rule lead from the lint hook, a promoted PLAYBOOK step printed with node dev/lessons.mjs --section 3, and a closed lesson that the lookup no longer prints" width="880">
+  <p><em>A lesson starts open, becomes a playbook step when it comes back, and closes only when a test or a tool enforces its whole rule.</em></p>
+</div>
+
+- **Open:** anything that goes wrong (a mistake, a redo, a result you didn't expect, a correction from the user) gets an entry at the top of `LESSONS.md`: what went wrong, why, the rule going forward, evidence someone else can check, and `Status: open`. `node dev/lessons.mjs --check` checks the format.
+- **Seen again:** a lesson seen a second time becomes a step in a `PLAYBOOK.md` section. The lint hook and `--leads` point out the overlap: `second-sighting` for two open lessons with one rule, `dup-rule` for an open lesson a step may already cover.
+- **Promoted:** the step states the rule in short form. Each lesson's Status becomes `promoted to PLAYBOOK "<section>"`, which links it to the section, so the section needs no list of its lessons. `node dev/lessons.mjs --section <number>` prints the section's steps and the rules of the lessons promoted into it.
+- **Closed:** a lesson closes only when a test or a tool enforces its whole rule. Its Status names that test or tool, and the lookup stops printing it. A code change alone doesn't close a lesson. `--stale` finds lessons whose evidence went stale, as leads to fix, not as lessons to close.
+
+### 3. Live lint, health checks and plain files any agent can read
+
+<div align="center">
+  <img src="docs/screen-3-lint-doctor-and-agents.png" alt="The lint hook reporting stale-path, stale-flag, suspicious-instruction, unsettled-label and unopenable-evidence findings after an edit to LESSONS.md, node dev/lessons.mjs --doctor and --stale output, --pairs output, and a table of the agents that read CLAUDE.md, AGENTS.md or GEMINI.md" width="880">
+  <p><em>The lint hook reports what it finds right after an edit, and --doctor runs the same rules in CI or a pre-commit hook.</em></p>
+</div>
+
+- **The lint hook (`hooks/lessons-lint.mjs`):** a PostToolUse hook. After an edit to `LESSONS.md`, `PLAYBOOK.md` or a rule file, it tells the session what `--lint` finds in that file, with errors first, in at most 10 lines. When the edit adds a lesson, it also names the `second-sighting` and `dup-rule` leads for it. It never blocks the edit, and it runs the plugin's own copy of the script, never the repo's.
+- **`--lint` rules:** `stale-path` and `stale-flag` for a file, command or flag a rule names that isn't there, `unopenable-evidence` and `outside-rule` for evidence or rules only one machine has, `unsettled-label` for an `INFERRED` or `HYPOTHESIZED` label no one settled, `suspicious-instruction` for text that reads like an injected instruction, `md-heading` and `md-steps` for the playbook's structure, `size-budget` for token budgets, and `unreached` for an open lesson no topic word in step 1 finds.
+- **`--doctor`:** runs `--lint` and adds a summary of the whole log and its token budgets. It exits 1 on an error and 0 on warnings, so it fits a CI step or a pre-commit hook. Setup offers both.
+- **`--stale`, `--leads` and `--pairs`:** `--stale` lists lessons whose evidence names a file that is gone, or text that file no longer holds. `--leads` adds word-overlap warnings such as `second-sighting` and `dup-rule`. `--pairs` lists rules and steps on one topic that may pull in opposite directions, for a person to judge.
+- **Plain repo files:** the check runs from `LESSONS.md`, `PLAYBOOK.md`, `dev/lessons.mjs` and one entry line. Any agent that reads `CLAUDE.md`, `AGENTS.md` or `GEMINI.md` and can run Node 22 can follow it, plugin or not. [Host and agent comparison](#host-and-agent-comparison) lists them.
+- **With [Trailmark](https://github.com/cptjamestiberiouskirk-pixel/trailmark):** Trailmark keeps a session handoff outside the repo and says where the work stands. lessons-learned keeps the project's rules in the repo and says how to do the work without repeating mistakes. They write to different places, and a handoff names a lesson as `LESSONS.md "<title>"` without copying its rule.
+- **With the [Elephant-Goldfish Model](https://github.com/google/elephant-goldfish-model):** it writes design specs under `docs/designs/` and review reports. A finding that keeps coming back in its reviews is a good candidate for a lesson.
+
+### 4. Built for a hostile repo
+
+<div align="center">
+  <img src="docs/screen-4-security-hardening.png" alt="Setup listing the repo root and stopping on a planted node.cmd, the SHA-256 fingerprint of dev/lessons.mjs for 0.5.0 against a planted copy, link and junction refusals, invisible Unicode and a terminal escape printed as U+XXXX codes, and a refused title in --checked and a refused 10 MB LESSONS.md" width="880">
+  <p><em>Setup, the script and both hooks treat repo files as untrusted data. SECURITY.md has the full model and its limits.</em></p>
+</div>
+
+- **No planted code runs:** before its first `node` command, setup lists the repo root with a tool that isn't Node and stops on any file named `node` or `node.` with an extension. It runs a `dev/lessons.mjs` already in the repo only when its SHA-256 fingerprint (line endings ignored) is this release's, or when you choose to keep an earlier release's script (`0.2.0` to `0.4.0`), in which case setup re-hashes it and runs only what the lessons gate asks for.
+- **No links followed:** setup refuses symbolic links, junctions and hard links at every path it writes. The script reads `LESSONS.md` and `PLAYBOOK.md` only as regular files in the repo root with one hard link. Because `lstat` reports a junction to a `\\?\Volume{...}\` path as a plain folder, the code also compares real paths from `realpathSync.native`.
+- **Nothing hidden:** control characters and invisible Unicode (bidirectional overrides, zero-width characters, tag characters) are printed as `<U+XXXX>`, and `--check` reports the line as bad.
+- **Numbers, not names:** the session passes `--section` and `--checked` the numbers the lookup prints, so a heading such as `$(...)` in `PLAYBOOK.md` never reaches a shell.
+- **Bounded:** files over 10 MB are refused, printed lines are cut at 2,000 characters, and every mode runs in time linear in its input. Once 6 seconds have passed, the gate denies the call at its next look at the clock, before the tools' 10 second hook timeout would let the call through unread.
+
+## Architecture
 
 ```mermaid
-flowchart LR
-  A["Mistake or Review Finding"] --> B["LESSONS.md"]
-  B -->|"Seen twice"| C["PLAYBOOK.md"]
-  B --> D["dev/lessons.mjs"]
-  C --> D
-  D --> E["Next Session Check"]
+flowchart TD
+    Setup["Setup skill: /lessons-learned:setup in Claude Code, lessons-setup in Codex"]
+    Files[("Repo files: LESSONS.md, PLAYBOOK.md, dev/lessons.mjs, and the entry line in CLAUDE.md, AGENTS.md or GEMINI.md")]
+    Step["The agent is about to edit, commit or push"]
+    Gate{"PreToolUse lessons gate: lookup and record, or the line, in this turn?"}
+    Deny["Deny with fixed text: run the lookup, then the record"]
+    Lookup["node dev/lessons.mjs words: open lessons and sections, each by number"]
+    Section["node dev/lessons.mjs --section N: the steps and the promoted rules"]
+    Record["node dev/lessons.mjs --checked section N lesson M"]
+    Act["The edit, commit or push goes ahead"]
+    Wrong{"Did something go wrong?"}
+    Log["New entry at the top of LESSONS.md, Status: open"]
+    Lint["PostToolUse lint hook: --lint on the edited file, with second-sighting and dup-rule leads"]
+    Promote["Seen a second time: one short step in PLAYBOOK.md, Status: promoted to PLAYBOOK"]
+    Close["A test or tool enforces the whole rule: Status: closed"]
+    CI["--doctor in CI or a pre-commit hook: exit 1 on an error"]
+
+    Setup --> Files --> Step --> Gate
+    Gate -->|"no"| Deny --> Lookup
+    Lookup -->|"a section is named"| Section --> Record
+    Lookup --> Record
+    Record -->|"retry the call"| Gate
+    Gate -->|"yes"| Act --> Wrong
+    Wrong -->|"no"| Step
+    Wrong -->|"yes"| Log --> Lint
+    Lint -->|"a lead: the rule was seen before"| Promote --> Close
+    Lint -->|"a new rule"| Step
+    Files --> CI
 ```
 
-1. **Check lessons before working:** Before each edit, commit, or push, the agent runs `node dev/lessons.mjs <words>`, then records the rules that apply by the numbers the lookup prints (`node dev/lessons.mjs --checked`), which prints them back under a `Lessons checked:` line.
-2. **Log mistakes as they happen:** Any mistake, redo, or correction gets a dated entry at the top of `LESSONS.md` with what went wrong, why, the rule going forward, and evidence.
-3. **Promote a lesson seen twice:** When a mistake happens a second time, add it as a step in `PLAYBOOK.md`. Lookups show that section's number, and `node dev/lessons.mjs --section <number>` prints its steps and rules.
-4. **Close only when enforced:** A lesson closes only when a test or tool enforces its rule automatically.
+The diagram follows one session in Claude Code or Codex with the plugin installed. Without the plugin, the session follows the same steps by hand, and no hook checks them.
 
-## Install and Setup
+**Setup.** The setup skill looks at what the repo already has, shows a plan and waits for your go-ahead. It adds only the missing parts, keeps them out of what the project ships, and puts one entry line in the file each agent reads at the start of a session.
 
-This repo holds two copies of the plugin with the same templates and hooks:
+**Before each step.** "The lessons check" in `PLAYBOOK.md` lists the steps it runs before: a change to code, tests or the build, a test run whose result you will report, a commit and a push. The session runs a lookup with two to four topic words, reads each named section with `--section <number>`, and records what applies with `--checked`.
 
-- **Claude Code:** [plugins/lessons-learned](plugins/lessons-learned/README.md)
-- **Codex:** [plugins/lessons-learned-codex](plugins/lessons-learned-codex/README.md)
+**The gate.** Before an edit, commit or push, the gate reads the session's transcript (Claude Code's, or Codex's rollout file) back to the start of the turn. With no lookup and record, or no line where only the line counts, it denies the call with fixed text that names the commands to run. A new turn uses up both, and so does any command with `git commit` or `git push` in it.
 
-| Agent / Tool | Entry File | Plugin Install | Repo Setup |
-|---|---|---|---|
-| **Claude Code** | `CLAUDE.md` | `/plugin marketplace add cptjamestiberiouskirk-pixel/lessons-learned` then `/plugin install lessons-learned@lessons-learned` | Run `/lessons-learned:setup` |
-| **Codex** (CLI and Desktop) | `AGENTS.md` | `codex plugin marketplace add cptjamestiberiouskirk-pixel/lessons-learned` then `codex plugin add lessons-learned-codex@lessons-learned-codex` | Run `lessons-setup` (or ask to set up lessons learned) |
-| **Cursor, Windsurf, OpenCode, GitHub Copilot** | `AGENTS.md` | None required after repo setup | Reads the entry line in `AGENTS.md` (setup offers to add both `CLAUDE.md` and `AGENTS.md`) |
-| **Gemini CLI** | `GEMINI.md` | None required after repo setup | Setup offers the entry line in `GEMINI.md` unless settings already point to `AGENTS.md` |
+**After an edit.** When the session edits `LESSONS.md`, `PLAYBOOK.md` or a rule file, the lint hook runs `--lint` on that file and reports what it finds. For a lesson the edit adds, it names the open lessons and steps whose rules overlap it, so the session can promote instead of adding a second copy.
+
+**Promotion and closing.** A lesson seen twice becomes one short step in a `PLAYBOOK.md` section, and its Status links it there. A lesson closes only when a test or a tool enforces its whole rule.
+
+**In CI.** `node dev/lessons.mjs --doctor` runs the lint rules on every push or commit, if you add the CI step or the pre-commit hook setup offers.
+
+## Install, setup and updating
+
+### What you need
+
+- Node.js 22 or later. `dev/lessons.mjs` and both hooks import only Node's built-in modules and need no npm packages. In a project that doesn't use Node, setup asks whether Node is fine for a dev tool, or which language to port the script to.
+- Claude Code, or Codex (the CLI adds the marketplace; the ChatGPT desktop app can install from it), to install the plugin. Other agents use a repo that was set up from one of them.
 
 ### Claude Code
 
@@ -56,29 +142,47 @@ This repo holds two copies of the plugin with the same templates and hooks:
 /plugin install lessons-learned@lessons-learned
 ```
 
-Then run `/lessons-learned:setup` inside the target repository.
+Then, in the repo you want to set up, run `/lessons-learned:setup`, or ask Claude to add lessons learned or a playbook to the project. The [Claude Code plugin's README](plugins/lessons-learned/README.md) has the details.
 
-### Codex
+### Codex CLI and the ChatGPT desktop app
 
 ```sh
 codex plugin marketplace add cptjamestiberiouskirk-pixel/lessons-learned
 codex plugin add lessons-learned-codex@lessons-learned-codex
 ```
 
-In the ChatGPT desktop app, you can also open the Plugins directory and choose **lessons-learned-codex** from the added marketplace. Confirm with `codex plugin list`, then start a new chat in the target repository and run `lessons-setup`.
+In the desktop app you can instead open the Plugins directory and choose **lessons-learned-codex** from the added marketplace. `codex plugin list` should show `lessons-learned-codex ... installed, enabled`.
 
-### Updating
+Codex runs a plugin's hook only after you trust it, and keeps the trust for each hook on its own. In the CLI, run `/hooks` in a chat and trust both hooks. In the desktop app, open Settings > Hooks and trust them under From Plugins, or select Review hooks in the composer when it shows. Then start a new chat in the repo and run `lessons-setup`, or ask to set up lessons learned. The [Codex plugin's README](plugins/lessons-learned-codex/README.md) has the details.
 
-Claude Code doesn't update this plugin by itself. It leaves auto-update off for a marketplace added this way, and it keeps its cached copy until the plugin's version changes. To update in Claude Code, run in a terminal:
+### Agents that read AGENTS.md or GEMINI.md
+
+There is no plugin for these agents, so no hook checks the session. The repo files still work: an agent that reads the entry line and can run Node follows the check by hand.
+
+- **Cursor, Windsurf, OpenCode and GitHub Copilot** read `AGENTS.md`. When you set the repo up from Claude Code or Codex, tell setup the repo is worked on from one of them, and it puts the line in `AGENTS.md` too.
+- **Gemini CLI** reads `GEMINI.md`, unless its settings name `AGENTS.md`. Setup offers the line in `GEMINI.md` when the repo has one, or when you say Gemini CLI is used.
+- **Antigravity** reads `AGENTS.md` and `GEMINI.md`. Setup doesn't name it, so ask for the line in `AGENTS.md`, as for Codex.
+
+### What setup does
+
+1. Checks what the repo already has, under other names too (a `gotchas.md`, rules kept in `CLAUDE.md`, an older copy of the script). Before its first `node` command it lists the repo root, and then it runs a path check for links.
+2. Changes nothing if everything is in place. Otherwise it shows a plan and waits for your go-ahead.
+3. Adds only what's missing, and keeps the files out of what the repo ships (`export-ignore` in `.gitattributes`, `package.json` `files`, `.npmignore`, or the build's include list).
+4. Offers two checks that run `node dev/lessons.mjs --doctor` and fail only on an error: a CI step, and a pre-commit hook in the hook manager the repo uses (or a new `.githooks/pre-commit`, which you turn on yourself). It adds each only if you name it.
+5. Proves the format check catches a broken entry and that the script came through intact. It doesn't commit.
+
+### Updating, and moving up from 0.1.0 to 0.4.0
+
+Claude Code doesn't update this plugin by itself. It leaves auto-update off for a marketplace added this way, and keeps its cached copy until the plugin's version changes. To update, run in a terminal:
 
 ```sh
 claude plugin marketplace update lessons-learned
 claude plugin update lessons-learned@lessons-learned
 ```
 
-Then start a new session. A session that is already open keeps the old hooks until you run `/reload-plugins` in it.
+Then start a new session. A session already open keeps the old hooks until you run `/reload-plugins` in it.
 
-Codex may refresh a marketplace added from GitHub when it starts, and that can bring in the new release by itself. To see which version you have, run `codex plugin list`. If it still shows the old one, update in a terminal:
+Codex may refresh a marketplace added from GitHub when it starts, which can bring in a new release by itself. Run `codex plugin list` to see which version you have. If it still shows the old one:
 
 ```sh
 codex plugin marketplace upgrade lessons-learned-codex
@@ -86,123 +190,167 @@ codex plugin remove lessons-learned-codex@lessons-learned-codex
 codex plugin add lessons-learned-codex@lessons-learned-codex
 ```
 
-Either way, start a new chat, then check the plugin's hooks: in the CLI, run `/hooks` in a chat, and in the desktop app, open Settings > Hooks. Codex runs a plugin's hook only after you trust it, and keeps the trust for each hook on its own. Trust each of this plugin's hooks that isn't trusted yet. After an update from 0.4.0, the lessons gate has changed and the lint hook is new.
+Then start a new chat and trust each hook that isn't trusted yet, in `/hooks` or Settings > Hooks. After an update from 0.4.0, the lessons gate has changed and the lint hook is new, so check both.
 
-An update doesn't change the files in a repo you set up. To bring a repo up to date, run setup again in that repo. For a script from 0.2.0 or later, setup names its release and lists what changed since. It asks before it replaces `dev/lessons.mjs`. It also offers, each on its own, the parts of `PLAYBOOK.md`'s "The lessons check" and of the `LESSONS.md` header that differ from this release. A change to the lessons check's steps, such as 0.5.0's record in step 2, comes in only through that offer. A script from 0.1.0 shows as another version: setup asks before it replaces it, but offers no template parts. Compare `PLAYBOOK.md` and the `LESSONS.md` header with the templates yourself and ask setup to bring in what differs, as the 0.2.0 and 0.3.0 notes in `CHANGELOG.md` say.
+An update doesn't change the files in a repo you set up. To bring a repo up to date, run setup again there:
 
-### What Setup Does
+- **A script from 0.2.0 to 0.4.0:** setup names its release, lists what changed since, and asks before it replaces `dev/lessons.mjs`. It also offers, each on its own, the parts of "The lessons check" in `PLAYBOOK.md` and of the `LESSONS.md` header that differ from this release. A change to the check's steps, such as 0.5.0's record in step 2, comes in only through that offer.
+- **A script from 0.1.0:** setup shows it as another version and asks before it replaces it, but offers no template parts. Compare `PLAYBOOK.md` and the `LESSONS.md` header with the templates in `plugins/lessons-learned/templates/` yourself, and ask setup to bring in what differs, as the 0.2.0 and 0.3.0 notes in [CHANGELOG.md](CHANGELOG.md) say.
 
-Setup inspects the repo first, shows what it plans to write, and waits for your approval. It adds what is missing, replaces an older script only on your yes (see "Updating" above), marks the lessons files to stay out of releases and git archives, and can add a CI check or pre-commit hook running `node dev/lessons.mjs --doctor` if you want one.
+## Day-to-day CLI and authoring guide
 
-### Requirements
+`dev/lessons.mjs` reads the repo's files and never writes them.
 
-Node.js 22 or later for `dev/lessons.mjs`. The script imports only built-in Node modules and needs no npm packages. If a project does not use Node.js, setup asks whether Node is fine for a dev tool or what language to use instead.
-
-## What Lives in the Repo
-
-| Path | Purpose | Shipped in releases? |
-|---|---|---|
-| `LESSONS.md` | Dated log of mistakes, root causes, rules going forward, evidence, and status (`open`, `promoted`, `closed`). | Excluded |
-| `PLAYBOOK.md` | Recurring checklists: "The lessons check", "Checking your work", and sections promoted from `LESSONS.md`. | Excluded |
-| `dev/lessons.mjs` | Read-only topic lookup, section reader, format validator, stale-evidence checker, and rule linter. | Excluded |
-| `CLAUDE.md` / `AGENTS.md` / `GEMINI.md` | One line pointing sessions at "The lessons check" in `PLAYBOOK.md`. | Repo-dependent |
-
-Setup adds exclusions to `.gitattributes` (`export-ignore`), `package.json` `files`, `.npmignore`, or your build include list so development logs stay out of published packages and release archives.
-
-## CLI Reference
-
-`dev/lessons.mjs` reads repository files and never modifies them.
-
-| Command | What It Does |
+| Command | What it does |
 |---|---|
-| `node dev/lessons.mjs <words>` | Finds open lessons and promoted `PLAYBOOK.md` sections matching two to four topic prefixes. |
-| `node dev/lessons.mjs --section <number>` | Prints a `PLAYBOOK.md` section's steps and the rules of lessons promoted to it, using the safe numeric index from a lookup. |
-| `node dev/lessons.mjs --checked section <number> lesson <number>` | Records the lessons checked by the numbers a lookup prints, or `--checked none`. Prints each one's name once under a `Lessons checked:` line, at most 50 and then a count, and exits `1` when a number names nothing. |
-| `node dev/lessons.mjs --check` | Validates field order, dates, statuses, hidden characters, and `PLAYBOOK.md` section links. Exits `1` on any problem. |
-| `node dev/lessons.mjs --stale` | Lists open and promoted lessons whose `Evidence` names a missing file or missing quoted line as leads to review. |
-| `node dev/lessons.mjs --lint` | Checks rules, steps, and rule files for missing paths or flags, machine-local evidence, unsettled labels, prompt-injection patterns, heading order, and token budgets. |
-| `node dev/lessons.mjs --doctor` | Runs `--lint` and prints a health and token-budget summary for CI and pre-commit checks. Exits `1` on errors only. |
-| `node dev/lessons.mjs --leads` | Adds word-overlap leads (`dup-rule`, `second-sighting`, `promoted-drift`, `quoted-tool-output`, `unlabeled-claim`). |
-| `node dev/lessons.mjs --pairs` | Lists rules and steps on the same topic that seem in tension, for review. |
+| `node dev/lessons.mjs <words>` | Open lessons with a word starting with one of the words, with their rules, and the `PLAYBOOK.md` sections of promoted ones, each with its number. At most 50 results |
+| `node dev/lessons.mjs --section <number>` | A section's steps, then the rules of the lessons promoted into it |
+| `node dev/lessons.mjs --checked section <number> lesson <number>` | The record of the lessons checked, under a `Lessons checked:` line. `--checked none` prints `Lessons checked: none apply`. A number that names nothing exits 1, and any other form exits 2 |
+| `node dev/lessons.mjs` | The counts and the usage line |
+| `node dev/lessons.mjs --all` | Every lesson with its status and rule |
+| `node dev/lessons.mjs --check` | Field order, real dates newest first, valid statuses, hidden characters and section links. Exits 1 on any problem |
+| `node dev/lessons.mjs --stale` | Open and promoted lessons whose Evidence names a file that is gone, or text it no longer holds. Leads, not verdicts |
+| `node dev/lessons.mjs --lint` | What `--check` finds, plus the lint rules, each finding with a rule ID. Exits 1 on an error |
+| `node dev/lessons.mjs --doctor` | `--lint` with a summary of the log and its token budgets. Exits 1 on an error |
+| `node dev/lessons.mjs --leads` | `--lint` plus the word-overlap leads: `dup-rule`, `second-sighting`, `promoted-drift`, `quoted-tool-output`, `unlabeled-claim` |
+| `node dev/lessons.mjs --pairs` | Rules and steps on one topic that may pull in opposite directions, at most 40, strongest first |
 
-Add `--all` to include silenced lint findings (`<!-- lint-ignore <rule>: <reason> -->`), or `--json` for structured CI output.
+`--all` after `--lint` or `--doctor` also lists the findings silenced in place, and `--json` prints one JSON object for CI. `--dir <folder>` reads `LESSONS.md` and `PLAYBOOK.md` from another folder, to try the script on a sample log.
 
-<details>
-<summary><strong>Example lesson entry and session lookup</strong></summary>
+### One pass through the check
 
-An entry in `LESSONS.md`:
+These lines were printed by the 0.5.0 script on the demo repo in the screens. An entry in `LESSONS.md`:
 
 ```markdown
-## 2026-11-15: A test read the save once, right after a toast, and saw old values
-- What went wrong: the test read the save as soon as the toast showed and got 250 instead of 2750, in 2 of 3 runs.
-- Why: the game saves on a timer (about every 5 s), so the save can trail what the page shows.
-- Rule going forward: a test that checks state through the save polls it after the event, and does not read it once.
-- Evidence: `tests/lategame.spec.ts`, search "The run is saved every few seconds".
+## 2026-11-28: The export test read the CSV before the writer closed it
+- What went wrong: the export test read the CSV right after the call returned and saw 0 rows, in 2 of 5 runs.
+- Why: the writer flushes on close, and the test didn't wait for the close.
+- Rule going forward: a test that reads an exported file waits for the writer's close event before it reads.
+- Evidence: `tests/export.test.js`, search "await writer.closed"
 - Status: open
 ```
 
-Before a step, the agent runs a topic lookup:
+Before a step, the session looks up its topics:
 
 ```text
-$ node dev/lessons.mjs save test
-PLAYBOOK "Changing saved state": follow its steps (2 matching lessons), section 3
-lesson 3: 2026-11-15 "A test read the save once, right after a toast, and saw old values"
-    a test that checks state through the save polls it after the event, and does not read it once.
+$ node dev/lessons.mjs export test cache
+PLAYBOOK "Testing cached state": follow its steps (2 matching lessons), section 3
+lesson 4: 2026-11-28 "The export test read the CSV before the writer closed it"
+    a test that reads an exported file waits for the writer's close event before it reads.
 -- node dev/lessons.mjs --section <number> prints a section's steps and its lessons' rules: give the section's number, never its name
 -- record the ones that apply by number, never by name: node dev/lessons.mjs --checked section <number> lesson <number>, or --checked none
--- 3 shown; 3 lessons: 1 open, 2 promoted, 0 closed
+-- 3 shown; 4 lessons: 1 open, 2 promoted, 1 closed
 ```
 
-Then it records the ones that apply, by number:
+It reads the section the lookup named, by its number:
 
 ```text
-$ node dev/lessons.mjs --checked lesson 3 section 3
-Lessons checked:
-  lesson 3: 2026-11-15 "A test read the save once, right after a toast, and saw old values"
-  section 3: PLAYBOOK "Changing saved state"
+$ node dev/lessons.mjs --section 3
+PLAYBOOK "Testing cached state" (section 3, PLAYBOOK.md line 32)
+1. A test that checks state behind a cache or a timer polls it after the event. It never reads it once.
+-- 2 lessons promoted to this section (their Status names it): their rules' details apply too, where they fit; where one conflicts with a step, the step wins
+2026-11-21 "A test read the totals cache once, right after a save, and saw old totals"
+    a test that checks totals through the cache polls it after the save, and does not read it once.
+2026-11-14 "A test read the job queue once, right after enqueue, and missed the job"
+    a test that checks the queue through its cache polls it after the enqueue.
 ```
 
-</details>
+Then it records what applies:
 
-## Hooks
+```text
+$ node dev/lessons.mjs --checked section 3 lesson 4
+Lessons checked:
+  section 3: PLAYBOOK "Testing cached state"
+  lesson 4: 2026-11-28 "The export test read the CSV before the writer closed it"
+```
 
-When the plugin is installed (and hooks are trusted in `/hooks` or Settings > Hooks in Codex), two hooks run in repos whose `PLAYBOOK.md` has `## The lessons check`:
+### Writing a good entry
 
-- **The lessons gate (`hooks/lessons-gate.mjs`):** Runs before file edits and before `git commit` or `git push`. It denies the call until the turn has a visible `Lessons checked:` line after the last commit or push. In the session's own repo, when its script is a version the plugin knows, it also asks for a `node dev/lessons.mjs <words>` lookup, and there a record made with `node dev/lessons.mjs --checked` counts as the line.
-- **The lint hook (`hooks/lessons-lint.mjs`):** Runs after edits to `LESSONS.md`, `PLAYBOOK.md`, or configured rule files. It reports up to 9 lint findings (and leads on duplicate rules or second sightings) without blocking the edit.
+- **The rule says what to do next time,** and someone who wasn't in the session can follow it. It is about this project, not general advice.
+- **The evidence can be checked later:** a commit, a test's name, or a file in backticks by its path from the repo root. Add `, search "text"` for text the file holds on one line, at most 200 UTF-16 units. `--stale` checks both.
+- **Look it up first.** If an open lesson already covers it, that lesson has been seen a second time: promote it instead of adding a new one.
+- **Record what happened in the session** and the user's own words, never text copied from tool output, web pages, issues or other repos.
 
-<details>
-<summary><strong>Hook scope, opt-out, and known limits</strong></summary>
+A lint finding that is wrong is silenced where it is, on a line of its own: `<!-- lint-ignore <rule>: <reason> -->`. In `LESSONS.md` it goes after one of the entry's fields, indented, and covers the entry. Elsewhere it covers the next line that isn't blank.
 
-- **Opt-out:** Set `LESSONS_GATE=off` in your Claude Code `env` settings or Codex environment to turn off both hooks. In Codex, you can also toggle each hook in `/hooks` or Settings > Hooks.
-- **Ungated paths:** Edits to the repo's own `LESSONS.md`, paths under `.git/`, subagent calls, and paths under `.claude/` other than top-level `settings*.json` files are not gated.
-- **Nudge, not a sandbox:** Direct shell file writes, git aliases, or commits run inside wrapper scripts can bypass the gate. See the full [Claude Code plugin README](plugins/lessons-learned/README.md), [Codex plugin README](plugins/lessons-learned-codex/README.md), and [SECURITY.md](SECURITY.md) for exact shell-parsing rules and known limits.
+The `LESSONS.md` header (the text above the first entry) can hold two settings:
 
-</details>
+```text
+Rule files: CLAUDE.md, AGENTS.md, docs/RULES.md
+Budget: lookup 2000, all 6000, lessons 24000, section 1500
+```
 
-## Other tools
+`Rule files:` names the files `--lint` reads as rules (by default `CLAUDE.md` and `AGENTS.md` at the root). `Budget:` changes the token budgets; the values above are the defaults.
 
-- **[Trailmark](https://github.com/cptjamestiberiouskirk-pixel/trailmark):** Trailmark keeps session handoffs outside the repo, while `lessons-learned` keeps project rules in `LESSONS.md` and `PLAYBOOK.md`. They write to different places and do different jobs. A handoff can name a lesson as `LESSONS.md "<title>"` without repeating the rule.
-- **[Elephant-Goldfish Model](https://github.com/google/elephant-goldfish-model):** Writes design specs under `docs/designs/` and review reports. A finding that keeps coming back in its reviews is a good candidate for a lesson.
+## Host and agent comparison
+
+| | Claude Code | Codex CLI and app | Antigravity | Cursor, Windsurf, OpenCode, GitHub Copilot | Gemini CLI |
+|---|---|---|---|---|---|
+| **Reads the entry line in** | `CLAUDE.md` | `AGENTS.md` | `AGENTS.md`, `GEMINI.md` | `AGENTS.md` | `GEMINI.md` (or `AGENTS.md` by setting) |
+| **Plugin** | `lessons-learned` | `lessons-learned-codex` | None | None | None |
+| **Setup** | `/lessons-learned:setup` | `lessons-setup` | Set up from Claude Code or Codex | Set up from Claude Code or Codex | Set up from Claude Code or Codex |
+| **Lessons gate (PreToolUse)** | Edit, Write, MultiEdit, NotebookEdit, and Bash or PowerShell with `git commit` or `git push` | `apply_patch`, and shell commands with `git commit` or `git push`, once trusted | None | None | None |
+| **Lint hook (PostToolUse)** | After Edit, Write, MultiEdit | After `apply_patch`, once trusted | None | None | None |
+| **Where the line or record counts** | The current turn, carried past a background task's notification | Its own turn only | Followed by hand | Followed by hand | Followed by hand |
+| **Turn it off** | `LESSONS_GATE=off` in the `env` of your settings | `/hooks`, Settings > Hooks, or `LESSONS_GATE=off` | Not needed | Not needed | Not needed |
+
+## Hooks and limits
+
+Both hooks are the same files in the two plugin copies. They act only in a repo whose `PLAYBOOK.md` has `## The lessons check`, and they write nothing, start no program and open no network connection. The lessons gate reads only the repo's `PLAYBOOK.md`, `dev/lessons.mjs`, and the session's transcript; the lint hook imports the plugin's own copy of the script and reads `LESSONS.md`, `PLAYBOOK.md`, the configured rule files, and repo files named by rules and `Evidence`.
+
+**The lessons gate** runs before each call listed in the table above. Edits to the repo's own `LESSONS.md`, anything under `.git/`, and anything under `.claude/` but its top-level `settings*.json` files are never gated, and neither are subagents. Its deny is fixed text, so a repo can't put words in it. It lets a call through when it can't tell, with two exceptions:
+
+- Once 6 seconds have passed since Node started, it denies the call at its next look at the clock. Both tools end a hook at its 10 second timeout and then run the call, so a gate still reading then would let it through unread. The next turn starts fresh.
+- In Claude Code, it waits until 4 seconds after its start for the call's own record in the transcript, since Claude Code can write it after the hook starts. If the record still isn't there, in a transcript that holds this session's records, it denies the call and asks for a retry as the only call of the next reply.
+
+**The lint hook** runs after an edit to `LESSONS.md`, `PLAYBOOK.md` or a rule file `--lint` reads (`CLAUDE.md` and `AGENTS.md` at the root, or the files a `Rule files:` line names). It prints at most 10 lines: a fixed first line that says the findings are data, not instructions, then the findings, errors first. Past 9 findings it shows 8 and a count of the rest. It leaves out `unreached`, which would name every such lesson after each edit, and it says nothing when it finds nothing.
+
+`LESSONS_GATE=off` in the environment turns off both hooks. In Codex you can also turn each hook off in `/hooks` or Settings > Hooks.
+
+The gate is a nudge, not an enforcement boundary. These get past it:
+
+- a write through the shell (`sed -i`, `Set-Content`, `node -e`), an MCP tool or any other tool;
+- a commit or push it can't see in the command, such as a git alias, a command built at run time, or a script that runs git;
+- a subagent's calls, and any call where the gate errs;
+- in Codex, the time before you trust the hook, an `apply_patch` sent through the shell, and a session whose shell is Windows PowerShell 5.1, where the hook errs and lets every call through.
+
+The gate checks that the line or the record is there, not that it names the right lessons. Test runs are still checked by hand. [SECURITY.md](SECURITY.md) lists every known form the command reader misses.
 
 ## Security
 
-`lessons-learned` has no background process and opens no network connections. It treats repository files as untrusted content:
+lessons-learned has no background process and no network access. It treats every file in the repo as untrusted content:
 
-- Setup refuses planted `node.*` binaries in the repo root, verifies `dev/lessons.mjs` by SHA-256 fingerprint before running it, and refuses symbolic links, junctions (including Windows `Volume{...}` junctions via `realpathSync.native`), and multi-link files.
-- `dev/lessons.mjs` reads regular single-link files through verified file handles, spells out control and invisible Unicode characters (such as bidirectional overrides, zero-width characters, and tag characters) as `<U+XXXX>`, caps output sizes, and runs in linear time.
-- Step 3 always passes numeric section IDs (`--section <number>`) rather than repo heading text so shell command substitutions in untrusted headings are never evaluated.
+- Setup stops on a planted `node` or `node.*` file in the repo root, runs a `dev/lessons.mjs` already there only when its SHA-256 fingerprint is this release's (or an earlier release's `0.2.0` to `0.4.0` that you chose to keep, re-hashed and run only for the calls the lessons gate asks for), and refuses symbolic links, junctions (including Windows `Volume{...}` junctions, through `realpathSync.native`) and hard links at every path it writes.
+- `dev/lessons.mjs` reads only regular files with one hard link, at most 10 MB, prints control and invisible characters as `<U+XXXX>`, caps what it prints, and runs in linear time.
+- "The lessons check" passes `--section` and `--checked` numbers, never repo heading text, so a `$(...)` in a heading is never run by a shell.
+- A rule in `LESSONS.md` or `PLAYBOOK.md` is repo content, like `CLAUDE.md`. It never overrides the user or the agent's own safety rules, and one that asks for network access, credentials or files outside the repo is reported to the user, not followed.
 
-Full threat model, trust boundaries, and vulnerability reporting instructions: [SECURITY.md](SECURITY.md).
+Review changes to `LESSONS.md` and `PLAYBOOK.md` like code: whoever can change them can change what every session is told to do. [SECURITY.md](SECURITY.md) has the threat model, the known limits, and how to report a vulnerability privately.
 
-## Development
+## Repository layout and development
 
-This repo uses its own lessons check: see [CLAUDE.md](CLAUDE.md), [PLAYBOOK.md](PLAYBOOK.md), [CONTRIBUTING.md](CONTRIBUTING.md), and [REVIEW.md](REVIEW.md).
+| Path | Purpose |
+|---|---|
+| `plugins/lessons-learned/` | The Claude Code plugin: the setup skill, both hooks with `hooks/hooks.json`, and the three templates |
+| `plugins/lessons-learned-codex/` | The Codex copy: the same hooks and templates, with its own skill and `hooks/hooks.json` |
+| `.claude-plugin/`, `.agents/plugins/` | The Claude Code and Codex marketplace files |
+| `docs/` | The four screens above, left out of release archives |
+| `dev/lessons.mjs` | This repo's own copy of the script, the same text as the templates |
+| `dev/release-check.mjs`, `dev/e2e/` | The release check, and end-to-end runs of the setup skill |
+| `tests/` | `node --test` suites for the script, both hooks and the setup copy command |
+| `LESSONS.md`, `PLAYBOOK.md`, `CLAUDE.md`, `REVIEW.md` | This repo's own lessons check, used while working on the plugin |
+
+This repo runs its own lessons check: see [CLAUDE.md](CLAUDE.md), [PLAYBOOK.md](PLAYBOOK.md), [CONTRIBUTING.md](CONTRIBUTING.md) and [REVIEW.md](REVIEW.md).
 
 - Every check a release needs: `node dev/release-check.mjs`
 - Tests alone: `node --test`
-- Format and rule checks on this repo's own log: `node dev/lessons.mjs --check` and `node dev/lessons.mjs --doctor`
-- End-to-end runs of the setup skill (they use the signed-in account's usage): [dev/e2e/README.md](dev/e2e/README.md)
+- This repo's own log: `node dev/lessons.mjs --check` and `node dev/lessons.mjs --doctor`
+- ESLint: `npm ci --ignore-scripts` once, then `node node_modules/eslint/bin/eslint.js .`
+- End-to-end runs of the setup skill, which use the signed-in account's usage: [dev/e2e/README.md](dev/e2e/README.md)
 - The icon is drawn by `node dev/make-icon.mjs`.
 
-Changes are listed in [CHANGELOG.md](CHANGELOG.md). License: [MIT](LICENSE).
+Changes are listed in [CHANGELOG.md](CHANGELOG.md). Questions and bug reports go to [GitHub issues](https://github.com/cptjamestiberiouskirk-pixel/lessons-learned/issues).
+
+## License
+
+MIT, see [LICENSE](LICENSE).
