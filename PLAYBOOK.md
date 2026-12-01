@@ -66,7 +66,7 @@ Run it before you report a change as done, and before a commit. A claim that som
 2. Scope the round to the diff since the last reviewed state, not to the whole release. For the first round, that is the release's base, which `dev/release-state.md` names.
 3. Before applying a round's fixes, save the reviewed state: copy the folders and docs the release changes to a folder outside the repo. The next round diffs against that copy (`git diff --no-index <copy>/<folder> <folder>`).
 4. Run fail-before checks (a new test run against the code before its fix, as "Running a test against old code" says) in a separate copy, never in the saved review state, which must stay as it was reviewed.
-5. The brief's scope leaves out the records (REVIEW.md "Rounds").
+5. A later round's brief leaves out the records (REVIEW.md "Rounds").
 
 ## Writing a test for a review finding
 
