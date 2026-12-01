@@ -17,7 +17,7 @@ Edits to `LESSONS.md` and this file are ordinary project edits, not config edits
 
 A lesson's rule is written only here and in `LESSONS.md`. A memory file or a handoff note (a Trailmark checkpoint, say) names a lesson as `LESSONS.md "<title>"` and doesn't copy its rule, so a rule changed or closed here isn't left stale there.
 
-Limit: a session follows this by hand. With the lessons-learned plugin installed, in Claude Code or in Codex (once its hook is trusted in `/hooks`), a hook also checks, before an edit, commit or push, that the turn holds the step 2 line after its last commit or push (and, in the session's own repo, where `dev/lessons.mjs` is the plugin's version, a step 1 lookup, and there the record counts as the line); test runs are still followed by hand. The script checks the format of the two files when step 4 runs it, and the files their evidence names when step 6 runs it. With the plugin installed (in Codex, once trusted), a second hook also runs the plugin's own copy of `--lint` after an edit to `LESSONS.md`, `PLAYBOOK.md` or a rule file, and tells the session what it finds there.
+Limit: a session follows this by hand. With the lessons-learned plugin installed, in Claude Code or in Codex (once its hook is trusted in `/hooks`), a hook also checks, before an edit, commit or push, that the turn holds the step 2 line after its last commit or push (and in the session's own repo, where `dev/lessons.mjs` is the plugin's or an earlier release's (0.2.0 to 0.5.0), a step 1 lookup; there the record counts as the line); test runs are still followed by hand. The script checks the format of the two files when step 4 runs it, and the files their evidence names when step 6 runs it. With the plugin installed (in Codex, once trusted), a second hook also runs the plugin's own copy of `--lint` after an edit to `LESSONS.md`, `PLAYBOOK.md` or a rule file, and tells the session what it finds there.
 
 ## Checking your work
 
@@ -28,6 +28,7 @@ Run it before you report a change as done, and before a commit. A claim that som
 3. A test written for a fix must fail on the code before the fix and pass after it. A test that passes on both doesn't prove the fix: say so, or change it until it fails first. A bug a test should have caught gets such a test.
 4. Don't make a check pass by weakening it: no sleep, retry or skip for a flaky test, and no change to a test in the same step as the code it checks unless your report names it and says why. A flaky test gets its cause fixed, or is removed with an entry in `LESSONS.md` that says why.
 5. If a check still fails after the number of tries at fixing it that the user set, or three if they set none, stop. Bring it to the user with what you tried.
+6. Review rounds stop as `REVIEW.md` "Rounds" says: at most 3 per change, then ask the user.
 
 ## Changing the setup skill or templates
 
@@ -65,6 +66,7 @@ Run it before you report a change as done, and before a commit. A claim that som
 2. Scope the round to the diff since the last reviewed state, not to the whole release. For the first round, that is the release's base, which `dev/release-state.md` names.
 3. Before applying a round's fixes, save the reviewed state: copy the folders and docs the release changes to a folder outside the repo. The next round diffs against that copy (`git diff --no-index <copy>/<folder> <folder>`).
 4. Run fail-before checks (a new test run against the code before its fix, as "Running a test against old code" says) in a separate copy, never in the saved review state, which must stay as it was reviewed.
+5. The brief's scope leaves out the records (REVIEW.md "Rounds").
 
 ## Writing a test for a review finding
 
