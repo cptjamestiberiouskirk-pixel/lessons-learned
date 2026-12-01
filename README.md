@@ -18,8 +18,8 @@
 </div>
 
 <div align="center">
-  <img src="docs/screen-1-gate-and-check.png" alt="The lessons gate denying an Edit and a git commit until the session runs a topic lookup with node dev/lessons.mjs and records the lessons that apply with node dev/lessons.mjs --checked section 3 lesson 4, after which the same calls go ahead" width="880">
-  <p><em>Without a record of its mistakes, each session starts cold. With lessons-learned, the gate asks for a lookup and a record by number before an edit, commit or push.</em></p>
+  <img src="docs/hero-demo.svg" alt="Animated terminal walkthrough of lessons-learned 0.5.0: the PreToolUse lessons gate denies an Edit of tests/export.test.js, the session runs node dev/lessons.mjs export test cache and records the matching rules with node dev/lessons.mjs --checked section 3 lesson 4, and the same Edit is then allowed with no output" width="880">
+  <p><em>In Claude Code and Codex, the lessons gate holds an edit, commit or push until the session looks up the rules that apply and records them by number.</em></p>
 </div>
 
 ## Why
@@ -34,7 +34,10 @@ With the plugin installed in Claude Code or Codex, two hooks back the check up. 
 
 ### 1. The lessons check and the lessons gate
 
-The screen above shows one pass through the check on a demo repo.
+<div align="center">
+  <img src="docs/screen-1-gate-and-check.png" alt="The lessons gate denying an Edit and a git commit until the session runs a topic lookup with node dev/lessons.mjs and records the lessons that apply with node dev/lessons.mjs --checked section 3 lesson 4, after which the same calls go ahead" width="880">
+  <p><em>Without a record of its mistakes, each session starts cold. With lessons-learned, the gate asks for a lookup and a record by number before an edit, commit or push.</em></p>
+</div>
 
 - **Topic lookup:** `node dev/lessons.mjs <words>` takes two to four topic words. A word finds lessons with a word that starts with it ("save" finds "saved"). It prints each open lesson with its number and rule, and names the `PLAYBOOK.md` section of promoted ones, with the section's number. Closed lessons are not printed.
 - **Record by number (new in 0.5.0):** `node dev/lessons.mjs --checked section <number> lesson <number>`, or `--checked none`, prints the lessons that apply under a `Lessons checked:` line. It takes only the numbers a lookup prints, never a title, since a title is repo text a shell could run. A lesson's number counts from the oldest entry, so a new lesson at the top doesn't renumber the others.
@@ -334,7 +337,7 @@ Review changes to `LESSONS.md` and `PLAYBOOK.md` like code: whoever can change t
 | `plugins/lessons-learned/` | The Claude Code plugin: the setup skill, both hooks with `hooks/hooks.json`, and the three templates |
 | `plugins/lessons-learned-codex/` | The Codex copy: the same hooks and templates, with its own skill and `hooks/hooks.json` |
 | `.claude-plugin/`, `.agents/plugins/` | The Claude Code and Codex marketplace files |
-| `docs/` | The four screens above, left out of release archives |
+| `docs/` | The animated terminal hero (`hero-demo.svg`) and the four screens above, left out of release archives |
 | `dev/lessons.mjs` | This repo's own copy of the script, the same text as the templates |
 | `dev/release-check.mjs`, `dev/e2e/` | The release check, and end-to-end runs of the setup skill |
 | `tests/` | `node --test` suites for the script, both hooks and the setup copy command |
