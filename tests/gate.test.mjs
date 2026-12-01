@@ -160,8 +160,13 @@ class Transcript {
   }
 }
 
+// The tests run the gate with the 4 s wait for the current call's record it
+// had before this change (LESSONS_GATE_WAIT_MS), so a call never written is
+// denied in 4 s, not 30. A test of the full wait leaves it out (FULL_WAIT).
+const WAIT = {LESSONS_GATE_WAIT_MS: '4000'};
+const FULL_WAIT = {LESSONS_GATE_WAIT_MS: ''};
 function gate(payload, env = {}, args = []) {
-  const e = {...process.env, ...env};
+  const e = {...process.env, ...WAIT, ...env};
   if (!('LESSONS_GATE' in env)) delete e.LESSONS_GATE;
   const started = performance.now();
   const r = spawnSync(process.execPath, [...args, GATE], {input: JSON.stringify(payload), encoding: 'utf8', env: e});
@@ -1208,21 +1213,23 @@ test('a call the gate denied for lack of time never ran', () => {
   assert.equal(edit(root, denied).deny, false);
 });
 
-// Claude Code ends the hook at hooks.json's timeout, and so may Codex. The
-// deadline leaves 3 seconds of it for Node's start (behind a shell, in Codex)
-// and for the last piece of work before the gate looks at the clock.
+// Claude Code ends the hook at hooks.json's timeout, and so may Codex. Each
+// tool's deadline (DEADLINE in Claude Code, CODEX_DEADLINE in Codex) leaves 3
+// seconds of its timeout for Node's start (behind a shell, in Codex) and for
+// the last piece of work before the gate looks at the clock.
 test('the gate\'s deadline is well inside the timeout hooks.json gives it, in both copies', () => {
-  const m = /^const DEADLINE = (\d+);/m.exec(readFileSync(GATE, 'utf8'));
-  assert.ok(m, 'const DEADLINE = <ms>; in the gate');
-  for (const dir of [PLUGIN, join(ROOT, 'plugins/lessons-learned-codex')]) {
+  const src = readFileSync(GATE, 'utf8');
+  for (const [dir, name] of [[PLUGIN, 'DEADLINE'], [join(ROOT, 'plugins/lessons-learned-codex'), 'CODEX_DEADLINE']]) {
+    const m = new RegExp(`^const ${name} = (\\d+);`, 'm').exec(src);
+    assert.ok(m, `const ${name} = <ms>; in the gate`);
     const hooks = JSON.parse(readFileSync(join(dir, 'hooks/hooks.json'), 'utf8'));
     const gates = hooks.hooks.PreToolUse.flatMap((x) => x.hooks);
     assert.ok(gates.length > 0, dir);
-    for (const h of gates) assert.ok(h.timeout * 1000 - Number(m[1]) >= 3000, `${dir}: timeout ${h.timeout} s, deadline ${m[1]} ms`);
+    for (const h of gates) assert.ok(h.timeout * 1000 - Number(m[1]) >= 3000, `${dir}: timeout ${h.timeout} s, ${name} ${m[1]} ms`);
   }
 });
 
-// The wait for the current call ends 4 s after Node's start, which leaves
+// The wait for the current call ends 30 s after Node's start, which leaves
 // 2 s before the deadline to read the turn. Checked in the source, as a
 // budget in milliseconds is measured, not asserted. Fails on review round
 // 1's mutant, POLL_UNTIL at 5800, which passed every test then.
@@ -2204,9 +2211,10 @@ test('a turn start for another prompt_id fails open, and without prompt_id an ol
 // extra, the wall clock (Date.now) steps that many ms at that first read, as
 // a time sync can step it. With GATE_SLOW_START, the preload spins that many
 // ms before the hook runs, as a slow start of Node would take them. Returns
-// {done, looked, waited, ended}: looked resolves at that first read, or with
+// {done, looked, waited, ended, reads}: looked resolves at that first read, or with
 // null if the hook exits without one; waited() is the time the hook reported,
-// or null; ended() is the hook's clock at its exit, or null.
+// or null; ended() is the hook's clock at its exit, or null; reads() is the
+// number of reads of the transcript, or null.
 function watched(p, extra = {}) {
   const dir = scratch();
   const preload = join(dir, 'signal.mjs');
@@ -2224,15 +2232,16 @@ function watched(p, extra = {}) {
       'const now = Date.now;',
       'Date.now = () => now.call(Date) + (told === null ? 0 : step);',
       'fs.openSync = function (p, ...rest) { const f = open.call(this, p, ...rest); if (String(p) === want) fd = f; return f; };',
-      "fs.readSync = function (f, ...rest) { const n = read.call(this, f, ...rest); if (f === fd && told === null) { told = performance.now(); process.stderr.write('looked\\n'); } return n; };",
-      "process.on('exit', () => { const end = performance.now(); if (told !== null) process.stderr.write(`waited ${end - told}\\n`); process.stderr.write(`ended ${end}\\n`); });",
+      'let reads = 0;',
+      "fs.readSync = function (f, ...rest) { const n = read.call(this, f, ...rest); if (f === fd) reads++; if (f === fd && told === null) { told = performance.now(); process.stderr.write('looked\\n'); } return n; };",
+      "process.on('exit', () => { const end = performance.now(); if (told !== null) process.stderr.write(`waited ${end - told}\\n`); process.stderr.write(`reads ${reads}\\n`); process.stderr.write(`ended ${end}\\n`); });",
       'syncBuiltinESMExports();',
       'const slow = Number(process.env.GATE_SLOW_START || 0);',
       'while (performance.now() < slow);',
       '',
     ].join('\n'),
   );
-  const env = {...process.env, ...extra, GATE_TRANSCRIPT: p.transcript_path};
+  const env = {...process.env, ...WAIT, ...extra, GATE_TRANSCRIPT: p.transcript_path};
   delete env.LESSONS_GATE;
   const {child, done} = spawn(process.execPath, ['--import', pathToFileURL(preload).href, GATE], {env});
   let err = '';
@@ -2252,7 +2261,11 @@ function watched(p, extra = {}) {
     const m = /ended ([\d.]+)/.exec(err);
     return m ? Number(m[1]) : null;
   };
-  return {done, looked, waited, ended};
+  const reads = () => {
+    const m = /reads (\d+)/.exec(err);
+    return m ? Number(m[1]) : null;
+  };
+  return {done, looked, waited, ended, reads};
 }
 
 const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -2272,7 +2285,8 @@ function lateCall(t, root, id, input) {
 // Q93 it waited 1.3 s from the wait's start, then denied the call as not
 // found, and before Q93 it waited 300 ms, then let the call through. The
 // 2,600 ms case fails on Q93's hook (e025017), and the slow start on a hook
-// whose 4 s run from the wait's start, which runs past the deadline.
+// whose 4 s run from the wait's start, which runs past the deadline. The
+// gate now waits 30 s; this test runs it with the 4 s wait (WAIT).
 test('the hook waits for the current call to reach the transcript, then judges it, and denies a call that never comes', {timeout: 120_000}, async () => {
   const root = makeRepo();
   const t = new Transcript(root).prompt();
@@ -2335,6 +2349,67 @@ test('a step of the wall clock during the wait for the current call neither ends
   const back = watched(payload(t, path, 'Write', input, 'toolu_back', {cwd: root}), {GATE_CLOCK_STEP: '-60000'});
   assert.notEqual(await back.looked, null, 'the hook exited without reading the transcript');
   assert.equal(reasonOf((await back.done).stdout), REASON_UNSEEN, 'the wall clock stepped a minute back, and a call never written was denied as not found after the wait');
+});
+
+// Claude Code writes a call's record only once the whole message the call is
+// in has streamed, and it starts the call's hook before that: in probes of
+// 2.1.333 (dev/release-state.md, "The lessons gate's wait"), the first call
+// of a message that a long Write followed had no record for 8 s, and none in
+// 20 s with a longer Write. So the gate waits 30 s, inside a 32 s deadline.
+// Here the record comes 6 s after the hook's first look: judged. On main's
+// hook (1ab1620), which waits 4 s, it is denied as not found.
+test('a call whose record comes 6 s after the hook starts is judged, not denied as not found', {timeout: 60_000}, async () => {
+  const root = makeRepo();
+  const t = new Transcript(root).prompt();
+  t.lookup();
+  const path = t.write();
+  const input = {file_path: join(root, 'x.txt'), content: 'x'};
+  const one = watched(payload(t, path, 'Write', input, 'toolu_six', {cwd: root}), FULL_WAIT);
+  assert.notEqual(await one.looked, null, 'the hook exited without reading the transcript');
+  await pause(6000);
+  appendFileSync(path, lateCall(t, root, 'toolu_six', input));
+  assert.equal(reasonOf((await one.done).stdout), REASON_LOOKUP, 'the call came 6 s after the first look and was judged');
+});
+
+// Over a wait of up to 30 s, the gate reads the transcript only when its size
+// has changed, and once more at the last look. Here nothing is appended
+// during a 1.5 s wait: a gate that reads the last chunk at every look, as
+// main's (1ab1620) does every 15 ms for 4 s, reads it hundreds of times.
+test('the wait reads the transcript again only when its size changes, and at its last look', {timeout: 60_000}, async () => {
+  const root = makeRepo();
+  const t = new Transcript(root).prompt();
+  t.lookup();
+  const path = t.write();
+  const input = {file_path: join(root, 'x.txt'), content: 'x'};
+  const one = watched(payload(t, path, 'Write', input, 'toolu_still', {cwd: root}), {LESSONS_GATE_WAIT_MS: '1500'});
+  assert.equal(reasonOf((await one.done).stdout), REASON_UNSEEN, 'a call never written is denied');
+  const reads = one.reads();
+  assert.ok(reads !== null && reads < 20, `${reads} reads of the transcript`);
+});
+
+// A message's records land at once when it ends, so a call's record can come
+// with over 1 MB of later records (its message's later calls' results). The
+// look after the file grew reads all it gained, so the call is found then,
+// not at the wait's last look 30 s after Node's start. With the deadline at
+// 10 s, a gate that finds it only at the last look runs out of time first
+// and denies it as late, as this change's first version (the wait's looks
+// read only the last 1 MB) did.
+test('a call whose record comes with over 1 MB of later records is found at the next look, not the last', {timeout: 60_000}, async () => {
+  const root = makeRepo();
+  const t = new Transcript(root).prompt();
+  t.lookup();
+  const path = t.write();
+  const input = {file_path: join(root, 'x.txt'), content: 'x'};
+  const one = watched(payload(t, path, 'Write', input, 'toolu_bulk', {cwd: root}), {...FULL_WAIT, LESSONS_GATE_DEADLINE_MS: '10000'});
+  assert.notEqual(await one.looked, null, 'the hook exited without reading the transcript');
+  await pause(500);
+  const late = new Transcript(root);
+  late.n = t.n;
+  late.msg = 99;
+  late.use('toolu_bulk', 'Write', input);
+  for (let i = 0; i < 12; i++) late.result(`toolu_big${i}`, 'y'.repeat(100 * 1024));
+  appendFileSync(path, `${late.lines.join('\n')}\n`);
+  assert.equal(reasonOf((await one.done).stdout), REASON_LOOKUP, 'the call came with 1.2 MB after it and was judged');
 });
 
 test('a lowered deadline also ends the wait for the current call, which is then denied as late', {timeout: 60_000}, async () => {

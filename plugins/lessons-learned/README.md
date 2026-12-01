@@ -130,9 +130,9 @@ A repo already set up is gated as soon as the plugin with the hook is installed 
 
 The gate keeps to a time budget:
 
-- It looks at the clock at points as it reads. Once 6 seconds have passed, it denies the call at its next look at the clock, since Claude Code runs a call whose hook its 10 second timeout ends. Until that look its reading goes on, so a call it finds by then can still be judged. The next turn starts fresh.
-- If it can't find the call's own record in the session's transcript within 4 seconds of its start, it denies the call too, and asks for a retry as the only call of the next reply. Claude Code can write that record late: in one test, 5.9 seconds after the record's own time, for the first of two calls in a reply.
-- A call whose record comes late, or that over 1 MB of later records follow in the transcript, can take up to those 4 seconds to be judged.
+- It looks at the clock at points as it reads. Once 32 seconds have passed, it denies the call at its next look at the clock, since Claude Code runs a call whose hook its 40 second timeout ends. Until that look its reading goes on, so a call it finds by then can still be judged. The next turn starts fresh.
+- If it can't find the call's own record in the session's transcript within 30 seconds of its start, it denies the call too, and asks for a retry as the only call of the next reply. Claude Code writes that record only once the whole reply the call is in has streamed. So a call that more of its reply follows (more calls, a long Write) has no record when its hook starts.
+- A call whose record comes late is judged when the record comes, up to those 30 seconds. The model goes on writing the reply meanwhile. A call whose record is already there when the gate starts, but with over 1 MB of later records after it, is judged only after the 30 seconds.
 
 To turn it off, set `LESSONS_GATE=off` in the `env` of your Claude Code settings. See [SECURITY.md](https://github.com/cptjamestiberiouskirk-pixel/lessons-learned/blob/main/SECURITY.md).
 
