@@ -5,7 +5,7 @@
 // git push until, in this turn and after its last commit or push to that repo,
 // the session has run a lookup and recorded the lessons checked, both with its
 // own repo's dev/lessons.mjs where that is this plugin's script or an earlier
-// release's (0.2.0 to 0.6.0). Elsewhere it asks for a visible "Lessons
+// release's (0.2.0 to 0.7.0). Elsewhere it asks for a visible "Lessons
 // checked:" line in the reply's text, which counts as the record in the
 // session's own repo too.
 //
@@ -26,7 +26,7 @@ import {createHash} from 'node:crypto';
 
 // The fingerprint of this release's templates/lessons.mjs, as the setup skill
 // computes it (sha256 of the text with CRLF made LF). A test keeps it equal.
-const FINGERPRINT = 'df417113c37c67ac6aa851e2076544b2832e4260c52c838be2f4f25b8335caa0';
+const FINGERPRINT = '3a7362216445a6065578a6bd63309e9800947add857b3136210ab9cf713966a3';
 // The fingerprints of the released scripts, from each release tag's
 // templates/lessons.mjs. Each takes `node dev/lessons.mjs <word>...` as a
 // lookup, so a repo set up by an older release still needs one. Those
@@ -41,6 +41,7 @@ const RELEASED = new Set([
   '909da94a2c53a0b0e46aa7d34e4d3e483bb080d4a822a37a94248400cf39881a', // v0.4.0
   'e6fbdd657db38749bc55b6d7eb040dcbdaf1ad54c3fda6f6b48ea83516cf8218', // v0.5.0
   '4758a1a84d78768004a0b761ebaac0a655b14b9635d1ef9831c3807845e9437f', // v0.6.0
+  '3a7362216445a6065578a6bd63309e9800947add857b3136210ab9cf713966a3', // v0.7.0
 ]);
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
