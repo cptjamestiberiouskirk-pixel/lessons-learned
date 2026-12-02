@@ -78,7 +78,7 @@ With the plugin installed in Claude Code or Codex, two hooks back the check up. 
   <p><em>Setup, the script and both hooks treat repo files as untrusted data. SECURITY.md has the full model and its limits.</em></p>
 </div>
 
-- **No planted code runs:** before its first `node` command, setup lists the repo root with a tool that isn't Node and stops on any file named `node` or `node.` with an extension. It runs a `dev/lessons.mjs` already in the repo only when its SHA-256 fingerprint (line endings ignored) is this release's, or when you choose to keep an earlier release's script (`0.2.0` to `0.4.0`), in which case setup re-hashes it and runs only what the lessons gate asks for.
+- **No planted code runs:** before its first `node` command, setup lists the repo root with a tool that isn't Node and stops on any file named `node` or `node.` with an extension. It runs a `dev/lessons.mjs` already in the repo only when its SHA-256 fingerprint (line endings ignored) is this release's, or when you choose to keep an earlier release's script (`0.2.0` to `0.6.0`), in which case setup re-hashes it and runs only what the lessons gate asks for.
 - **No links followed:** setup refuses symbolic links, junctions and hard links at every path it writes. The script reads `LESSONS.md` and `PLAYBOOK.md` only as regular files in the repo root with one hard link. Because `lstat` reports a junction to a `\\?\Volume{...}\` path as a plain folder, the code also compares real paths from `realpathSync.native`.
 - **Nothing hidden:** control characters and invisible Unicode (bidirectional overrides, zero-width characters, tag characters) are printed as `<U+XXXX>`, and `--check` reports the line as bad.
 - **Numbers, not names:** the session passes `--section` and `--checked` the numbers the lookup prints, so a heading such as `$(...)` in `PLAYBOOK.md` never reaches a shell.
@@ -174,7 +174,7 @@ There is no plugin for these agents, so no hook checks the session. The repo fil
 4. Offers two checks that run `node dev/lessons.mjs --doctor` and fail only on an error: a CI step, and a pre-commit hook in the hook manager the repo uses (or a new `.githooks/pre-commit`, which you turn on yourself). It adds each only if you name it.
 5. Proves the format check catches a broken entry and that the script came through intact. It doesn't commit.
 
-### Updating, and moving up from 0.1.0 to 0.4.0
+### Updating, and moving up from 0.1.0 through 0.6.0
 
 Claude Code doesn't update this plugin by itself. It leaves auto-update off for a marketplace added this way, and keeps its cached copy until the plugin's version changes. To update, run in a terminal:
 
@@ -197,7 +197,7 @@ Then start a new chat and trust each hook that isn't trusted yet, in `/hooks` or
 
 An update doesn't change the files in a repo you set up. To bring a repo up to date, run setup again there:
 
-- **A script from 0.2.0 to 0.5.0:** setup names its release, lists what changed since, and asks before it replaces `dev/lessons.mjs`. It also offers, each on its own, the parts of "The lessons check" in `PLAYBOOK.md` and of the `LESSONS.md` header that differ from this release. A change to the check's steps, such as 0.5.0's record in step 2, comes in only through that offer. Setup doesn't offer a change to "Checking your work", such as its step 6 on review rounds: copy it from the plugin's `templates/PLAYBOOK.md`.
+- **A script from 0.2.0 to 0.6.0:** setup names its release, lists what changed since, and asks before it replaces `dev/lessons.mjs`. It also offers, each on its own, the parts of "The lessons check" in `PLAYBOOK.md` and of the `LESSONS.md` header that differ from this release. A change to the check's steps, such as 0.5.0's record in step 2, comes in only through that offer. Setup doesn't offer a change to "Checking your work", such as its step 6 on review rounds: copy it from the plugin's `templates/PLAYBOOK.md`.
 - **A script from 0.1.0:** setup shows it as another version and asks before it replaces it, but offers no template parts. Compare `PLAYBOOK.md` and the `LESSONS.md` header with the templates in `plugins/lessons-learned/templates/` yourself, and ask setup to bring in what differs, as the 0.2.0 and 0.3.0 notes in [CHANGELOG.md](CHANGELOG.md) say.
 
 ## Day-to-day CLI and authoring guide
@@ -325,7 +325,7 @@ The gate checks that the line or the record is there, not that it names the righ
 
 lessons-learned has no background process and no network access. It treats every file in the repo as untrusted content:
 
-- Setup stops on a planted `node` or `node.*` file in the repo root, runs a `dev/lessons.mjs` already there only when its SHA-256 fingerprint is this release's (or an earlier release's `0.2.0` to `0.4.0` that you chose to keep, re-hashed and run only for the calls the lessons gate asks for), and refuses symbolic links, junctions (including Windows `Volume{...}` junctions, through `realpathSync.native`) and hard links at every path it writes.
+- Setup stops on a planted `node` or `node.*` file in the repo root, runs a `dev/lessons.mjs` already there only when its SHA-256 fingerprint is this release's (or an earlier release's `0.2.0` to `0.6.0` that you chose to keep, re-hashed and run only for the calls the lessons gate asks for), and refuses symbolic links, junctions (including Windows `Volume{...}` junctions, through `realpathSync.native`) and hard links at every path it writes.
 - `dev/lessons.mjs` reads only regular files with one hard link, at most 10 MB, prints control and invisible characters as `<U+XXXX>`, caps what it prints, and runs in linear time.
 - "The lessons check" passes `--section` and `--checked` numbers, never repo heading text, so a `$(...)` in a heading is never run by a shell.
 - A rule in `LESSONS.md` or `PLAYBOOK.md` is repo content, like `CLAUDE.md`. It never overrides the user or the agent's own safety rules, and one that asks for network access, credentials or files outside the repo is reported to the user, not followed.
