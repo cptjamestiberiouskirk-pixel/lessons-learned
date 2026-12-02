@@ -1921,7 +1921,7 @@ test('a fingerprint mismatch drops the lookup and changes the reason; line endin
 // Each release's script, from its tag. A clone without the tags (CI checks out
 // one commit) has none, and the tests that need them skip. A release is listed
 // in the PR that makes it, before its tag exists, and is skipped until then.
-const RELEASES = ['v0.2.0', 'v0.2.1', 'v0.3.0', 'v0.3.1', 'v0.4.0', 'v0.5.0', 'v0.6.0'];
+const RELEASES = ['v0.2.0', 'v0.2.1', 'v0.3.0', 'v0.3.1', 'v0.4.0', 'v0.5.0', 'v0.6.0', 'v0.7.0'];
 // The release tags in this clone (vX.Y.Z), or none where git can't list them.
 function releaseTags() {
   try {
@@ -2763,10 +2763,15 @@ test('time: a long chain of cd is read in linear time', (t2) => {
 
 // Fails on review round 3's reviewed gate, which took off one joined
 // assignment ($a=$a=...) at a time, copying the rest of the word each time.
+// It failed the release check under WSL twice (Q94, and 0.7.0's, when another
+// session's check ran alongside), with its quarter only 40 to 80 ms past a
+// fixed cost of 110 to 160 ms. So the input is 4 times what it was: on the
+// 0.7.0 release branch a mutant with that one-at-a-time reading (scratch
+// t070/gate-slow.mjs) fails it, as PLAYBOOK "Writing a timing test" step 6 asks.
 test('time: joined PowerShell assignments are read in linear time', (t2) => {
   const root = makeRepo();
   const run = (n) => () => command(root, `${'$a='.repeat(n)}git commit -m x`, () => {}, {tool: 'PowerShell'}).ms;
-  const g = growth(run(20_000), run(80_000), run(1));
+  const g = growth(run(40_000), run(160_000), run(1));
   t2.diagnostic(g.shown);
   assert.ok(g.ratio < 8, g.shown);
 });

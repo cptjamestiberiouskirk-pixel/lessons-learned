@@ -79,7 +79,7 @@ For each section the lookup names, it runs `node dev/lessons.mjs --section <numb
 
 Once trusted, the gate runs before each `apply_patch` call and each shell command. In a repo whose `PLAYBOOK.md` has `## The lessons check`, it denies an `apply_patch` edit, and a shell command that runs `git commit` or `git push`, until Codex has done the check in this turn, after its last commit or push to that repo.
 
-- **In the session's own repo,** where `dev/lessons.mjs` is this release's or an earlier release's (0.2.0 to 0.6.0), it needs a lookup with that script, then either a record made with it (`node dev/lessons.mjs --checked section <number> lesson <number>`, or `--checked none`) or a visible `Lessons checked:` line.
+- **In the session's own repo,** where `dev/lessons.mjs` is this release's or an earlier release's (0.2.0 to 0.7.0), it needs a lookup with that script, then either a record made with it (`node dev/lessons.mjs --checked section <number> lesson <number>`, or `--checked none`) or a visible `Lessons checked:` line.
 - **Elsewhere,** it needs the visible line.
 
 Each counts once its command has run: one you decline doesn't. The gate reads the record's command, not its output, so a record counts even where an earlier release's script prints its usage for it. A line counts only in a visible message of the current turn, not in reasoning.

@@ -41,7 +41,7 @@ With the plugin installed in Claude Code or Codex, two hooks back the check up. 
 
 - **Topic lookup:** `node dev/lessons.mjs <words>` takes two to four topic words. A word finds lessons with a word that starts with it ("save" finds "saved"). It prints the 5 open lessons that match the most words, each with its number and rule, and names the 5 `PLAYBOOK.md` sections with the most matching promoted ones, with each section's number. It says how many more match; `--full` prints them, at most 50. Closed lessons are not printed.
 - **Record by number (new in 0.5.0):** `node dev/lessons.mjs --checked section <number> lesson <number>`, or `--checked none`, prints the lessons that apply under a `Lessons checked:` line. It takes only the numbers a lookup prints, never a title, since a title is repo text a shell could run. A lesson's number counts from the oldest entry, so a new lesson at the top doesn't renumber the others.
-- **The lessons gate (`hooks/lessons-gate.mjs`):** a PreToolUse hook. In a repo whose `PLAYBOOK.md` has `## The lessons check`, it denies an edit, a `git commit` or a `git push` until the session has done the check in this turn, after its last commit or push to that repo. In the session's own repo, where `dev/lessons.mjs` is this release's script or an earlier release's (0.2.0 to 0.6.0), that means a lookup with that script, then the record or a visible `Lessons checked:` line. Elsewhere it means the line, in the reply's text.
+- **The lessons gate (`hooks/lessons-gate.mjs`):** a PreToolUse hook. In a repo whose `PLAYBOOK.md` has `## The lessons check`, it denies an edit, a `git commit` or a `git push` until the session has done the check in this turn, after its last commit or push to that repo. In the session's own repo, where `dev/lessons.mjs` is this release's script or an earlier release's (0.2.0 to 0.7.0), that means a lookup with that script, then the record or a visible `Lessons checked:` line. Elsewhere it means the line, in the reply's text.
 - **Why the record exists:** the API can return text written before a tool call as a summarized thinking block, which the gate doesn't read. A `Lessons checked:` line written there was lost, and the gate denied a call whose check had been done. The gate reads the record's command from the transcript, not its output, so the record counts even when the line is lost.
 
 ### 2. From a mistake to a rule a test enforces
@@ -245,7 +245,7 @@ lesson 4: a test that reads an exported file waits for the writer's close event 
 -- 3 match; 4 lessons: 1 open, 2 promoted, 1 closed
 ```
 
-That lookup is the script's after 0.6.0. It prints the 5 sections with the most matching lessons, then the 5 open lessons that match the most of the words, each lesson as its number and rule on one line. When more match, a line says how many and that `--full` prints them. `--full` prints every match, at most 50, each open lesson with its title on one line and its rule on the next, and ends with `-- 3 shown;` in place of `-- 3 match;`, as 0.6.0 and earlier did.
+That lookup is 0.7.0's. It prints the 5 sections with the most matching lessons, then the 5 open lessons that match the most of the words, each lesson as its number and rule on one line. When more match, a line says how many and that `--full` prints them. `--full` prints every match, at most 50, each open lesson with its title on one line and its rule on the next, and ends with `-- 3 shown;` in place of `-- 3 match;`, as 0.6.0 and earlier did.
 
 It reads the section the lookup named, by its number:
 
