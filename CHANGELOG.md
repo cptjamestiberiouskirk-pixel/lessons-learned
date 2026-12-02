@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The root `README.md` gave four release ranges that stopped short of 0.6.0, the last release before 0.7.0's script. The "Updating" heading said moving up from 0.1.0 to 0.4.0, and the first bullet there on bringing a repo up to date said a script from 0.2.0 to 0.5.0. "Built for a hostile repo" and "Security" gave 0.2.0 to 0.4.0 for an earlier release's script that you keep. All four now end at 0.6.0. Nothing that ships changed.
+
 ## 0.7.0 (2026-12-02)
 
 A lookup prints the 5 sections and the 5 open lessons that match best, one line each, and counts the rest, so the text every session reads before a gated step is much shorter; `--full` prints what 0.6.0 printed, as the first entry below says. The gate, both skills and the docs list 0.7.0's script as a release from this version on.
