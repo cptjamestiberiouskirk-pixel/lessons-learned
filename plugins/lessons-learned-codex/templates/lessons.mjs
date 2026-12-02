@@ -16,7 +16,14 @@
 //                                    the words, case ignored ("save" finds "saved"),
 //                                    with their rules; promoted ones as a pointer
 //                                    to their section; closed ones not at all.
-//                                    Each open lesson shows its number
+//                                    Each open lesson shows its number. It
+//                                    prints the 5 sections with the most
+//                                    matching lessons and the 5 open lessons
+//                                    that match the most words, each on one
+//                                    line (an open lesson as its number and
+//                                    rule), and counts the rest
+//   node dev/lessons.mjs --full <word>... every match, at most 50, each open
+//                                    lesson with its title and its rule
 //   node dev/lessons.mjs --section <number> a PLAYBOOK section's steps, and the
 //                                    rules of the lessons whose Status names it
 //   node dev/lessons.mjs --checked section <number>... lesson <number>...
@@ -86,13 +93,14 @@ import {fileURLToPath} from 'node:url';
 
 export const VERSION = '0.6.0';
 export const USAGE =
-  'usage: node dev/lessons.mjs [--dir <folder>] [--check | --all | --stale | --lint [--leads] [--all] [--json] | --doctor [--leads] [--all] [--json] | --leads | --pairs [--json] | --section <number> | --checked none | --checked [section <number>...] [lesson <number>...] | <word>...]';
+  'usage: node dev/lessons.mjs [--dir <folder>] [--check | --all | --stale | --lint [--leads] [--all] [--json] | --doctor [--leads] [--all] [--json] | --leads | --pairs [--json] | --section <number> | --checked none | --checked [section <number>...] [lesson <number>...] | [--full] <word>...]';
 export const CHECKED_FORM = '--checked takes none alone, or section and lesson, each followed by the numbers a lookup printed: --checked section 3 lesson 12';
 export const FIELDS = ['What went wrong', 'Why', 'Rule going forward', 'Evidence', 'Status'];
 const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_LINE = 2000; // characters of one printed line
 const MAX_BAD = 50; // BAD lines printed by --check
-const MAX_SHOWN = 50; // lessons printed by a lookup, --all or --section
+const MAX_SHOWN = 50; // lessons printed by a lookup with --full, --all or --section
+const LOOKUP_TOP = 5; // sections, and open lessons, printed by a lookup without --full
 const MAX_SECTION_LINES = 300; // lines of a section --section prints
 const MAX_NAME = 200; // characters of a title or section name in a problem message
 const MAX_REFS = 100; // file names --stale checks
@@ -636,33 +644,41 @@ export function staleReport(log) {
 // the field labels or Status, in lower case.
 const searchText = (e) => [e.title, ...FIELDS.filter((f) => f !== 'Status').map((f) => e.fields[f] || '')].join(' ').toLowerCase();
 
-// What a lookup finds for `words`, which are lower case, in the order it
+// What a lookup finds for `words`, which are lower case, in the order --full
 // prints them, before its cap: {section, n} for each PLAYBOOK section that
-// holds n matching promoted lessons, then {entry} for each other matching
-// lesson but closed ones. `shown` counts the matching lessons. `text` gives a
-// lesson's search text, for a caller that runs many lookups on one log.
+// holds n matching promoted lessons, then {entry, hits} for each other
+// matching lesson but closed ones, where hits counts the words it matches.
+// `shown` counts the matching lessons. `text` gives a lesson's search text,
+// for a caller that runs many lookups on one log.
 function lookupItems(log, words, text = searchText) {
   let shown = 0;
   const open = []; // matching lessons that are not promoted
   const promoted = new Map(); // section -> how many matching lessons it holds
   const escape = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const starts = words.map((w) => new RegExp(`(^|[^a-z0-9])${escape(w)}`));
+  // Each word once, so a word given twice doesn't count twice in `hits`.
+  const starts = [...new Set(words)].map((w) => new RegExp(`(^|[^a-z0-9])${escape(w)}`));
   for (const e of log.entries) {
     if (e.status === 'closed') continue;
     const t = text(e);
-    if (!starts.some((re) => re.test(t))) continue;
+    const hits = starts.filter((re) => re.test(t)).length;
+    if (!hits) continue;
     shown++;
     if (e.status === 'promoted') promoted.set(e.section, (promoted.get(e.section) || 0) + 1);
-    else open.push(e);
+    else open.push({entry: e, hits});
   }
   // The playbook sections first, so open lessons never push them past the
   // cap: each one stands for the lessons promoted into it.
-  return {shown, items: [...[...promoted].map(([section, n]) => ({section, n})), ...open.map((entry) => ({entry}))]};
+  return {shown, items: [...[...promoted].map(([section, n]) => ({section, n})), ...open]};
 }
 
 // A lookup: the lessons with a word that starts with one of `words`, which are
-// lower case.
-export function lookupReport(log, words) {
+// lower case. Every session reads one before each step the lessons gate
+// checks, so by default it prints only the top LOOKUP_TOP sections (the most
+// matching lessons first) and the top LOOKUP_TOP open lessons (the most words
+// matched first), each on one line, and counts the rest. Ties keep the file's
+// order, newest lesson first. `full` prints every match, up to MAX_SHOWN, each
+// open lesson with its title and its rule.
+export function lookupReport(log, words, {full = false} = {}) {
   const {shown, items: found} = lookupItems(log, words);
   // Each section's number is printed for --section, so a session never puts
   // a section's name, which is repo text, in a shell command.
@@ -673,13 +689,28 @@ export function lookupReport(log, words) {
   // before it or push it past the line's cut. A title can still hold other
   // numbers, such as `", lesson 1`.
   const lessonNumbers = lessonNumbering(log);
-  const items = found.map((it) => (it.entry ? `lesson ${lessonNumbers.get(it.entry)}: ${it.entry.key}\n    ${it.entry.fields['Rule going forward'] || ''}` : pointer(it)));
   const pointers = found.filter((it) => !it.entry);
-  const lines = items.slice(0, MAX_SHOWN);
-  if (items.length > MAX_SHOWN) lines.push(`... and ${items.length - MAX_SHOWN} more, not printed: use more specific words`);
+  let lines;
+  if (full) {
+    const items = found.map((it) => (it.entry ? `lesson ${lessonNumbers.get(it.entry)}: ${it.entry.key}\n    ${it.entry.fields['Rule going forward'] || ''}` : pointer(it)));
+    lines = items.slice(0, MAX_SHOWN);
+    if (items.length > MAX_SHOWN) lines.push(`... and ${items.length - MAX_SHOWN} more, not printed: use more specific words`);
+  } else {
+    // sort() is stable, so ties keep the file's order.
+    const sections = [...pointers].sort((a, b) => b.n - a.n);
+    const open = found.filter((it) => it.entry).sort((a, b) => b.hits - a.hits);
+    // The rule, after the number, as the one line; the title only where a
+    // lesson has no rule (a --check problem).
+    const one = ({entry: e}) => `lesson ${lessonNumbers.get(e)}: ${e.fields['Rule going forward'] || e.key}`;
+    lines = [...sections.slice(0, LOOKUP_TOP).map(pointer), ...open.slice(0, LOOKUP_TOP).map(one)];
+    const cut = [[sections.length - LOOKUP_TOP, 'section'], [open.length - LOOKUP_TOP, 'lesson']].filter(([n]) => n > 0);
+    const more = cut.map(([n, what]) => `${n} more ${what}${n > 1 ? 's' : ''}`);
+    const verb = cut.length === 1 && cut[0][0] === 1 ? 'matches' : 'match';
+    if (more.length) lines.push(`-- ${more.join(' and ')} ${verb}, not printed: run the same lookup with --full to print ${found.length > MAX_SHOWN ? `up to ${MAX_SHOWN}` : 'them all'}`);
+  }
   if (pointers.length) lines.push('-- node dev/lessons.mjs --section <number> prints a section\'s steps and its lessons\' rules: give the section\'s number, never its name');
   lines.push('-- record the ones that apply by number, never by name: node dev/lessons.mjs --checked section <number> lesson <number>, or --checked none');
-  lines.push(`-- ${shown} shown; ${log.totals}`);
+  lines.push(`-- ${shown} ${full ? 'shown' : 'match'}; ${log.totals}`);
   // Every session pays to read a lookup, so one past its budget says so.
   const size = tokens(lines.join('\n'));
   const budget = log.settings.budget.lookup;
@@ -1407,7 +1438,7 @@ function reachFindings(log) {
     });
   }
   const lead = `a lookup with any one of the topic words that ${where} lists (${words.join(', ')})`;
-  const past = (key) => (cut.has(key) ? ` (${cut.get(key)} finds it, past the cap of ${MAX_SHOWN} items a lookup prints)` : '');
+  const past = (key) => (cut.has(key) ? ` (${cut.get(key)} finds it, past the cap of ${MAX_SHOWN} items a lookup with --full prints)` : '');
   for (const e of log.entries) {
     if (e.status !== 'open' || lessons.has(e)) continue;
     const message = `${lead} leaves out this open lesson${past(e)}: if one of them fits it, use that word in its text, or add a word for its topic to step 1`;
@@ -1975,11 +2006,17 @@ function parseArgs(args) {
   let json = false;
   let leads = false;
   let checked = false;
+  let full = false;
   let section = null;
   const words = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
-    if (a === '--checked') {
+    // --full takes no value: the lessons gate reads any word after the
+    // script's name that doesn't start with "-" as a topic word.
+    if (a === '--full') {
+      if (full) return null;
+      full = true;
+    } else if (a === '--checked') {
       // Its values are the words, wherever they are.
       if (checked || (mode !== 'counts' && mode !== 'words')) return null;
       checked = true;
@@ -2021,6 +2058,8 @@ function parseArgs(args) {
     if (mode !== 'words') return null;
     mode = 'checked';
   }
+  // --full is a lookup's alone, and needs its words.
+  if (full && mode !== 'words') return null;
   // --leads alone is --lint --leads, and so is --all --leads.
   if (leads && mode === 'counts') mode = 'lint';
   else if (leads && mode === 'all') {
@@ -2029,7 +2068,7 @@ function parseArgs(args) {
   }
   if (leads && mode !== 'lint' && mode !== 'doctor') return null;
   if (json && mode !== 'lint' && mode !== 'doctor' && mode !== 'pairs') return null;
-  return {dir, mode, words, all, json, leads, section};
+  return {dir, mode, words, all, json, leads, section, full};
 }
 
 function main() {
@@ -2039,7 +2078,7 @@ function main() {
     process.exitCode = 2;
     return;
   }
-  const {dir, mode, words, all, json, leads, section} = parsed;
+  const {dir, mode, words, all, json, leads, section, full} = parsed;
   const refs = mode === 'checked' ? checkedRefs(words) : null;
   if (mode === 'checked' && !refs) {
     say(CHECKED_FORM);
@@ -2088,7 +2127,7 @@ function main() {
     process.exitCode = code;
     return;
   }
-  const lines = mode === 'counts' ? countsReport(log) : mode === 'all' ? allReport(log) : mode === 'stale' ? staleReport(log) : lookupReport(log, words);
+  const lines = mode === 'counts' ? countsReport(log) : mode === 'all' ? allReport(log) : mode === 'stale' ? staleReport(log) : lookupReport(log, words, {full});
   lines.forEach((l) => say(l));
   const end = problemsLine(log);
   if (end) say(end);
