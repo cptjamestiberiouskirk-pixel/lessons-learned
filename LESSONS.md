@@ -17,6 +17,27 @@ Format, checked by `node dev/lessons.mjs --check`. A field's text may go on over
 
 A good entry: its rule says what to do next time, and someone who wasn't in the session can follow it. It is about this project, not general advice. Its evidence can be checked later: a commit, a test's name, or a file in backticks by its path from the repo root, with `, search "text"` for text the file holds on one line, at most 200 UTF-16 units, where an emoji counts as two (`node dev/lessons.mjs --stale` checks both). A name counts as a file only if it holds a `/` or ends in an extension that starts with a letter (`.md`, not `.7z`), and has only letters, digits, `.`, `_`, `-` and `/`: `Makefile` alone, or `app/[id]/page.tsx`, is skipped. And no open lesson covers it already: look it up first. If one does, that lesson has now been seen a second time, so promote it (`PLAYBOOK.md`, "The lessons check", step 5).
 
+## 2026-12-02: A review round's fixes went in before the reviewed state was saved
+- What went wrong: on `claude/q161-readme-ranges-bfaf10` I applied round 1's fixes without first copying the reviewed docs. The verify round's brief had to quote the old and new lines instead of diffing against a saved copy.
+- Why: I had recorded "Running a review round" as checked, but did not read its step 3 again when the reviewer reported.
+- Rule going forward: before the first edit that answers a review round, copy the changed folders and docs outside the repo, for a docs change of a few lines too.
+- Evidence: `dev/release-state.md`, search "The reviewed state was not saved before the round 1 fixes"
+- Status: promoted to PLAYBOOK "Running a review round"
+
+## 2026-12-02: A reviewer started a second release check beside the session's own
+- What went wrong: on `claude/q161-readme-ranges-bfaf10` the session's release check was running in the background when the docs reviewer started another in the same worktree, then said it stopped it before it printed anything. The session's own test checks passed.
+- Why: I started the release check after the reviewer, and its brief did not say that test runs were off limits.
+- Rule going forward: a reviewer's brief says not to start `node --test` or the release check while the session's own test run is going, or the session starts its run after the reviewer reports.
+- Evidence: `dev/release-state.md`, search "The reviewer also started"
+- Status: open
+
+## 2026-12-02: The root README kept release ranges at 0.4.0 and 0.5.0 after later releases
+- What went wrong: on `claude/q161-readme-ranges-bfaf10`, a task about one stale range in `README.md` turned up four. The two for a kept earlier script still ended at 0.4.0 at tags v0.6.0 and v0.7.0. My rewrite of the standing release step then left out the range on the README's line about the gate, which the docs reviewer found.
+- Why: the standing step in `dev/release-state.md` names the places to edit one by one, and named neither range for a kept script. I wrote my new list from the places I had just read or changed.
+- Rule going forward: before a release commit, and when editing a release step's list of places, search the README and what ships for the shape of a release range (`0.2.0 to`, with and without backticks) and for "moving up from", and read each hit against what it describes. Don't rely on a list of places.
+- Evidence: `dev/release-state.md`, search "RS-A-releasefingerprint"; `README.md`, search "moving up from 0.1.0"
+- Status: open
+
 ## 2026-12-02: A change to the lookup's output was tested in one test file, and 29 tests in three others broke
 - What went wrong: on `claude/q151-lookup-cap-015d79` I changed what `node dev/lessons.mjs <words>` prints (one line per open lesson, no title, the top 5). Before the release check I ran only `tests/lessons.test.mjs`. The release check then failed 29 tests in `tests/hardening.test.mjs`, `tests/property.test.mjs` and `tests/lint.test.mjs`, which parse the lookup's two-line form: the title line, then the rule after four spaces.
 - Why: I searched one test file for the old output and took the others to test other modes.
