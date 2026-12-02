@@ -454,8 +454,11 @@ test('a lint-ignore line is not part of the field a lookup prints', () => {
     'PLAYBOOK.md': '# PLAYBOOK\n',
   };
   const r = run(['save'], folder(files));
-  assert.match(r.out, /^ {4}save twice$/m);
+  assert.match(r.out, /^lesson 1: save twice$/m, r.out);
   assert.doesNotMatch(r.out, /lint-ignore/);
+  const full = run(['--full', 'save'], folder(files));
+  assert.match(full.out, /^ {4}save twice$/m);
+  assert.doesNotMatch(full.out, /lint-ignore/);
   assert.equal(run(['--check'], folder(files)).code, 0);
 });
 
@@ -489,8 +492,8 @@ test('two calls in one process keep their state apart', async () => {
   assert.equal(lintReport(lb).errors, 0);
   // The first log's lookups are its own after the second was linted.
   assert.equal(lintReport(la).errors, 1);
-  assert.match(lookupReport(la, ['alpha']).join('\n'), /Alpha broke/);
-  assert.doesNotMatch(lookupReport(lb, ['alpha']).join('\n'), /Alpha/);
+  assert.match(lookupReport(la, ['alpha'], {full: true}).join('\n'), /Alpha broke/);
+  assert.doesNotMatch(lookupReport(lb, ['alpha'], {full: true}).join('\n'), /Alpha/);
 });
 
 test('an unreadable file is a returned error, not an exit', async () => {

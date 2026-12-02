@@ -206,7 +206,8 @@ An update doesn't change the files in a repo you set up. To bring a repo up to d
 
 | Command | What it does |
 |---|---|
-| `node dev/lessons.mjs <words>` | Open lessons with a word starting with one of the words, with their rules, and the `PLAYBOOK.md` sections of promoted ones, each with its number. At most 50 results |
+| `node dev/lessons.mjs <words>` | Open lessons with a word starting with one of the words, with their rules, and the `PLAYBOOK.md` sections of promoted ones, each with its number. It prints the 5 sections with the most matching lessons and the 5 open lessons that match the most words, one line each, and counts the rest |
+| `node dev/lessons.mjs --full <words>` | Every match, each open lesson with its title and rule. At most 50 results |
 | `node dev/lessons.mjs --section <number>` | A section's steps, then the rules of the lessons promoted into it |
 | `node dev/lessons.mjs --checked section <number> lesson <number>` | The record of the lessons checked, under a `Lessons checked:` line. `--checked none` prints `Lessons checked: none apply`. A number that names nothing exits 1, and any other form exits 2 |
 | `node dev/lessons.mjs` | The counts and the usage line |
@@ -222,7 +223,7 @@ An update doesn't change the files in a repo you set up. To bring a repo up to d
 
 ### One pass through the check
 
-These lines were printed by the 0.5.0 script on the demo repo in the screens. An entry in `LESSONS.md`:
+These lines were printed by the 0.5.0 script on the demo repo in the screens, except the lookup, as its note says. An entry in `LESSONS.md`:
 
 ```markdown
 ## 2026-11-28: The export test read the CSV before the writer closed it
@@ -238,12 +239,13 @@ Before a step, the session looks up its topics:
 ```text
 $ node dev/lessons.mjs export test cache
 PLAYBOOK "Testing cached state": follow its steps (2 matching lessons), section 3
-lesson 4: 2026-11-28 "The export test read the CSV before the writer closed it"
-    a test that reads an exported file waits for the writer's close event before it reads.
+lesson 4: a test that reads an exported file waits for the writer's close event before it reads.
 -- node dev/lessons.mjs --section <number> prints a section's steps and its lessons' rules: give the section's number, never its name
 -- record the ones that apply by number, never by name: node dev/lessons.mjs --checked section <number> lesson <number>, or --checked none
--- 3 shown; 4 lessons: 1 open, 2 promoted, 1 closed
+-- 3 match; 4 lessons: 1 open, 2 promoted, 1 closed
 ```
+
+That lookup is the script's after 0.6.0. It prints the 5 sections with the most matching lessons, then the 5 open lessons that match the most of the words, each lesson as its number and rule on one line. When more match, a line says how many and that `--full` prints them. `--full` prints every match, at most 50, each open lesson with its title on one line and its rule on the next, and ends with `-- 3 shown;` in place of `-- 3 match;`, as 0.6.0 and earlier did.
 
 It reads the section the lookup named, by its number:
 

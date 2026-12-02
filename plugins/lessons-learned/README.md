@@ -67,12 +67,13 @@ Before a step, Claude looks up what applies:
 ```text
 $ node dev/lessons.mjs export test cache
 PLAYBOOK "Testing cached state": follow its steps (2 matching lessons), section 3
-lesson 4: 2026-11-28 "The export test read the CSV before the writer closed it"
-    a test that reads an exported file waits for the writer's close event before it reads.
+lesson 4: a test that reads an exported file waits for the writer's close event before it reads.
 -- node dev/lessons.mjs --section <number> prints a section's steps and its lessons' rules: give the section's number, never its name
 -- record the ones that apply by number, never by name: node dev/lessons.mjs --checked section <number> lesson <number>, or --checked none
--- 3 shown; 4 lessons: 1 open, 2 promoted, 1 closed
+-- 3 match; 4 lessons: 1 open, 2 promoted, 1 closed
 ```
+
+A lookup prints the 5 sections with the most matching lessons and the 5 open lessons that match the most words, one line each, and says how many more match. `node dev/lessons.mjs --full <words>` prints every match, at most 50, each open lesson with its title.
 
 Then it records the ones that apply, by number:
 

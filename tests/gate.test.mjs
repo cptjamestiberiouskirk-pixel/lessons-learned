@@ -284,7 +284,7 @@ test('where the gate asks only for the line, a record does not count', () => {
 // such a word and no --checked. One transcript per case, so the cases are few.
 test('property: a lessons.mjs call is a record or a lookup by its --checked and its words', (ctx) => {
   const root = makeRepo();
-  const pieces = [['--checked'], ['none'], ['section'], ['lesson'], ['3'], ['deploy'], ['--dir', '.'], ['--section', '3'], ['--check'], ['--json'], ['-x'], ['--leads']];
+  const pieces = [['--checked'], ['none'], ['section'], ['lesson'], ['3'], ['deploy'], ['--dir', '.'], ['--section', '3'], ['--check'], ['--json'], ['-x'], ['--leads'], ['--full']];
   const {seed, byte} = seeded(ctx);
   for (let i = 0; i < 10; i++) {
     const args = [];
@@ -313,6 +313,20 @@ test('a lookup with only --check, --stale, --all or --section is not a lookup', 
   for (const cmd of [`cd "${root}" && node dev/lessons.mjs commit test`, `node "${join(root, 'dev', 'lessons.mjs')}" hook`, 'node ./dev/lessons.mjs --dir . skill']) {
     const r = edit(root, (t) => t.newMessage().text(LINE).call('toolu_l', 'PowerShell', {command: cmd}));
     assert.equal(r.deny, false, cmd);
+  }
+});
+
+// Q151: a lookup prints the top matches unless it has --full. The gate reads
+// the command, not its output, so a lookup with --full counts as one, and
+// --full takes no value: alone, or with only a record's words, it is no
+// lookup.
+test('a lookup with --full counts, and --full alone or in a record is no lookup', () => {
+  const root = makeRepo();
+  for (const cmd of ['node dev/lessons.mjs --full hook test', 'node dev/lessons.mjs hook --full', 'node dev/lessons.mjs --dir . --full skill']) {
+    for (const tool of ['Bash', 'PowerShell']) assert.equal(edit(root, (t) => t.newMessage().text(LINE).call('toolu_l', tool, {command: cmd})).deny, false, `${tool}: ${cmd}`);
+  }
+  for (const cmd of ['node dev/lessons.mjs --full', 'node dev/lessons.mjs --dir . --full', 'node dev/lessons.mjs --full --checked none']) {
+    assert.equal(edit(root, (t) => t.newMessage().text(LINE).call('toolu_l', 'Bash', {command: cmd})).reason, REASON_LOOKUP, cmd);
   }
 });
 

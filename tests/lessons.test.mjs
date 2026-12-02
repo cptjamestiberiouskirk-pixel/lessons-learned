@@ -285,12 +285,16 @@ const HINT = '-- record the ones that apply by number, never by name: node dev/l
 
 test("a lookup prints each open lesson's number, counted from the oldest entry, and how to record them", () => {
   const look = run(['migration'], CHECKED);
-  assert.match(look.out, /^lesson 4: 2026-03-01 "A deploy skipped the migration"$/m);
+  assert.match(look.out, /^lesson 4: run migrations before deploying$/m, look.out);
+  assert.match(run(['--full', 'migration'], CHECKED).out, /^lesson 4: 2026-03-01 "A deploy skipped the migration"$/m);
   assert.ok(look.out.split('\n').includes(HINT), look.out);
   const newer = LESSONS + entry('2026-04-01', 'A migration ran twice', {rule: 'run each migration once'}) + SECTION_LESSONS.slice(LESSONS.length);
-  const again = run(['migration'], {...CHECKED, lessons: newer});
+  const again = run(['--full', 'migration'], {...CHECKED, lessons: newer});
   assert.match(again.out, /^lesson 5: 2026-04-01 "A migration ran twice"$/m);
   assert.match(again.out, /^lesson 4: 2026-03-01 "A deploy skipped the migration"$/m, 'a new entry at the top keeps the numbers');
+  const short = run(['migration'], {...CHECKED, lessons: newer}).out;
+  assert.match(short, /^lesson 5: run each migration once$/m, short);
+  assert.match(short, /^lesson 4: run migrations before deploying$/m, short);
   const nothing = run(['zebra'], CHECKED);
   assert.ok(nothing.out.split('\n').includes(HINT), `a lookup that finds nothing says how to record that: ${nothing.out}`);
   assert.match(run([], CHECKED).out, /\| --section <number> \| --checked none \| --checked \[section <number>\.\.\.\] \[lesson <number>\.\.\.\] \|/);
@@ -335,10 +339,95 @@ test('--checked takes none alone, or section and lesson each with numbers, and n
 // `", lesson 1` printed a second number on the line, one the lesson doesn't
 // have. The number comes first now, as --checked prints it.
 test("a lookup prints a lesson's number first, before its title, so no title can come before it", () => {
-  const lessons = LESSONS + entry('2026-01-01', 'Deploy broke", lesson 1', {rule: 'check the deploy'}) + entry('2026-01-01', 'Deploy ran', {rule: 'check the deploy'});
-  const out = run(['deploy'], {lessons}).out;
+  const lessons = LESSONS + entry('2026-01-01', 'Deploy broke", lesson 1', {rule: 'check the deploy", lesson 1'}) + entry('2026-01-01', 'Deploy ran', {rule: 'check the deploy'});
+  const out = run(['--full', 'deploy'], {lessons}).out;
   assert.match(out, /^lesson 2: 2026-01-01 "Deploy broke", lesson 1"$/m, out);
   assert.match(out, /^lesson 1: 2026-01-01 "Deploy ran"$/m, out);
+  // Without --full the rule follows the number, which still comes first.
+  const short = run(['deploy'], {lessons}).out;
+  assert.match(short, /^lesson 2: check the deploy", lesson 1$/m, short);
+  assert.match(short, /^lesson 1: check the deploy$/m, short);
+});
+
+// Q151: a lookup printed every match, each open lesson on two lines (its
+// title, then its rule), up to 50. In the user's sessions its average size
+// went from 1,648 to 3,091 characters, read by every session before each
+// gated step. It now prints the top LOOKUP_TOP sections and open lessons,
+// ranked by how many of the words they match, each on one line, and says how
+// many more --full prints. These read the text output, which is what a
+// session reads (lesson 62).
+const TOP = 5;
+function wide(n, {rule = (i) => `rule ${i} for the deploy`, title = (i) => `Deploy number ${i} broke`} = {}) {
+  let text = LESSONS;
+  // Lesson i is dated day i of 2026 (28 days a month), newest at the top.
+  const date = (i) => `2026-${String(1 + Math.floor((i - 1) / 28)).padStart(2, '0')}-${String(1 + ((i - 1) % 28)).padStart(2, '0')}`;
+  for (let i = n; i >= 1; i--) text += entry(date(i), title(i), {rule: rule(i)});
+  return text;
+}
+
+test('a lookup prints the top 5 open lessons, one line each with its rule, and says how many more --full prints', () => {
+  const out = run(['deploy'], {lessons: wide(8)}).out;
+  const lessonLines = out.split('\n').filter((l) => l.startsWith('lesson '));
+  assert.equal(lessonLines.length, TOP, out);
+  // Newest first among equals, numbered from the oldest, with the rule on
+  // the same line and no title.
+  assert.deepEqual(lessonLines, [8, 7, 6, 5, 4].map((i) => `lesson ${i}: rule ${i} for the deploy`), out);
+  assert.doesNotMatch(out, /Deploy number \d broke/, 'the title is left out of the short form');
+  assert.doesNotMatch(out, /^ {4}\S/m, 'no rule on a line of its own');
+  assert.match(out, /^-- 3 more lessons match, not printed: run the same lookup with --full to print them all$/m, out);
+  assert.match(out, /^-- 8 match; 8 lessons: 8 open, 0 promoted, 0 closed$/m, out);
+});
+
+test('a lookup ranks open lessons by how many of the words they match', () => {
+  const lessons = wide(8, {rule: (i) => (i === 2 || i === 1 ? `rule ${i} for the deploy and the cache` : `rule ${i} for the deploy`)});
+  const out = run(['deploy', 'cache'], {lessons}).out;
+  const lessonLines = out.split('\n').filter((l) => l.startsWith('lesson '));
+  assert.deepEqual(lessonLines.map((l) => l.match(/^lesson (\d+):/)[1]), ['2', '1', '8', '7', '6'], out);
+});
+
+test('a lookup prints the top 5 sections, those with the most matching lessons first, and counts the rest', () => {
+  let lessons = LESSONS;
+  let playbook = PLAYBOOK;
+  // Section Sk holds k matching promoted lessons; S1 comes first in the file.
+  let day = 28;
+  for (let k = 1; k <= 7; k++) {
+    playbook += `\n## S${k}\n\n1. Step of S${k}.\n`;
+    for (let j = 0; j < k; j++) lessons += entry(`2026-01-${String(day--).padStart(2, '0')}`, `Deploy in S${k} ${j}`, {status: `promoted to PLAYBOOK "S${k}"`});
+  }
+  // The dates must go down the file: put them in the order --check wants.
+  const r = run(['deploy'], {lessons, playbook});
+  const pointers = r.out.split('\n').filter((l) => l.startsWith('PLAYBOOK "'));
+  assert.deepEqual(pointers.map((l) => l.match(/^PLAYBOOK "(S\d)"/)[1]), ['S7', 'S6', 'S5', 'S4', 'S3'], r.out);
+  assert.match(r.out, /^-- 2 more sections match, not printed: run the same lookup with --full to print them all$/m, r.out);
+  assert.match(r.out, /^-- node dev\/lessons\.mjs --section <number>/m, r.out);
+});
+
+test('a lookup with --full prints every match with its title and rule, as before, and no more line', () => {
+  for (const args of [['--full', 'deploy'], ['deploy', '--full']]) {
+    const out = run(args, {lessons: wide(8)}).out;
+    for (let i = 1; i <= 8; i++) assert.match(out, new RegExp(`^lesson ${i}: 2026-01-0${i} "Deploy number ${i} broke"\\n {4}rule ${i} for the deploy$`, 'm'), out);
+    assert.doesNotMatch(out, /more lessons? match/, out);
+    assert.match(out, /^-- 8 shown; 8 lessons: 8 open, 0 promoted, 0 closed$/m, out);
+  }
+});
+
+test('--full takes topic words and no other mode', () => {
+  for (const args of [['--full'], ['--full', '--full', 'deploy'], ['--full', '--check'], ['--check', '--full'], ['--full', '--all'], ['--full', '--checked', 'none'], ['--checked', 'none', '--full'], ['--full', '--section', '1'], ['--full', '--stale'], ['--full', '--lint']]) {
+    const r = run(args, {lessons: wide(2)});
+    assert.equal(r.code, 2, `${args.join(' ')}: ${r.out}`);
+    assert.match(r.out, /^usage: /m, `${args.join(' ')}: ${r.out}`);
+  }
+  assert.match(run([], {lessons: wide(2)}).out, /\| \[--full\] <word>\.\.\.\]/);
+});
+
+test('a lookup that matches many long lessons stays short, and --full prints them all', () => {
+  const long = (i) => `rule ${i} for the deploy: ${'check the migration and the cache before each step, '.repeat(5)}`;
+  const lessons = wide(40, {rule: long});
+  const brief = run(['deploy'], {lessons}).out;
+  const full = run(['--full', 'deploy'], {lessons}).out;
+  assert.ok(brief.length < 2500, `the short form is ${brief.length} characters`);
+  assert.ok(full.length > 12000, `--full is ${full.length} characters`);
+  assert.match(brief, /^-- 35 more lessons match/m, brief);
 });
 
 // Q121 review round 1: --checked printed a line for every number given, so
