@@ -655,7 +655,8 @@ function lookupItems(log, words, text = searchText) {
   const open = []; // matching lessons that are not promoted
   const promoted = new Map(); // section -> how many matching lessons it holds
   const escape = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const starts = words.map((w) => new RegExp(`(^|[^a-z0-9])${escape(w)}`));
+  // Each word once, so a word given twice doesn't count twice in `hits`.
+  const starts = [...new Set(words)].map((w) => new RegExp(`(^|[^a-z0-9])${escape(w)}`));
   for (const e of log.entries) {
     if (e.status === 'closed') continue;
     const t = text(e);
@@ -702,8 +703,10 @@ export function lookupReport(log, words, {full = false} = {}) {
     // lesson has no rule (a --check problem).
     const one = ({entry: e}) => `lesson ${lessonNumbers.get(e)}: ${e.fields['Rule going forward'] || e.key}`;
     lines = [...sections.slice(0, LOOKUP_TOP).map(pointer), ...open.slice(0, LOOKUP_TOP).map(one)];
-    const more = [[sections.length - LOOKUP_TOP, 'section'], [open.length - LOOKUP_TOP, 'lesson']].filter(([n]) => n > 0).map(([n, what]) => `${n} more ${what}${n > 1 ? 's' : ''}`);
-    if (more.length) lines.push(`-- ${more.join(' and ')} match, not printed: run the same lookup with --full to print them all`);
+    const cut = [[sections.length - LOOKUP_TOP, 'section'], [open.length - LOOKUP_TOP, 'lesson']].filter(([n]) => n > 0);
+    const more = cut.map(([n, what]) => `${n} more ${what}${n > 1 ? 's' : ''}`);
+    const verb = cut.length === 1 && cut[0][0] === 1 ? 'matches' : 'match';
+    if (more.length) lines.push(`-- ${more.join(' and ')} ${verb}, not printed: run the same lookup with --full to print ${found.length > MAX_SHOWN ? `up to ${MAX_SHOWN}` : 'them all'}`);
   }
   if (pointers.length) lines.push('-- node dev/lessons.mjs --section <number> prints a section\'s steps and its lessons\' rules: give the section\'s number, never its name');
   lines.push('-- record the ones that apply by number, never by name: node dev/lessons.mjs --checked section <number> lesson <number>, or --checked none');

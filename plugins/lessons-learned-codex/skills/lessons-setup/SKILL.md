@@ -33,7 +33,7 @@ To tell whether a repo's `dev/lessons.mjs` is this plugin's version, run this fr
 node -e "const c=require('crypto'),f=require('fs');console.log(c.createHash('sha256').update(f.readFileSync('dev/lessons.mjs','utf8').replace(/\r\n/g,'\n')).digest('hex'))"
 ```
 
-This plugin's version prints `17394adcbb4093f1b14053f6285e3f2af68af83a50a049b16c5eec3411cc405a`. For a script kept in another folder, change the path in the command.
+This plugin's version prints `df417113c37c67ac6aa851e2076544b2832e4260c52c838be2f4f25b8335caa0`. For a script kept in another folder, change the path in the command.
 
 Earlier releases of this plugin print these:
 

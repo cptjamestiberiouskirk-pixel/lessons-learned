@@ -385,6 +385,26 @@ test('a lookup ranks open lessons by how many of the words they match', () => {
   assert.deepEqual(lessonLines.map((l) => l.match(/^lesson (\d+):/)[1]), ['2', '1', '8', '7', '6'], out);
 });
 
+// Q151 review round 1 (regression, CONFIRMED): a word given twice, or in two
+// cases, counted twice, so `cache deploy deploy` pushed the one cache lesson
+// out of the top 5 that `cache deploy` printed. From the reviewer's probe.
+test('a word given twice, or in another case, counts once in the ranking', () => {
+  let lessons = LESSONS;
+  for (let i = 6; i >= 1; i--) lessons += entry(`2026-01-0${i}`, `T${i}`, {rule: `rule ${i} ${i === 6 ? 'cache' : 'deploy'}`});
+  const top = (words) => run(words, {lessons}).out.split('\n').filter((l) => l.startsWith('lesson ')).map((l) => l.match(/^lesson (\d+):/)[1]);
+  const once = top(['cache', 'deploy']);
+  assert.deepEqual(once, ['6', '5', '4', '3', '2']);
+  assert.deepEqual(top(['cache', 'deploy', 'deploy']), once);
+  assert.deepEqual(top(['cache', 'deploy', 'Deploy']), once);
+});
+
+test('the more line reads well for one, and says --full prints at most 50', () => {
+  const one = run(['deploy'], {lessons: wide(6)}).out;
+  assert.match(one, /^-- 1 more lesson matches, not printed: run the same lookup with --full to print them all$/m, one);
+  const many = run(['deploy'], {lessons: wide(60)}).out;
+  assert.match(many, /^-- 55 more lessons match, not printed: run the same lookup with --full to print up to 50$/m, many);
+});
+
 test('a lookup prints the top 5 sections, those with the most matching lessons first, and counts the rest', () => {
   let lessons = LESSONS;
   let playbook = PLAYBOOK;
