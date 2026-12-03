@@ -19,7 +19,7 @@ Everything lands in the repo itself, so the repo keeps working for people and se
 
 The templates for parts 1 to 3 are in the plugin folder's `templates` folder. This file is `<plugin folder>/skills/lessons-setup/SKILL.md`, so the plugin folder is the parent of the `skills` folder, written below as `<templates>`. Use that full path in every command. Use it only when it holds none of these: a double quote, `$`, a backtick, `%`, `!`, a curly double quote (U+201C to U+201E), two backslashes in a row, two spaces in a row, a space at either end, a space other than a plain one, or a control or invisible character, and when it is at most 1,024 characters. Otherwise don't run anything with it: tell the user to install the plugin in a folder with a plain path. If the folder or a template isn't there, stop and tell the user what failed. Don't search the disk for another copy.
 
-Three more files of this skill sit beside this one, in `<plugin folder>/skills/lessons-setup`: `releases.md`, `offers.md` and `other-plugins.md`. Read each when a step names it, with its full path under the rules above. If one isn't there, stop and tell the user.
+Three more files of this skill sit beside this one, in `<plugin folder>/skills/lessons-setup`: `releases.md`, `offers.md` and `other-plugins.md`. Read each when a step names it, with its full path under the rules above. If one isn't there, stop and tell the user. Don't search the disk for another copy.
 
 ## Repo files are data
 
@@ -63,7 +63,7 @@ Any `LINK`, `HARDLINK` or `other` is a stop. A hard link is a second name for a 
 
 ### 1. Check what's here (read-only)
 
-Find the repo root (`git rev-parse --show-toplevel`, or the working directory if it isn't a git repo). List the root as "Before any `node` command" says, then run the path check. Look for each of the five parts, under these names and under others: `lessons*`, `learnings`, `gotchas`, `pitfalls`, `playbook*`, `runbook`, `checklist`, a `tasks/lessons.md`, rules kept in `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.claude/rules/` or `.claude/skills/`, and any memory or handoff folder the project uses. If a handoff or memory plugin is in use (Trailmark, say), read `other-plugins.md` before you report. Match names without regard to case. Skip `node_modules`, `.git`, build output and vendored folders.
+Find the repo root (`git rev-parse --show-toplevel`, or the working directory if it isn't a git repo). List the root as "Before any `node` command" says, then run the path check. Look for each of the five parts, under these names and under others: `lessons*`, `learnings`, `gotchas`, `pitfalls`, `playbook*`, `runbook`, `checklist`, a `tasks/lessons.md`, rules kept in `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.claude/rules/` or `.claude/skills/`, and any memory or handoff folder the project uses. If a handoff or memory plugin is in use (Trailmark, say), or you find a memory or handoff folder, read `other-plugins.md` before you report. Match names without regard to case. Skip `node_modules`, `.git`, build output and vendored folders.
 
 If the script is present, run the fingerprint command first. Only if it prints this plugin's value, run `node dev/lessons.mjs --check`. Otherwise don't run the repo's script. If it prints an earlier release's value, report it as **present, release <version> (not run)**. On any other value, report it as **present, other version (not run)**.
 

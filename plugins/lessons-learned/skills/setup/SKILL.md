@@ -13,7 +13,7 @@ This sets up the lessons check in the current repo. It has five parts:
 4. **One entry-point line** in the file agents read at session start (`AGENTS.md` or `CLAUDE.md`), pointing at "The lessons check".
 5. **Exclusion from what ships**: both files and the script stay out of whatever the project builds, packages or releases.
 
-The templates for parts 1 to 3 are in `${CLAUDE_PLUGIN_ROOT}/templates/`. If that path doesn't resolve (it still has a placeholder in braces, or the folder isn't there), stop and tell the user what failed. Don't search the disk for another copy. Three more files of this skill sit beside this one, in the plugin folder's `skills/setup` folder: `releases.md`, `offers.md` and `other-plugins.md`. Read each with the Read tool when a step names it. If one isn't there, stop and tell the user.
+The templates for parts 1 to 3 are in `${CLAUDE_PLUGIN_ROOT}/templates/`. If that path doesn't resolve (it still has a placeholder in braces, or the folder isn't there), stop and tell the user what failed. Don't search the disk for another copy. Three more files of this skill sit beside this one, in `${CLAUDE_PLUGIN_ROOT}/skills/setup/`: `releases.md`, `offers.md` and `other-plugins.md`. Read each with the Read tool when a step names it. If one isn't there, stop and tell the user. Don't search the disk for another copy.
 
 Everything lands in the repo itself, so the repo keeps working for people and sessions that don't have this plugin, in Claude Code and in Codex.
 
@@ -59,7 +59,7 @@ Any `LINK`, `HARDLINK` or `other` is a stop. A hard link is a second name for a 
 
 ### 1. Check what's here (read-only)
 
-Find the repo root (`git rev-parse --show-toplevel`, or the working directory if it isn't a git repo). List the root as "Before any `node` command" says, then run the path check. Look for each of the five parts, under these names and under others: `lessons*`, `learnings`, `gotchas`, `pitfalls`, `playbook*`, `runbook`, `checklist`, a `tasks/lessons.md`, rules kept in `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.claude/rules/` or `.claude/skills/`, and any memory or handoff folder the project uses. If a handoff or memory plugin is in use (Trailmark, say), read `other-plugins.md` before you report. Match names without regard to case. Skip `node_modules`, `.git`, build output and vendored folders.
+Find the repo root (`git rev-parse --show-toplevel`, or the working directory if it isn't a git repo). List the root as "Before any `node` command" says, then run the path check. Look for each of the five parts, under these names and under others: `lessons*`, `learnings`, `gotchas`, `pitfalls`, `playbook*`, `runbook`, `checklist`, a `tasks/lessons.md`, rules kept in `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.claude/rules/` or `.claude/skills/`, and any memory or handoff folder the project uses. If a handoff or memory plugin is in use (Trailmark, say), or you find a memory or handoff folder, read `other-plugins.md` before you report. Match names without regard to case. Skip `node_modules`, `.git`, build output and vendored folders.
 
 If the script is present, run the fingerprint command first. Only if it prints this plugin's value, run `node dev/lessons.mjs --check`. Otherwise don't run the repo's script. If it prints an earlier release's value, report it as **present, release <version> (not run)**. On any other value, report it as **present, other version (not run)**.
 

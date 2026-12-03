@@ -148,6 +148,11 @@ test('both skills name the files beside them, which are there, and share release
   for (const [name, skill, dir] of [['setup', claudeSkill, join(CLAUDE, 'skills', 'setup')], ['lessons-setup', codexSkill, join(CODEX, 'skills', 'lessons-setup')]]) {
     assert.deepEqual(readdirSync(dir).sort(), ['SKILL.md', ...SIDE].sort(), `${name}: the skill's folder holds other files`);
     for (const f of SIDE) assert.ok(skill.includes(`\`${f}\``), `${name}: SKILL.md never names ${f}`);
+    // Step 1 reports a release by its version only if it reads the list first.
+    const beforeSteps = skill.slice(0, skill.indexOf('### 1. '));
+    assert.match(beforeSteps, /`releases\.md` lists them, with what changed since each: read it when the command prints a value other than this plugin's\./, `${name}: no pointer to releases.md before step 1`);
+    const step1 = skill.slice(skill.indexOf('### 1. '), skill.indexOf('### 2. '));
+    assert.match(step1, /or you find a memory or handoff folder, read `other-plugins\.md` before you report\./, `${name}: step 1 doesn't send the session to other-plugins.md`);
   }
   for (const f of ['releases.md', 'offers.md']) assert.equal(codexSide(f), claudeSide(f), `${f} differs between the copies`);
   assert.doesNotMatch(codexSide('other-plugins.md'), /\$\{CLAUDE_|CLAUDE_PLUGIN_ROOT|Read tool|Write tool|\/lessons-learned:|lessons-learned:setup/);
