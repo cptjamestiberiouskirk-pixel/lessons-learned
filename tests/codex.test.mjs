@@ -70,6 +70,7 @@ test('both skills and the Codex manifests and README are plain ASCII, with no em
   const files = [
     join(CLAUDE, 'skills', 'setup', 'SKILL.md'),
     join(CODEX, 'skills', 'lessons-setup', 'SKILL.md'),
+    ...['releases.md', 'offers.md', 'other-plugins.md'].flatMap((f) => [join(CLAUDE, 'skills', 'setup', f), join(CODEX, 'skills', 'lessons-setup', f)]),
     join(CODEX, 'plugin.json'),
     join(CODEX, '.codex-plugin', 'plugin.json'),
     join(CODEX, 'README.md'),
@@ -126,29 +127,58 @@ function block(text, start, end) {
   return text.slice(at, stop < 0 ? undefined : stop);
 }
 
-test('both skills name the earlier releases the gate accepts, each with a line on what changed since', () => {
+// Each skill keeps the parts it needs only now and then in files beside it,
+// which it reads when a step names them. Antigravity loads only the first
+// 24,000 bytes of a skill's body (agy plugin validate, agy 1.5.19), and the
+// release notes grow with each release.
+const SIDE = ['releases.md', 'offers.md', 'other-plugins.md'];
+const claudeSide = (f) => read(CLAUDE, 'skills', 'setup', f);
+const codexSide = (f) => read(CODEX, 'skills', 'lessons-setup', f);
+
+test('both skill bodies fit in the 24,000 bytes Antigravity loads', () => {
+  for (const [name, skill] of [['setup', claudeSkill], ['lessons-setup', codexSkill]]) {
+    const front = skill.match(/^---\n[\s\S]*?\n---\n/);
+    assert.ok(front, `${name}: no frontmatter`);
+    const bytes = Buffer.byteLength(skill.slice(front[0].length));
+    assert.ok(bytes <= 24000, `${name}: the body is ${bytes} bytes; Antigravity loads only the first 24000`);
+  }
+});
+
+test('both skills name the files beside them, which are there, and share releases.md and offers.md', () => {
+  for (const [name, skill, dir] of [['setup', claudeSkill, join(CLAUDE, 'skills', 'setup')], ['lessons-setup', codexSkill, join(CODEX, 'skills', 'lessons-setup')]]) {
+    assert.deepEqual(readdirSync(dir).sort(), ['SKILL.md', ...SIDE].sort(), `${name}: the skill's folder holds other files`);
+    for (const f of SIDE) assert.ok(skill.includes(`\`${f}\``), `${name}: SKILL.md never names ${f}`);
+  }
+  for (const f of ['releases.md', 'offers.md']) assert.equal(codexSide(f), claudeSide(f), `${f} differs between the copies`);
+  assert.doesNotMatch(codexSide('other-plugins.md'), /\$\{CLAUDE_|CLAUDE_PLUGIN_ROOT|Read tool|Write tool|\/lessons-learned:|lessons-learned:setup/);
+});
+
+test('releases.md names the earlier releases the gate accepts, each with a line on what changed since', () => {
   const gate = read(CLAUDE, 'hooks', 'lessons-gate.mjs');
   const released = [...gate.matchAll(/^ {2}'([0-9a-f]{64})', \/\/ v(\S+)$/gm)].map((m) => [m[2], m[1]]);
   assert.ok(released.length, 'the gate lists no released fingerprint');
+  const releases = claudeSide('releases.md');
+  const listed = [...releases.matchAll(/^- (\d+\.\d+\.\d+): `([0-9a-f]{64})`$/gm)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(listed, released, 'releases.md\'s list of earlier releases differs from the gate\'s RELEASED');
+  const changes = block(releases, '## What changed since earlier releases\n', '\n## ');
+  assert.ok(changes, 'releases.md has no "What changed since earlier releases"');
+  for (const [version] of released) assert.match(changes, new RegExp(`^- \\*\\*${version.replace(/\./g, '\\.')} to `, 'm'), `no line from ${version}`);
   for (const skill of [claudeSkill, codexSkill]) {
-    const listed = [...skill.matchAll(/^- (\d+\.\d+\.\d+): `([0-9a-f]{64})`$/gm)].map((m) => [m[1], m[2]]);
-    assert.deepEqual(listed, released, 'a skill\'s list of earlier releases differs from the gate\'s RELEASED');
-    const changes = block(skill, '## What changed since earlier releases\n', '\n## ');
-    assert.ok(changes, 'a skill has no "What changed since earlier releases"');
-    for (const [version] of released) assert.match(changes, new RegExp(`^- \\*\\*${version.replace(/\./g, '\\.')} to `, 'm'), `no line from ${version}`);
+    assert.doesNotMatch(skill, /^- \d+\.\d+\.\d+: `[0-9a-f]{64}`$/m, 'a skill still lists earlier releases itself');
+    assert.match(skill, /"What changed since earlier releases" in `releases\.md` from that release on/, 'step 2 sends the session to releases.md');
   }
-  assert.equal(block(codexSkill, '## What changed since earlier releases\n', '\n## '), block(claudeSkill, '## What changed since earlier releases\n', '\n## '));
 });
 
 test('both skills make the same offers of a CI step and a pre-commit hook, each only if the user names it', () => {
-  const offers = (s) => block(s, '- **Checks before a merge or commit**', '\nDon\'t add agent hooks');
-  assert.ok(offers(claudeSkill), 'the Claude Code skill has no offers');
-  assert.equal(offers(codexSkill), offers(claudeSkill));
-  const text = offers(claudeSkill);
+  const text = block(claudeSide('offers.md'), '- **Checks before a merge or commit**', '\0');
+  assert.ok(text, 'offers.md has no offers');
   assert.match(text, /add each only if the user named it/);
   assert.match(text, /^ {4}#!\/bin\/sh\n {4}#.*\n {4}exec node dev\/lessons\.mjs --doctor\n/m, 'the .githooks/pre-commit file');
   assert.match(text, /don't run them: give the user `git config core\.hooksPath \.githooks`/);
   for (const skill of [claudeSkill, codexSkill]) {
+    const build = skill.slice(skill.indexOf('### 4. Build'), skill.indexOf('### 5. Verify'));
+    assert.match(build, /^- \*\*Checks before a merge or commit\*\* \(two offers\): add each only if the user named it, as `offers\.md` says\.$/m, 'step 4 names the offers');
+    assert.match(skill, /Read `offers\.md`, and list its two offers apart from the plan/, 'step 3 reads the offers');
     assert.match(skill, /a go-ahead for the plan doesn't take an offer/, 'step 3 keeps the offers out of the plan\'s go-ahead');
     assert.doesNotMatch(skill, /offer to add `node dev\/lessons\.mjs --check`/, 'the old CI offer is still there');
   }
