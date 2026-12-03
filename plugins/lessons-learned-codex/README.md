@@ -23,6 +23,10 @@ codex plugin marketplace add cptjamestiberiouskirk-pixel/lessons-learned
 
 Then install **lessons-learned-codex** from that marketplace: in the ChatGPT desktop app, open the Plugins directory and choose it, or with the CLI run `codex plugin add lessons-learned-codex@lessons-learned-codex`. To confirm it is installed, run `codex plugin list` and look for `lessons-learned-codex ... installed, enabled`. A new chat then has the `lessons-setup` skill.
 
+## Antigravity
+
+`agy plugin validate` (agy 1.5.19) accepts this folder with two warnings: Antigravity doesn't read `hooks/hooks.json`, since it reads a plugin's hooks only from a `hooks.json` at the plugin's root, and it ignores the manifest's `interface` field. So there the `lessons-setup` skill loads and neither hook runs: sessions follow the lessons check by hand. `agy plugin install` takes a plugin folder, such as `plugins/lessons-learned-codex` in a clone of the repo. It was tried once, on 2026-12-02 with agy 1.5.19: the install worked, and a two-turn setup run in Antigravity set up a test Node repo, with every check of the skill's step 5 passing.
+
 ## Trust the hooks
 
 Codex runs a plugin's hook only after you trust it, and saves the trust for each hook on its own. The plugin has two: the lessons gate (`hooks/lessons-gate.mjs`) and the lint hook (`hooks/lessons-lint.mjs`).

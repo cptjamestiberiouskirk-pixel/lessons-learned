@@ -17,6 +17,13 @@ Format, checked by `node dev/lessons.mjs --check`. A field's text may go on over
 
 A good entry: its rule says what to do next time, and someone who wasn't in the session can follow it. It is about this project, not general advice. Its evidence can be checked later: a commit, a test's name, or a file in backticks by its path from the repo root, with `, search "text"` for text the file holds on one line, at most 200 UTF-16 units, where an emoji counts as two (`node dev/lessons.mjs --stale` checks both). A name counts as a file only if it holds a `/` or ends in an extension that starts with a letter (`.md`, not `.7z`), and has only letters, digits, `.`, `_`, `-` and `/`: `Makefile` alone, or `app/[id]/page.tsx`, is skipped. And no open lesson covers it already: look it up first. If one does, that lesson has now been seen a second time, so promote it (`PLAYBOOK.md`, "The lessons check", step 5).
 
+## 2026-12-02: The release check's node --test failed and named no test
+- What went wrong: on `claude/q143-antigravity` the release check (19:52 to 20:02) reported `node --test` as FAIL with only `operator: '==', | diff: 'simple' | }`. Run alone right after (20:02 to 20:06, TAP reporter), the suite passed: 557 tests, 0 fail. Which test failed in the release check can't be found now.
+- Why: the release check keeps only the last 3 lines of a failed check's output, and I did not keep the full output of its `node --test` run.
+- Rule going forward: when the release check reports `node --test` failed, run `node --test --test-reporter=tap` saved to a file before anything else, and name the failing test from it. If that run passes, run the release check again, and treat a second failure as a test to name and fix, not as noise.
+- Evidence: `dev/release-check.mjs`, search "out.slice(-3).join(' | ')"
+- Status: promoted to PLAYBOOK "Reading a failed release check"
+
 ## 2026-12-02: A review round's fixes went in before the reviewed state was saved
 - What went wrong: on `claude/q161-readme-ranges-bfaf10` I applied round 1's fixes without first copying the reviewed docs. The verify round's brief had to quote the old and new lines instead of diffing against a saved copy.
 - Why: I had recorded "Running a review round" as checked, but did not read its step 3 again when the reviewer reported.

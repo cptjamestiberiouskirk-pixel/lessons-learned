@@ -164,7 +164,11 @@ There is no plugin for these agents, so no hook checks the session. The repo fil
 
 - **Cursor, Windsurf, OpenCode and GitHub Copilot** read `AGENTS.md`. When you set the repo up from Claude Code or Codex, tell setup the repo is worked on from one of them, and it puts the line in `AGENTS.md` too.
 - **Gemini CLI** reads `GEMINI.md`, unless its settings name `AGENTS.md`. Setup offers the line in `GEMINI.md` when the repo has one, or when you say Gemini CLI is used.
-- **Antigravity** reads `AGENTS.md` and `GEMINI.md`. Setup doesn't name it, so ask for the line in `AGENTS.md`, as for Codex.
+- **Antigravity** reads `AGENTS.md` and `GEMINI.md`. Setup doesn't name it, so ask for the line in `AGENTS.md`, as for Codex. Antigravity can also load the Codex copy, as the next section says.
+
+### Antigravity
+
+`agy plugin validate plugins/lessons-learned-codex` (agy 1.5.19) passes with two warnings. Antigravity doesn't read the copy's `hooks/hooks.json`: it reads a plugin's hooks only from a `hooks.json` at the plugin's root. It also ignores the manifest's `interface` field, which the ChatGPT app reads. So in Antigravity the `lessons-setup` skill loads and no hook runs: sessions follow the lessons check by hand. `agy plugin install` takes a plugin folder, such as `plugins/lessons-learned-codex` in a clone of this repo. `agy plugin validate .agents/plugins/marketplace.json` skips this repo's marketplace entry, whose source is a local folder with no url. It was tried once, on 2026-12-02 with agy 1.5.19: `agy plugin install` of the folder installed the `lessons-setup` skill, and a two-turn setup run in Antigravity set up a test Node repo, with every check of the skill's step 5 passing.
 
 ### What setup does
 
@@ -292,8 +296,8 @@ Budget: lookup 2000, all 6000, lessons 24000, section 1500
 | | Claude Code | Codex CLI and app | Antigravity | Cursor, Windsurf, OpenCode, GitHub Copilot | Gemini CLI |
 |---|---|---|---|---|---|
 | **Reads the entry line in** | `CLAUDE.md` | `AGENTS.md` | `AGENTS.md`, `GEMINI.md` | `AGENTS.md` | `GEMINI.md` (or `AGENTS.md` by setting) |
-| **Plugin** | `lessons-learned` | `lessons-learned-codex` | None | None | None |
-| **Setup** | `/lessons-learned:setup` | `lessons-setup` | Set up from Claude Code or Codex | Set up from Claude Code or Codex | Set up from Claude Code or Codex |
+| **Plugin** | `lessons-learned` | `lessons-learned-codex` | `lessons-learned-codex` from a clone | None | None |
+| **Setup** | `/lessons-learned:setup` | `lessons-setup` | `lessons-setup`, or set up from Claude Code or Codex | Set up from Claude Code or Codex | Set up from Claude Code or Codex |
 | **Lessons gate (PreToolUse)** | Edit, Write, MultiEdit, NotebookEdit, and Bash or PowerShell with `git commit` or `git push` | `apply_patch`, and shell commands with `git commit` or `git push`, once trusted | None | None | None |
 | **Lint hook (PostToolUse)** | After Edit, Write, MultiEdit | After `apply_patch`, once trusted | None | None | None |
 | **Where the line or record counts** | The current turn, carried past a background task's notification | Its own turn only | Followed by hand | Followed by hand | Followed by hand |
@@ -336,8 +340,8 @@ Review changes to `LESSONS.md` and `PLAYBOOK.md` like code: whoever can change t
 
 | Path | Purpose |
 |---|---|
-| `plugins/lessons-learned/` | The Claude Code plugin: the setup skill, both hooks with `hooks/hooks.json`, and the three templates |
-| `plugins/lessons-learned-codex/` | The Codex copy: the same hooks and templates, with its own skill and `hooks/hooks.json` |
+| `plugins/lessons-learned/` | The Claude Code plugin: the setup skill, both hooks with `hooks/hooks.json`, and the three templates. Beside its `SKILL.md`, the skill keeps three files it reads when a step names them: `releases.md`, `offers.md` and `other-plugins.md` |
+| `plugins/lessons-learned-codex/` | The Codex copy, which `agy plugin validate` also accepts for Antigravity: the same hooks and templates, with its own skill (and the same three files beside it) and `hooks/hooks.json` |
 | `.claude-plugin/`, `.agents/plugins/` | The Claude Code and Codex marketplace files |
 | `docs/` | The animated terminal hero (`hero-demo.svg`) and the four screens above, left out of release archives |
 | `dev/lessons.mjs` | This repo's own copy of the script, the same text as the templates |
