@@ -22,7 +22,7 @@ A good entry: its rule says what to do next time, and someone who wasn't in the 
 - Why: the release check keeps only the last 3 lines of a failed check's output, and I did not keep the full output of its `node --test` run.
 - Rule going forward: when the release check reports `node --test` failed, run `node --test --test-reporter=tap` saved to a file before anything else, and name the failing test from it. If that run passes, run the release check again, and treat a second failure as a test to name and fix, not as noise.
 - Evidence: `dev/release-check.mjs`, search "out.slice(-3).join(' | ')"
-- Status: open
+- Status: promoted to PLAYBOOK "Reading a failed release check"
 
 ## 2026-12-02: A review round's fixes went in before the reviewed state was saved
 - What went wrong: on `claude/q161-readme-ranges-bfaf10` I applied round 1's fixes without first copying the reviewed docs. The verify round's brief had to quote the old and new lines instead of diffing against a saved copy.
