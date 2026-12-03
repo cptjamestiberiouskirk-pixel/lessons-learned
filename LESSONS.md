@@ -17,6 +17,13 @@ Format, checked by `node dev/lessons.mjs --check`. A field's text may go on over
 
 A good entry: its rule says what to do next time, and someone who wasn't in the session can follow it. It is about this project, not general advice. Its evidence can be checked later: a commit, a test's name, or a file in backticks by its path from the repo root, with `, search "text"` for text the file holds on one line, at most 200 UTF-16 units, where an emoji counts as two (`node dev/lessons.mjs --stale` checks both). A name counts as a file only if it holds a `/` or ends in an extension that starts with a letter (`.md`, not `.7z`), and has only letters, digits, `.`, `_`, `-` and `/`: `Makefile` alone, or `app/[id]/page.tsx`, is skipped. And no open lesson covers it already: look it up first. If one does, that lesson has now been seen a second time, so promote it (`PLAYBOOK.md`, "The lessons check", step 5).
 
+## 2026-12-02: A wait for a PR bot's answer stopped at once on items older than the request
+- What went wrong: on PR 44 (Q143) my scratch PowerShell wait for Codex's answer to "@codex review" (posted 02:32:26Z) reported FOUND two seconds after it started, on a +1 from 02:08:45Z and a comment from 02:05:29Z. It printed them as `12/03/2026 02:08:45`: pwsh's `ConvertFrom-Json` had made the dates DateTime values, and `[datetimeoffset]::Parse` of that text read them as local time (EST), five hours late. A second version would also have stopped on Codex's in-progress `eyes` reaction.
+- Why: I parsed the API's timestamps in pwsh instead of comparing the strings GitHub sends, and I filtered on the bot's name without reading which reactions it uses for "started" and "done".
+- Rule going forward: a script that waits for a GitHub event compares the API's ISO timestamps as strings (in `--jq`) or parses them as UTC, and matches only the answer it waits for (a `+1`, a comment, a review), not a bot's "in progress" reaction. Run it once with a short limit before the real wait, and check it reports nothing older than its start.
+- Evidence: this session's run: the first wait printed `reaction +1 12/03/2026 02:08:45` as FOUND for a request made at 02:32:26Z.
+- Status: open
+
 ## 2026-12-02: The release check's node --test failed and named no test
 - What went wrong: on `claude/q143-antigravity` the release check (19:52 to 20:02) reported `node --test` as FAIL with only `operator: '==', | diff: 'simple' | }`. Run alone right after (20:02 to 20:06, TAP reporter), the suite passed: 557 tests, 0 fail. Which test failed in the release check can't be found now.
 - Why: the release check keeps only the last 3 lines of a failed check's output, and I did not keep the full output of its `node --test` run.
