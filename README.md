@@ -1,17 +1,17 @@
 <div align="center">
 
-<img src="plugins/lessons-learned/.claude-plugin/icon.png" alt="lessons-learned icon" width="96" height="96">
+<img src="docs/icon-animated.svg" alt="lessons-learned icon" width="96" height="96">
 
 # lessons-learned
 
 **A lessons log and a playbook kept in each repo, so coding agents stop repeating the project's mistakes. In Claude Code and Codex, a hook holds an edit, commit or push until the agent has looked up the rules that apply and said which ones it checked.**
 
 [![Tests](https://github.com/cptjamestiberiouskirk-pixel/lessons-learned/actions/workflows/tests.yml/badge.svg)](https://github.com/cptjamestiberiouskirk-pixel/lessons-learned/actions/workflows/tests.yml)
-[![Release](https://img.shields.io/github/v/release/cptjamestiberiouskirk-pixel/lessons-learned)](https://github.com/cptjamestiberiouskirk-pixel/lessons-learned/releases)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Node.js >=22](https://img.shields.io/badge/node-%3E%3D22-339933.svg?logo=node.js&logoColor=white)](#what-you-need)
-[![Claude Code](https://img.shields.io/badge/Agent-Claude_Code-D97757)](plugins/lessons-learned/README.md)
-[![Codex](https://img.shields.io/badge/Agent-Codex-10A37F)](plugins/lessons-learned-codex/README.md)
+[![Release](docs/badges/release-v0.7.0.svg)](https://github.com/cptjamestiberiouskirk-pixel/lessons-learned/releases)
+[![License: MIT](docs/badges/license-mit.svg)](LICENSE)
+[![Node.js >=22](docs/badges/node-22.svg)](#what-you-need)
+[![Claude Code](docs/badges/agent-claude-code.svg)](plugins/lessons-learned/README.md)
+[![Codex](docs/badges/agent-codex.svg)](plugins/lessons-learned-codex/README.md)
 
 [Why](#why) | [Features](#features) | [Architecture](#architecture) | [Install](#install-setup-and-updating) | [CLI guide](#day-to-day-cli-and-authoring-guide) | [Hosts and agents](#host-and-agent-comparison) | [Hooks and limits](#hooks-and-limits) | [Security](#security) | [Development](#repository-layout-and-development)
 
@@ -35,7 +35,7 @@ With the plugin installed in Claude Code or Codex, two hooks back the check up. 
 ### 1. The lessons check and the lessons gate
 
 <div align="center">
-  <img src="docs/screen-1-gate-and-check.png" alt="The lessons gate denying an Edit and a git commit until the session runs a topic lookup with node dev/lessons.mjs and records the lessons that apply with node dev/lessons.mjs --checked section 3 lesson 4, after which the same calls go ahead" width="880">
+  <img src="docs/screen-1-gate-and-check.svg" alt="The lessons gate denying an Edit and a git commit until the session runs a topic lookup with node dev/lessons.mjs and records the lessons that apply with node dev/lessons.mjs --checked section 3 lesson 4, after which the same calls go ahead" width="880">
   <p><em>Without a record of its mistakes, each session starts cold. With lessons-learned, the gate asks for a lookup and a record by number before an edit, commit or push.</em></p>
 </div>
 
@@ -47,7 +47,7 @@ With the plugin installed in Claude Code or Codex, two hooks back the check up. 
 ### 2. From a mistake to a rule a test enforces
 
 <div align="center">
-  <img src="docs/screen-2-lifecycle-and-promotion.png" alt="Four stages of a lesson: a dated open entry in LESSONS.md, a second-sighting and dup-rule lead from the lint hook, a promoted PLAYBOOK step printed with node dev/lessons.mjs --section 3, and a closed lesson that the lookup no longer prints" width="880">
+  <img src="docs/screen-2-lifecycle-and-promotion.svg" alt="Four stages of a lesson: a dated open entry in LESSONS.md, a second-sighting and dup-rule lead from the lint hook, a promoted PLAYBOOK step printed with node dev/lessons.mjs --section 3, and a closed lesson that the lookup no longer prints" width="880">
   <p><em>A lesson starts open, becomes a playbook step when it comes back, and closes only when a test or a tool enforces its whole rule.</em></p>
 </div>
 
@@ -59,7 +59,7 @@ With the plugin installed in Claude Code or Codex, two hooks back the check up. 
 ### 3. Live lint, health checks and plain files any agent can read
 
 <div align="center">
-  <img src="docs/screen-3-lint-doctor-and-agents.png" alt="The lint hook reporting stale-path, stale-flag, suspicious-instruction, unsettled-label and unopenable-evidence findings after an edit to LESSONS.md, node dev/lessons.mjs --doctor and --stale output, --pairs output, and a table of the agents that read CLAUDE.md, AGENTS.md or GEMINI.md" width="880">
+  <img src="docs/screen-3-lint-doctor-and-agents.svg" alt="The lint hook reporting stale-path, stale-flag, suspicious-instruction, unsettled-label and unopenable-evidence findings after an edit to LESSONS.md, node dev/lessons.mjs --doctor and --stale output, --pairs output, and a table of the agents that read CLAUDE.md, AGENTS.md or GEMINI.md" width="880">
   <p><em>The lint hook reports what it finds right after an edit, and --doctor runs the same rules in CI or a pre-commit hook.</em></p>
 </div>
 
@@ -74,7 +74,7 @@ With the plugin installed in Claude Code or Codex, two hooks back the check up. 
 ### 4. Built for a hostile repo
 
 <div align="center">
-  <img src="docs/screen-4-security-hardening.png" alt="Setup listing the repo root and stopping on a planted node.cmd, the SHA-256 fingerprint of dev/lessons.mjs for 0.5.0 against a planted copy, link and junction refusals, invisible Unicode and a terminal escape printed as U+XXXX codes, and a refused title in --checked and a refused 10 MB LESSONS.md" width="880">
+  <img src="docs/screen-4-security-hardening.svg" alt="Setup listing the repo root and stopping on a planted node.cmd, the SHA-256 fingerprint of dev/lessons.mjs for 0.7.0 against a planted copy, link and junction refusals, invisible Unicode and a terminal escape printed as U+XXXX codes, and a refused title in --checked and a refused 10 MB LESSONS.md" width="880">
   <p><em>Setup, the script and both hooks treat repo files as untrusted data. SECURITY.md has the full model and its limits.</em></p>
 </div>
 
@@ -86,36 +86,9 @@ With the plugin installed in Claude Code or Codex, two hooks back the check up. 
 
 ## Architecture
 
-```mermaid
-flowchart TD
-    Setup["Setup skill: /lessons-learned:setup in Claude Code, lessons-setup in Codex"]
-    Files[("Repo files: LESSONS.md, PLAYBOOK.md, dev/lessons.mjs, and the entry line in CLAUDE.md, AGENTS.md or GEMINI.md")]
-    Step["The agent is about to edit, commit or push"]
-    Gate{"PreToolUse lessons gate: lookup and record, or the line, in this turn?"}
-    Deny["Deny with fixed text: run the lookup, then the record"]
-    Lookup["node dev/lessons.mjs words: open lessons and sections, each by number"]
-    Section["node dev/lessons.mjs --section N: the steps and the promoted rules"]
-    Record["node dev/lessons.mjs --checked section N lesson M"]
-    Act["The edit, commit or push goes ahead"]
-    Wrong{"Did something go wrong?"}
-    Log["New entry at the top of LESSONS.md, Status: open"]
-    Lint["PostToolUse lint hook: --lint on the edited file, with second-sighting and dup-rule leads"]
-    Promote["Seen a second time: one short step in PLAYBOOK.md, Status: promoted to PLAYBOOK"]
-    Close["A test or tool enforces the whole rule: Status: closed"]
-    CI["--doctor in CI or a pre-commit hook: exit 1 on an error"]
-
-    Setup --> Files --> Step --> Gate
-    Gate -->|"no"| Deny --> Lookup
-    Lookup -->|"a section is named"| Section --> Record
-    Lookup --> Record
-    Record -->|"retry the call"| Gate
-    Gate -->|"yes"| Act --> Wrong
-    Wrong -->|"no"| Step
-    Wrong -->|"yes"| Log --> Lint
-    Lint -->|"a lead: the rule was seen before"| Promote --> Close
-    Lint -->|"a new rule"| Step
-    Files --> CI
-```
+<div align="center">
+  <img src="docs/architecture-flow.svg" alt="Animated architecture data-flow diagram: setup writes LESSONS.md, PLAYBOOK.md and dev/lessons.mjs; the PreToolUse lessons gate denies an edit, commit or push until the session runs a topic lookup, reads any named section with --section N, and records the rules by number with --checked; allowed calls run, open entries are checked by the PostToolUse lint hook, recurring rules are promoted to PLAYBOOK.md and closed by tests, and --doctor checks the log in CI" width="880">
+</div>
 
 The diagram follows one session in Claude Code or Codex with the plugin installed. Without the plugin, the session follows the same steps by hand, and no hook checks them.
 
@@ -343,7 +316,7 @@ Review changes to `LESSONS.md` and `PLAYBOOK.md` like code: whoever can change t
 | `plugins/lessons-learned/` | The Claude Code plugin: the setup skill, both hooks with `hooks/hooks.json`, and the three templates. Beside its `SKILL.md`, the skill keeps three files it reads when a step names them: `releases.md`, `offers.md` and `other-plugins.md` |
 | `plugins/lessons-learned-codex/` | The Codex copy, which `agy plugin validate` also accepts for Antigravity: the same hooks and templates, with its own skill (and the same three files beside it) and `hooks/hooks.json` |
 | `.claude-plugin/`, `.agents/plugins/` | The Claude Code and Codex marketplace files |
-| `docs/` | The animated terminal hero (`hero-demo.svg`) and the four screens above, left out of release archives |
+| `docs/` | The animated emblem, badges, terminal hero (`hero-demo.svg`), four feature screens and architecture diagram, left out of release archives |
 | `dev/lessons.mjs` | This repo's own copy of the script, the same text as the templates |
 | `dev/release-check.mjs`, `dev/e2e/` | The release check, and end-to-end runs of the setup skill |
 | `tests/` | `node --test` suites for the script, both hooks and the setup copy command |
