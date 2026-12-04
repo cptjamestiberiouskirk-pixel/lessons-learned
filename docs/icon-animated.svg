@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 512 512" role="img" aria-labelledby="icoTitle icoDesc">
+  <title id="icoTitle">lessons-learned animated checklist gate emblem</title>
+  <desc id="icoDesc">Three golden checkmarks and rule bars on a rounded teal emblem, pulsing sequentially as rules are checked before edits and commits.</desc>
+  <defs>
+    <linearGradient id="icoBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#236e86"/>
+      <stop offset="55%" stop-color="#1e5f74"/>
+      <stop offset="100%" stop-color="#154757"/>
+    </linearGradient>
+    <linearGradient id="icoRim" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#7dd3fc" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#0f172a" stop-opacity="0.35"/>
+    </linearGradient>
+  </defs>
+  <style>
+    @keyframes tickPulse1 {
+      0%, 100% { opacity: 0.82; transform: scale(1); }
+      15%, 32% { opacity: 1; transform: scale(1.04); }
+    }
+    @keyframes tickPulse2 {
+      0%, 18%, 100% { opacity: 0.82; transform: scale(1); }
+      33%, 50% { opacity: 1; transform: scale(1.04); }
+    }
+    @keyframes tickPulse3 {
+      0%, 36%, 100% { opacity: 0.82; transform: scale(1); }
+      51%, 68% { opacity: 1; transform: scale(1.04); }
+    }
+    @keyframes barGlow1 {
+      0%, 100% { opacity: 0.86; }
+      15%, 32% { opacity: 1; }
+    }
+    @keyframes barGlow2 {
+      0%, 18%, 100% { opacity: 0.86; }
+      33%, 50% { opacity: 1; }
+    }
+    @keyframes barGlow3 {
+      0%, 36%, 100% { opacity: 0.78; }
+      51%, 68% { opacity: 1; }
+    }
+    @keyframes gateRing {
+      0%, 48%, 100% { opacity: 0.16; }
+      62%, 82% { opacity: 0.68; }
+    }
+    .tk {
+      fill: none;
+      stroke: #f4c95d;
+      stroke-width: 26;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      transform-box: fill-box;
+      transform-origin: center;
+    }
+    .tk-1 { animation: tickPulse1 5.4s ease-in-out infinite; }
+    .tk-2 { animation: tickPulse2 5.4s ease-in-out infinite; }
+    .tk-3 { animation: tickPulse3 5.4s ease-in-out infinite; }
+    .ln-1 { animation: barGlow1 5.4s ease-in-out infinite; }
+    .ln-2 { animation: barGlow2 5.4s ease-in-out infinite; }
+    .ln-3 { animation: barGlow3 5.4s ease-in-out infinite; }
+    .gate-aura { animation: gateRing 5.4s ease-in-out infinite; }
+    @media (prefers-reduced-motion: reduce) {
+      .tk-1, .tk-2, .tk-3, .ln-1, .ln-2, .ln-3, .gate-aura {
+        animation: none !important;
+        opacity: 1 !important;
+        transform: none !important;
+      }
+      .gate-aura { opacity: 0.28 !important; }
+    }
+  </style>
+
+  <!-- Rounded square base matching dev/make-icon.mjs -->
+  <rect x="6" y="6" width="500" height="500" rx="104" fill="url(#icoBg)"/>
+  <rect x="10" y="10" width="492" height="492" rx="100" fill="none" stroke="url(#icoRim)" stroke-width="6"/>
+  <rect class="gate-aura" x="18" y="18" width="476" height="476" rx="92" fill="none" stroke="#f4c95d" stroke-width="5"/>
+
+  <!-- Row 1 (y = 150) -->
+  <polyline class="tk tk-1" points="112,150 138,176 186,120"/>
+  <line class="ln-1" x1="236" y1="150" x2="404" y2="150" stroke="#ffffff" stroke-width="32" stroke-linecap="round"/>
+
+  <!-- Row 2 (y = 256) -->
+  <polyline class="tk tk-2" points="112,256 138,282 186,226"/>
+  <line class="ln-2" x1="236" y1="256" x2="358" y2="256" stroke="#ffffff" stroke-width="32" stroke-linecap="round"/>
+
+  <!-- Row 3 (y = 362) -->
+  <polyline class="tk tk-3" points="112,362 138,388 186,332"/>
+  <line class="ln-3" x1="236" y1="362" x2="312" y2="362" stroke="#96bec8" stroke-width="32" stroke-linecap="round"/>
+</svg>
