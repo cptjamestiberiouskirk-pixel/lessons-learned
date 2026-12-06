@@ -1,6 +1,6 @@
 # Review
 
-What a review of a change to this repo looks at. A reviewer reads this file from `main` (`git show main:REVIEW.md`), not from the branch under review, so a change can't edit the rules it is judged by.
+What a review of a change to this repo looks at. A reviewer reads this file from `origin/main` after a `git fetch` (`git show origin/main:REVIEW.md`), not from the branch under review or from a local `main`, which can be behind, so a change can't edit the rules it is judged by.
 
 ## What ships, and the threat model
 
@@ -25,7 +25,7 @@ Each round reviews the diff since the last reviewed state. Read `dev/release-sta
 
 **Stop rule.** Another round runs only when the last one found a CONFIRMED finding rated low or higher in what this change itself altered in shipped files (code, or text a user reads). Nits, findings from before the change, and INFERRED ones are fixed in that round's batch or deferred; they start no round.
 
-**Records are out of scope.** `dev/release-state.md`, the PR body, commit messages and lessons are not reviewed in later rounds. A wrong record is corrected without a new round.
+**Records are out of scope.** `dev/release-state.md`, the PR body, commit messages and lessons are not reviewed in later rounds: a later round's brief doesn't ask the reviewer to check them. The reviewer still reads `dev/release-state.md` first, as above, for what earlier rounds found and ruled out. A wrong record is corrected without a new round.
 
 **Cap.** At most 3 rounds per change. If the rule still asks for another, stop and ask the user, with what is open and what the rounds cost.
 
