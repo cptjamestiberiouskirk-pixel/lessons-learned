@@ -74,7 +74,7 @@ A rule that a test or a hook can check is better checked than written again. Whe
 - Why: the probes measured how late a record came, not what event writes it, and no probe put more content after the call in the same message.
 - Rule going forward: before sizing a wait for a record another program writes, find with a probe the event that writes it, and include the shapes that delay that event: here a call followed in its message by more calls, a long Write and long text. Size the wait from that event, not from lags measured in the shapes at hand.
 - Evidence: `plugins/lessons-learned/hooks/lessons-gate.mjs`, search "its message, the call's among them, only once the whole message has"; `dev/release-state.md`, search "the lessons gate's wait for the call's record ends with the message"
-- Status: open
+- Status: promoted to PLAYBOOK "Relying on a record another program writes"
 
 ## 2026-12-01: The template's lessons check fit its budget only with the default topic words
 - What went wrong: on `claude/q122-review-rounds-c2b78a`, the Limit line got longer, and "The lessons check" in the playbook template came to about 1502 tokens, over its 1500 budget. I cut it to 1499 with the template's own four topic words, and the size test passed. The setup e2e on `node-app` put in five longer words and `--doctor` warned again at about 1502. Main had left 8 tokens of room.
@@ -172,7 +172,7 @@ A rule that a test or a hook can check is better checked than written again. Whe
 - Why: CONFIRMED with `git log` on the hook and a search of each commit's copy for OFF. The claim came from the shape of the old list, not from the history.
 - Rule going forward: a comment or doc that names earlier versions of a file is checked against `git log -- <file>` and the text of each commit's copy before it is written.
 - Evidence: `plugins/lessons-learned/hooks/lessons-gate.mjs`, search "0.4.0's two texts, the out-of-time text main had from Q82 until Q93"
-- Status: open
+- Status: promoted to PLAYBOOK "Quoting text that must match"
 
 ## 2026-11-26: The release state cited transcript records by their 0-based index
 - What went wrong: Q87's release-state section (6c00b22) cited the hook's three denies as records 58293, 58337 and 58379. Those were indexes into the split lines from a `node -e` script. The file's lines are 58294, 58338 and 58380, so a reader who opens a cited line finds the record before it. Seen again in Q93 review round 2 (134d106): `dev/release-state.md` gave lines 1 to 66,728 for a read of 66,727 lines, as its script counted the empty piece after the last line feed. Two of round 1's probes split the transcript with Node's readline, which also ends a line at CR, U+2028 and U+2029, where the gate ends one at LF only, so the first probe's 114 unparsed lines were pieces of such records.
@@ -207,13 +207,13 @@ A rule that a test or a hook can check is better checked than written again. Whe
 - Why: CONFIRMED: `git archive` leaves out the paths `.gitattributes` marks `export-ignore`, and here those are the files a reviewer needs most.
 - Rule going forward: save a review state by writing each file that `git ls-tree -r <rev>` lists from its blob, as bytes (`git cat-file blob`, read by Node), not with `git archive`. Then check each file as "Running a test against old code" step 2 says, and count the files against the tree.
 - Evidence: `.gitattributes`, search "/tests export-ignore"
-- Status: open
+- Status: promoted to PLAYBOOK "Running a review round"
 
 ## 2026-11-25: Two inline scripts with backslash quotes broke in the PowerShell tool
 - What went wrong: in Q83's round 3, a `node -e` script given in a double-quoted PowerShell string and holding `\"` failed before node ran it, and a `gh --jq` filter holding `\"\"` in a single-quoted string failed to parse. Each was redone: the script as a file written with the Write tool, the filter without the backslashes.
 - Why: CONFIRMED in pwsh 7.7.0: a backslash escapes nothing there. In a double-quoted string the `"` after it ends the string ("The string is missing the terminator"), and in a single-quoted one the backslash is passed on as typed.
 - Rule going forward: in the PowerShell tool, write a `"` inside single quotes as it is, with no backslash. A script that needs both kinds of quote, for `node -e` or `--jq`, goes in a scratch file written with the Write tool.
-- Evidence: `PLAYBOOK.md`, search "In the PowerShell tool, give a commit message with"
+- Evidence: probes in pwsh 7.7.0 on 2026-12-06, 08:45 local: `$s = "a\"b"` fails with "The string is missing the terminator", and `'a\"b'` prints `a\"b` (length 4).
 - Status: open
 
 ## 2026-11-25: A mutant script read every mutant as passing, as Node 26 prints spec into a pipe
@@ -221,7 +221,7 @@ A rule that a test or a hook can check is better checked than written again. Whe
 - Why: CONFIRMED: `node --test` in Node 26.13.1, piped, printed the spec reporter's lines and no `not ok` line. The script had no check that it found a result at all.
 - Rule going forward: a script that reads `node --test` output names the reporter it parses (`--test-reporter=tap`), and reports no result when it finds no count line (`# pass N`). Before a mutant is called a survivor, run its nearest test alone against it and read the result.
 - Evidence: `dev/release-state.md`, search "prints the spec reporter into a pipe"
-- Status: open
+- Status: promoted to PLAYBOOK "Writing a script that reports a result"
 
 ## 2026-11-25: Q83's first psKind read a long expression again at each escape
 - What went wrong: the first `psKind` kept a cache per word, but when it had stopped at a `.`, a `[` or a `:`, it read the last expression again from its start at each later escape. One 144 KB PowerShell call kept the gate reading for 20 seconds, past the hooks' 10 second timeout, so the tool would have run it. A timing script found it after the fix was written, before any commit.
@@ -235,14 +235,14 @@ A rule that a test or a hook can check is better checked than written again. Whe
 - Why: CONFIRMED: `pwsh -File` passes `-Only a,b` as one string, `"a,b"`, so no step name matched it, and the script didn't check that a chosen name matched a step.
 - Rule going forward: a script that runs a chosen subset of its steps fails when a chosen name matches no step. After it ends, its log is read for each chosen step's start and end before any result is used.
 - Evidence: `dev/release-state.md`, search "passes `-Only a,b` as one string"
-- Status: open
+- Status: promoted to PLAYBOOK "Writing a script that reports a result"
 
 ## 2026-11-25: The Codex timeout run's planned proof, a ref on a local remote, never came
 - What went wrong: Q83's one billed Codex run was to show a push the timed-out hook would have denied landing on a bare remote. Codex ran the push, but git couldn't reach the remote from Codex's `workspace-write` sandbox, though the run named it with `--add-dir`, so no ref was written. The run's command item, which holds git's own output, settled the question instead.
 - Why: INFERRED: the sandbox. Checked outside Codex: `git ls-remote origin` worked from the same repo. Inside the sandbox it was not run again, as that takes another billed run.
 - Rule going forward: before a billed run whose proof is a side effect outside the run's workspace, pick a proof the tool's own log records too (its command item, the hook's own log), and say in the script which one counts if the side effect doesn't happen.
 - Evidence: `dev/release-state.md`, search "which the run had planned as its proof"
-- Status: open
+- Status: promoted to PLAYBOOK "Before a billed run"
 
 ## 2026-11-25: The WSL release check failed a growth test once, and kept only its name
 - What went wrong: in Q79's release check after review round 2, `node --test` under WSL failed "time: reading a commit-heavy turn grows linearly", which had passed in the check before it. The check prints only a failing test's name, so the failed run's times were lost. Ten reruns under WSL, five on the new gate and five on main's, all passed, with ratios of 3.5 at most against the limit of 8.
@@ -268,7 +268,7 @@ A rule that a test or a hook can check is better checked than written again. Whe
 ## 2026-11-24: LESSONS.md went past its budget, and Evidence was cut to fit
 - What went wrong: in Q40, LESSONS.md reached its 16,000 token budget, so the Evidence of several promoted lessons was shortened, and a new lesson put it over again. The user said to raise the budget instead.
 - Why: the user, from Q39's research (not recorded in this repo, not checked here): sessions read lessons through a lookup and `--section`, which keep their own budgets (2,000 and 1,500), so the whole-file budget capped a read no session makes.
-- Rule going forward: never cut Evidence or close a lesson to meet the whole-file budget. In this repo, close a lesson only when a test enforces its whole rule (the user, 2026-11-24).
+- Rule going forward: never cut Evidence or close a lesson to meet the whole-file budget. A lesson closes as PLAYBOOK "The lessons check" step 6 says: only when a test or a tool enforces its whole rule. Commit ab9834e (on the user's word, 2026-11-24, later that day) put "a test or a tool" in that step in place of this lesson's first "only when a test".
 - Evidence: `plugins/lessons-learned/templates/lessons.mjs`, search "lessons: 24000"
 - Status: open
 
@@ -333,14 +333,14 @@ A rule that a test or a hook can check is better checked than written again. Whe
 - Why: the hand-typed run used absolute paths from the checkout, so I took the script's version as the same and checked only that it parsed.
 - Rule going forward: a change to an e2e script is run through the script before it is committed, with a fake for the billed tool on `PATH` (a `codex.cmd` that prints its arguments), and once with each environment variable it reads unset.
 - Evidence: `dev/e2e/run-live.ps1`, search "Codex's home is CODEX_HOME"
-- Status: open
+- Status: promoted to PLAYBOOK "Before a billed run"
 
 ## 2026-11-23: The 0.4.0 Codex setup run tested the released plugin, not the one installed from the checkout
 - What went wrong: for the 0.4.0 end-to-end run I installed the Codex plugin from this checkout with the `-c` marketplace override, then ran `run-live.ps1`. `codex exec` refreshed the GitHub marketplace when it started and put main's copy back, 26 seconds after the install. Codex built `node-app` with the old script and reported "matches the plugin fingerprint", so its reply looked like a pass.
 - Why: the override covered the install commands only, and nothing checked which copy the run used. Only the fingerprint in the repo afterwards showed it.
 - Rule going forward: a Codex run that tests a copy installed from here passes the same marketplace override to `codex exec` (`run-live.ps1 -Marketplace`), and the check afterwards names the plugin version the run read (the cache folder and the skill paths in its log), with the fingerprint in the repo.
 - Evidence: `dev/e2e/run-live.ps1`, search "-Marketplace points"
-- Status: open
+- Status: promoted to PLAYBOOK "Before a billed run"
 
 ## 2026-11-23: The Codex gate's command was never run in the shell Codex starts hooks with
 - What went wrong: the live Codex runs found that the gate never denied. Codex runs a hook through the session's shell, pwsh here, and pwsh prints a job table before the gate's JSON, so Codex let every call through. The command had been tested only under cmd. Two paid runs went by before I read the source, and a third tested a flag the source settled.
@@ -354,14 +354,14 @@ A rule that a test or a hook can check is better checked than written again. Whe
 - Why: I wrote the prompt from memory of what a repo usually holds, not from the test repo's listing.
 - Rule going forward: before a billed run whose prompt names a file in a test repo, list the repo and name a file that is there.
 - Evidence: `dev/e2e/make-test-repos.ps1`
-- Status: open
+- Status: promoted to PLAYBOOK "Before a billed run"
 
 ## 2026-11-23: Allowing diff in the e2e runs did not let the session diff the template
 - What went wrong: to fix RS-T-e2ediff I added `Bash(diff:*)`, `Bash(head:*)` and `Bash(wc:*)` to `run-setup.ps1`'s allow list and reran `old-script-app`. The diffs were refused again, and the paid run was spent.
 - Why: release-state said adding `diff` to the list would settle it, and I took that as known. A Bash command that reads a path outside the session's folders is refused even when its command is allowed; a probe with Haiku in a scratch folder showed it, and `--add-dir` lets it through.
 - Rule going forward: before changing a headless run's permissions to fix a refused call, reproduce the refusal in a cheap probe (Haiku, a scratch folder, the same flags) and check that the change lets it through. Then rerun the paid scenario.
 - Evidence: `dev/e2e/run-setup.ps1`, search "--add-dir $plugin"
-- Status: open
+- Status: promoted to PLAYBOOK "Before a billed run"
 
 ## 2026-11-22: The old-script-app test repo had held the plugin's own script since 0.3.0
 - What went wrong: `make-test-repos.ps1` makes `old-script-app` by changing the script's usage line with a `Replace`. Its search text, `[--check | --all | <word>...]`, has not been in the script since 0.3.0 added `--stale`, so the `Replace` changed nothing and the repo got the plugin's own script. The scenario that should test "other version" tested a matching fingerprint for two releases. It was found while adding `release-app` in phase 1b.
@@ -493,22 +493,22 @@ A rule that a test or a hook can check is better checked than written again. Whe
 - What went wrong: the lessons gate's time-budget test asked for an ungated call under 100 ms p95, timed from spawn to exit. It failed at 214 ms. A plain `node -e 0` on the same machine took 90 to 445 ms (median about 120 ms), so the hook added only 20 to 30 ms.
 - Why: the budget was written as wall time, which counts Node's start, and on Windows under load that start alone can pass 100 ms.
 - Rule going forward: a time-budget test for a script started as its own process takes Node's start off its runs (the p95 of `node -e 0` runs taken in between, off the p95 of its runs), and prints the wall time beside it.
-- Evidence: `tests/gate.test.mjs`, search "Node's own start is taken off"
-- Status: closed: its rule kept a fixed limit in milliseconds, which review round 1 found failing 3 of 3 runs under load; PLAYBOOK "Writing a timing test" replaces it
+- Evidence: `tests/gate.test.mjs`, search "past Node's own start is printed beside it"
+- Status: closed: its rule kept a fixed limit in milliseconds, which review round 1 found failing 3 of 3 runs under load; `tests/gate.test.mjs` "time: a gated call on a 31 MB transcript grows linearly from a quarter of it" and PLAYBOOK "Writing a timing test" replace it with a growth ratio
 
 ## 2026-11-21: The Edit tool could not match a line holding both a unicode escape and a literal accented letter
 - What went wrong: an Edit of one line in `tests/gate.test.mjs` that held two unicode escapes and a literal accented letter failed twice with "String to replace not found". Its note showed the line with an escape swapped for the character, though the file held the escape as ASCII (checked with `od -c`). A fix through a Git Bash `node -e` then failed too, its backslashes lost, as "Editing files" says they would be.
 - Why: the Edit tool swaps unicode escapes and their characters when it matches, so a line with both forms matched neither way.
 - Rule going forward: to change a line that holds a unicode escape, write a small script with the Write tool that builds the backslash with `String.fromCharCode(92)`, and replace the text in it at byte level. Then scan the file for non-ASCII characters.
 - Evidence: `tests/gate.test.mjs`, search "String.fromCodePoint(0x2028)"
-- Status: open
+- Status: promoted to PLAYBOOK "Editing files"
 
 ## 2026-11-21: The lessons gate plan assumed the current tool call is in the transcript when PreToolUse fires
 - What went wrong: the plan for a PreToolUse hook that checks for the `Lessons checked:` line allowed any call whose own tool_use_id was not yet in the transcript, on the guess that this would be rare. A probe hook in two headless runs (sessions fa8bae8f-bf99-4ab5-81c7-85449fd30ace and d6359e4d-e0ba-4994-9ee7-500b48874765) read the transcript at once on 10 main-thread calls: the call was there on 1. Polling every 10 ms, it and the text before it showed up 24 to 75 ms later on all 10. So the gate would have let 9 of 10 calls through unchecked, and the work stopped before any gate was built.
 - Why: Claude Code writes the transcript asynchronously, and the hook starts before the current message is on disk. The plan named this as an open question but built the design on the hoped-for answer.
 - Rule going forward: before designing a hook that reads the transcript, run a probe hook in a headless run (`dev/e2e/run-live.ps1`) and measure what is on disk when it fires, on at least ten calls. Build on the measured answer, not the hoped-for one.
 - Evidence: the two probe runs of 2026-11-21 above. In the same runs, a subagent's payload had agent_id and the parent's transcript_path, and that file never held the subagent's own call, which was in the session's subagents folder.
-- Status: open
+- Status: promoted to PLAYBOOK "Relying on a record another program writes"
 
 ## 2026-11-18: The CHANGELOG named the script's message for cases that were never run, twice in one release
 - What went wrong: 0.3.1's CHANGELOG said a symbolic link swapped in gives "changed while it was read"; on Linux and macOS it gives "cannot read" (review round 1). After that fix, a rewording said a file that is "grown" is not read and gives "changed"; a file grown before the open is read, and one grown past the cap gives "is over ... bytes" (review round 3).
@@ -620,7 +620,7 @@ A rule that a test or a hook can check is better checked than written again. Whe
 - Why: I built the command by editing an earlier one in place and didn't read it through before running it.
 - Rule going forward: before running a command that calls a billed script (`run-setup.ps1`, `run-live.ps1`), read the whole command through, and write it fresh rather than editing an earlier draft.
 - Evidence: the 0.2.1 session's call that made `e2e021d-claude`; no session folder exists for the stray path.
-- Status: open
+- Status: promoted to PLAYBOOK "Before a billed run"
 
 ## 2026-11-17: A create-only write was trusted to refuse a link, and on Windows it follows one
 - What went wrong: the 0.2.0 copy command relied on a create-only write (`flag: 'wx'`) as its last guard against a link made after its check, and `dev/release-state.md` said only a link made in that instant would get through. A probe for 0.2.1 showed more on Windows: the write follows a dangling file symbolic link and writes the text where it points, and a dangling junction makes it create an empty folder where the junction points.
@@ -694,8 +694,8 @@ A rule that a test or a hook can check is better checked than written again. Whe
 
 ## 2026-11-16: Listing a git archive through a pipe in PowerShell ran past the 2-minute limit
 - What went wrong: `git archive $tree | tar -t` in the PowerShell tool ran past the 2-minute limit and was moved to the background, though the archive has 20 entries. The same listing through a file (`git archive -o <file>`, then `tar -tf <file>`) took 176 ms.
-- Why: HYPOTHESIZED: the pipe between the two native programs in pwsh 7.7. On 2026-11-22, `git archive HEAD | tar -t` in pwsh 7.7.0 took 0.11 s, so the hang did not reproduce, and the cause is still not known.
-- Rule going forward: in the PowerShell tool, list an archive through a temp file, not a pipe.
+- Why: HYPOTHESIZED: the pipe between the two native programs in pwsh 7.7. On 2026-11-22, `git archive HEAD | tar -t` in pwsh 7.7.0 took 0.11 s, so the hang did not reproduce, and the cause is still not known. On 2026-12-06, 08:45 local, five runs of the same pipe in pwsh 7.7.0 took 0.10 to 0.13 s each, so it did not reproduce a second time.
+- Rule going forward: in the PowerShell tool, list an archive through a temp file, not a pipe. This is a precaution, as the hang has not reproduced in two tries.
 - Evidence: the MVP session, 2026-11-16: the backgrounded call, then the timed file-based listing.
 - Status: open
 
@@ -709,8 +709,8 @@ A rule that a test or a hook can check is better checked than written again. Whe
 ## 2026-11-16: A setup run's copy of the script differed from the template only in line endings
 - What went wrong: after the first end-to-end run of setup, a byte compare of the run's `dev/lessons.mjs` with the template failed: 8,485 bytes with no CRLF against 8,683 bytes with 198. The text was the same.
 - Why: the template was a byte copy of Deep Belt's script, whose checkout had CRLF from `core.autocrlf=true`, and this repo had no `.gitattributes`. The setup session wrote the file with LF.
-- Rule going forward: compare a copy of the script with its template with line endings ignored, as the setup skill's fingerprint does. Text files here are LF in every checkout (`.gitattributes`).
-- Evidence: `.gitattributes`, search "eol=lf"; `plugins/lessons-learned/skills/setup/SKILL.md`, search "line endings ignored".
+- Rule going forward: compare a copy of the script with its template with line endings ignored, as the setup skill's fingerprint does. Text files here are LF in every checkout, except `*.ps1`, which are CRLF (`.gitattributes`).
+- Evidence: `.gitattributes`, search "eol=lf" and search "*.ps1 text eol=crlf"; `plugins/lessons-learned/skills/setup/SKILL.md`, search "line endings ignored".
 - Status: open
 
 ## 2026-11-16: A commit message passed with -F - in PowerShell was read as a path

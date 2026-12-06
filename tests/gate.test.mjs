@@ -2918,7 +2918,11 @@ test('time: finding the line grows linearly with the text before a mention in ba
 // Every other call failed, so the records of calls that never ran are read
 // too. Fails on the judge-quadratic mutant (round 2's scratch
 // mutants-time.mjs), which works out the calls that never ran again for each
-// call.
+// call (rebuilt for Q5 as scratch gate-judgequad.mjs, which runs notRun for
+// each call: there the gate runs out of time and denies). The counts are
+// 4,000 and 16,000 since the WSL release check failed it twice at 2,000 and
+// 8,000, where the quarter run was 57 to 146 ms past the fixed cost in five
+// WSL runs (dev/release-state.md, RS-T-commitheavy-wsl).
 test('time: reading a commit-heavy turn grows linearly', (t2) => {
   const root = makeRepo();
   const run = (n) => () => {
@@ -2935,7 +2939,7 @@ test('time: reading a commit-heavy turn grows linearly', (t2) => {
     assert.equal(r.deny, false);
     return r.ms;
   };
-  const g = growth(run(2_000), run(8_000), run(1));
+  const g = growth(run(4_000), run(16_000), run(1));
   t2.diagnostic(g.shown);
   assert.ok(g.ratio < 8, g.shown);
 });

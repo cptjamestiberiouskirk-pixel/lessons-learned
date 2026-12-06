@@ -18,7 +18,7 @@ A change is verified when it has been run the way a user runs it. Here that mean
   
   The generator is seeded, so a failure names the seed and the text to rerun it. The gate's property tests (`tests/gate.test.mjs`) take a new seed on each run, print it, and name it in a failure: with `GATE_SEED=<seed>` set, `node --test` makes the same inputs again. A `GATE_SEED` that is not a whole number from 0 to 4294967295 fails the test. The generators of the two quote-nesting properties are functions (`psExpr`, `shWord`), so a scratch script can print what they make and run it in the real shells. Other patterns worth using: a round trip (write, then read back), an invariant (output never over its cap), and equivalence (a fast version matches a slow, plain one).
 - **Real failures as fixtures** (`tests/lint-fixtures.mjs`, run by `tests/lint.test.mjs`). Each `--lint` rule is tried on text from a real case where a rule could not be followed, before and after it was fixed: the rule must fire on the first and stay quiet on the second. A case from another project keeps only its shape, with neutral names and no paths, session names or wording from that project. Each fixture says where it came from (`real`, `shape` or `hand`).
-- **Fail before, pass after** (`LESSONS_SCRIPT=<old copy> node --test`). The version before the change is the oracle: a test for a fix must fail on it. A test that passes on both doesn't prove the fix. For a change that should keep behavior the same, run both versions on the same input and compare the output. Any difference is either a bug or a change that is listed in `CHANGELOG.md`.
+- **Fail before, pass after** (`LESSONS_SCRIPT=<old copy> node --test`). The version before the change is the oracle: a test for a fix must fail on it. A test that passes on both doesn't prove the fix. `LESSONS_SCRIPT` swaps in the script for the lessons, hardening, property, stale and lint tests only; the gate tests take `LESSONS_GATE_SCRIPT`, the lint hook's test `LESSONS_LINT_HOOK`, and any other change runs in a copy of the whole repo (`PLAYBOOK.md` "Running a test against old code" step 3). For a change that should keep behavior the same, run both versions on the same input and compare the output. Any difference is either a bug or a change that is listed in `CHANGELOG.md`.
 
 ## Keep checks fast and honest
 
@@ -30,12 +30,12 @@ A change is verified when it has been run the way a user runs it. Here that mean
 ## A change can't grade itself
 
 - If a change edits a test along with the code that test checks, the edit to the test is named and justified in the report.
-- A review reads `REVIEW.md` from `main`, not from the branch it reviews. (Until `REVIEW.md` is on `main`, the reviewer gets the branch copy and the report says so.)
+- A review reads `REVIEW.md` from `origin/main` after a `git fetch`, not from the branch it reviews or from a local `main`, which can be behind. (Until `REVIEW.md` is on `origin/main`, the reviewer gets the branch copy and the report says so.)
 - Cheap checks first: `node dev/release-check.mjs` before a review, CI or a push.
 
 ## When a check keeps failing
 
-Fix and rerun at most three times. If it still fails, stop and bring it to the user with what was tried. A person's attention goes where the checks say something is wrong.
+Fix and rerun as many times as the user set, or three if they set none. If it still fails, stop and bring it to the user with what was tried. A person's attention goes where the checks say something is wrong.
 
 ## Reviews
 
@@ -47,7 +47,7 @@ A commit message ends its body with a `Verified:` line naming the checks that ra
 
 ## Turn misses into rules, and prune them
 
-This repo's own method is the plugin's: a mistake gets a `LESSONS.md` entry, and one seen twice becomes a step in `PLAYBOOK.md`. A bug a review or a live run found, that a test should have caught, gets a test that fails before the fix. Checks and notes only grow unless they are pruned. Close a lesson whose rule no longer holds (`node dev/lessons.mjs --stale` finds leads: evidence naming a file that is gone or no longer holds the quoted text), drop a test that another test fully covers, and keep `dev/release-state.md` to the current release.
+This repo's own method is the plugin's: a mistake gets a `LESSONS.md` entry, and one seen twice becomes a step in `PLAYBOOK.md`. A bug a review or a live run found, that a test should have caught, gets a test that fails before the fix. Checks and notes only grow unless they are pruned. Close a lesson only as `PLAYBOOK.md` "The lessons check" step 6 says, when a test or a tool enforces its whole rule (`node dev/lessons.mjs --stale` finds leads: evidence naming a file that is gone or no longer holds the quoted text), drop a test that another test fully covers, and keep `dev/release-state.md` to the current release.
 
 ## Not used here
 

@@ -88,6 +88,8 @@ Once trusted, the gate runs before each `apply_patch` call and each shell comman
 - **In the session's own repo,** where `dev/lessons.mjs` is this release's or an earlier release's (0.2.0 to 0.7.0), it needs a lookup with that script, then either a record made with it (`node dev/lessons.mjs --checked section <number> lesson <number>`, or `--checked none`) or a visible `Lessons checked:` line.
 - **Elsewhere,** it needs the visible line.
 
+In Codex, the own repo of a shell command is the one the command runs in, which is not always the one the session started in. Codex gives the hook the folder the command runs in as its `cwd`, so a command run with another `workdir` is judged by the repo of that folder.
+
 Each counts once its command has run: one you decline doesn't. The gate reads the record's command, not its output, so a record counts even where an earlier release's script prints its usage for it. A line counts only in a visible message of the current turn, not in reasoning.
 
 It only reads, and lets the call through when it can't tell. It looks at the clock at points as it reads. Once 6 seconds have passed, it denies the call at its next look at the clock, since Codex runs a call whose hook its 10 second timeout ends; the next turn starts fresh. Until that look its reading goes on.
