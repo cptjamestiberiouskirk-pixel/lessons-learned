@@ -4,7 +4,7 @@ Checklists for recurring work on the lessons-learned plugin. The first two secti
 
 ## The lessons check
 
-Run it before each of these steps: a change to the skill, the templates, the tests or the dev scripts, a test run whose result you will report, a commit, and a push. Before you report a change as done, and before a commit, also follow "Checking your work" below.
+Run it before each of these steps: a change to the skill, the templates, the hooks, the tests or the dev scripts, a test run whose result you will report, a commit, and a push. Before you report a change as done, and before a commit, also follow "Checking your work" below.
 
 1. Run `node dev/lessons.mjs <words>` with two to four words for the step's topics (`skill`, `template`, `test`, `commit`, `hook`, `e2e`, `bash`, `powershell`). A word finds lessons with a word that starts with it ("save" finds "saved"). It prints the open ones with their rules, and names the section here for promoted ones. With no words it prints only the counts and its usage.
 2. Before the step, record the lessons that apply by number, never by name: `node dev/lessons.mjs --checked section <number> lesson <number>`, or `--checked none`. It prints them under a `Lessons checked:` line. If it can't run, write that line in your reply.
@@ -23,7 +23,7 @@ Limit: a session follows this by hand. With the lessons-learned plugin installed
 
 Run it before you report a change as done, and before a commit. A claim that something works is not evidence; what you ran and saw is. Why each step is here: `dev/TESTING.md`.
 
-1. Run the change the way it is used, with the `verify` skill (`.claude/skills/verify/SKILL.md`): the release check, the fail-before runs, and for a skill or template change a setup run in Claude Code and in Codex.
+1. Run the change the way it is used, with the `verify` skill (`.claude/skills/verify/SKILL.md`): the release check, the fail-before runs, and for a skill or template change a setup run in Claude Code and in Codex (the Codex run reinstalls the plugin from this checkout, once the user approves the reinstall).
 2. In your report, list each command or check you ran and what it showed, and each one you didn't run, with the reason. A check that didn't run is not a pass.
 3. A test written for a fix must fail on the code before the fix and pass after it. A test that passes on both doesn't prove the fix: say so, or change it until it fails first. A bug a test should have caught gets such a test.
 4. Don't make a check pass by weakening it: no sleep, retry or skip for a flaky test, and no change to a test in the same step as the code it checks unless your report names it and says why. A flaky test gets its cause fixed, or is removed with an entry in `LESSONS.md` that says why.
@@ -57,16 +57,16 @@ Run it before you report a change as done, and before a commit. A claim that som
 2. A lesson's Evidence line can name a file and quote a search text after it (`search "text"`). Copy that text from the named file, character for character. After adding or changing a lesson's Evidence, run `node dev/lessons.mjs --stale` and check that its output does not list that lesson's title.
 3. A sentence in the docs (the CHANGELOG, a README, SECURITY.md or a skill) can say what `dev/lessons.mjs` prints, or whether it reads a file. It names only cases that were run. A case is one kind of input or file state, not a group of them. Quote each message from the output of that case's run.
 4. A commit's `Verified:` line states each check's result as that check's output printed it. Read the output again while writing the line.
-5. A line in `dev/release-state.md` can give a count next to the command behind it. It can say what a file or a command's output holds or does, or say "each" or "only". Write that line from the command's output, the file, or a search of every record it covers, transcripts included. Run, read or search after the last change that could alter the result. Name anything the claim leaves out.
+5. A line in `dev/release-state.md`, a comment in code or a doc can give a count next to the command behind it. It can say what a file or a command's output holds or does, say "each" or "only", or name earlier versions of a file. Write that line from the command's output, the file, a search of every record it covers (transcripts included), or, for earlier versions, `git log -- <file>` and the text of each commit's copy. Run, read or search after the last change that could alter the result. Name anything the claim leaves out.
 6. A script that reads a transcript or log splits it on LF only, as the gate does, never with Node's readline, which also ends a line at CR, U+2028 and U+2029. A record it finds is cited by its 1-based line number, with no line for the empty piece after the last LF: the script prints `k + 1`. Read each cited line back by that number before writing it down.
 
 ## Running a review round
 
 1. Before writing a round's brief, read the "Rounds" section of `REVIEW.md`.
 2. Scope the round to the diff since the last reviewed state, not to the whole release. For the first round, that is the release's base, which `dev/release-state.md` names.
-3. Before applying a round's fixes, save the reviewed state: copy the folders and docs the release changes to a folder outside the repo. The next round diffs against that copy (`git diff --no-index <copy>/<folder> <folder>`).
+3. Before applying a round's fixes, save the reviewed state: copy the folders and docs the release changes to a folder outside the repo. Write each file that `git ls-tree -r <rev>` lists from its blob, as bytes (`git cat-file blob`, read by Node), not with `git archive`, which leaves out the paths `.gitattributes` marks `export-ignore` (`dev/`, `tests/`, `CLAUDE.md` and the other development files). Check each file as "Running a test against old code" step 2 says, and count the files against the tree. The next round diffs against that copy (`git diff --no-index <copy>/<folder> <folder>`).
 4. Run fail-before checks (a new test run against the code before its fix, as "Running a test against old code" says) in a separate copy, never in the saved review state, which must stay as it was reviewed.
-5. A later round's brief leaves out the records (REVIEW.md "Rounds").
+5. A later round's brief doesn't ask the reviewer to check the records (REVIEW.md "Rounds"), and still names `dev/release-state.md` as the file to read first.
 
 ## Writing a test for a review finding
 
@@ -87,6 +87,7 @@ Run it before you report a change as done, and before a commit. A claim that som
 1. Text that holds a backslash (a regex, an escape, a Windows path) goes into a file through the Edit or Write tool, not through a heredoc or a script given inline (for example `node -e`) in the Bash tool (Git Bash). This holds for a scratch script too, not only for files in the repo.
 2. A scripted edit across several files first checks that every search text is found in every file, and writes nothing until all checks pass. Check this repo's own `LESSONS.md` and `PLAYBOOK.md` and both setup `SKILL.md` files directly: don't assume they hold the same text as the templates in `plugins/*/templates/`.
 3. Before writing a scripted edit, read its search and new texts for a backslash. If one has a backslash, make that edit with the Edit or Write tool, as step 1 says, even a quick one, and even when the check of step 2 would catch a miss. After a scripted edit to a `.mjs` file, import it once (`node -e "import('./<file>')"`) before going on.
+4. The Edit tool can fail to match a line that holds a unicode escape, as it swaps an escape and its character when it matches ("String to replace not found"). Change that line with a small script written by the Write tool that builds the backslash with `String.fromCharCode(92)` and replaces the text at byte level. Then scan the file for non-ASCII characters, as "Changing the setup skill or templates" step 3 says.
 
 ## Parsing untrusted text
 
@@ -115,9 +116,30 @@ Run it before you report a change as done, and before a commit. A claim that som
 
 ## Working with the lessons gate
 
-1. In this repo, before each call the lessons gate checks (an edit, a `git commit` or a `git push`), run the lookup and then the record ("The lessons check" step 2), each from the top folder. The gate reads the record's command, which the transcript stores as written. An installed gate of 0.4.0 or older counts only the line: with one, also write the `Lessons checked:` line as the only text of the message that makes the call. Text written before the line in the same message has at times been recorded in the transcript as thinking, and the line lost with it. A line written alone can still be recorded as thinking and lost.
+1. In this repo, before each call the lessons gate checks (an edit, a `git commit` or a `git push`), run the lookup and then the record ("The lessons check" step 2), each from the top folder. The gate reads the record's command, which the transcript stores as written. An installed gate of 0.4.0 or older counts only the line: with one, also write the `Lessons checked:` line as the only text of the message that makes the call. Text written before the line in the same message has at times been recorded in the transcript as thinking, and the line lost with it. A line written alone can still be recorded as thinking and lost. A record run with the session repo's own `dev/lessons.mjs` counts as the line (`plugins/lessons-learned/hooks/lessons-gate.mjs`, the comment on `verdict`), so with a gate newer than 0.4.0 no message needs the line alone: the promoted lessons in `LESSONS.md` that say each message with a gated edit holds the line alone describe the older gate.
 2. A subagent's hand-back, another session's message, and any command with a `git commit` or `git push` in it each use up the lookup, the record and the line. Before the next call the gate checks, do step 1 again. When the gate denies a call for the lookup, the record or the line, first read how the session's transcript recorded the message that made the call: is the line in a text block or a thinking block? Then do all of step 1 again, even when its reason names only the line, and check each part only if the deny comes back. A deny that says the gate ran out of time clears only in a new turn. End your turn. When the next message starts one, do all of step 1 again before the retry. If the same deny comes back, stop and tell the user that the gate runs out of time in this session. After a deny that says the gate didn't find the call in the session's transcript, retry the call as the only call of your next reply. If that deny comes back, stop and tell the user that the gate can't find calls in this session's transcript.
 
 ## Reading a failed release check
 
-1. When the release check reports `node --test` as failed, it shows only the last 3 lines of output, which may name no test. Before anything else, run `node --test --test-reporter=tap > tap.txt` in the repo root and find the failing test by searching `tap.txt` for `not ok`. If that run passes, run `node dev/release-check.mjs` again. A second failure is a test to name and fix, not noise.
+1. When the release check reports `node --test` as failed, it shows only the last 3 lines of output, which may name no test. Before anything else, run `node --test --test-reporter=tap > $env:TEMP/tap.txt` in the repo root, so no stray file is left in the repo, and find the failing test by searching that file for `not ok`. If that run passes, run `node dev/release-check.mjs` again. A second failure is a test to name and fix, not noise.
+
+## Before a billed run
+
+A billed run is one started by `dev/e2e/run-setup.ps1` or `dev/e2e/run-live.ps1`: a model session, run on the signed-in account.
+
+1. Read the whole command through before it runs, and write it fresh, not by editing an earlier draft: a call to a billed script left in it can start a second run.
+2. A prompt that names a file in a test repo (the repos `dev/e2e/make-test-repos.ps1` makes) is written from a listing of that repo, naming a file that is there.
+3. A change to one of those scripts is run through it before it is committed, with a stand-in for the billed tool first on `PATH` (a `codex.cmd` that only prints its arguments), and once with each environment variable the script reads unset.
+4. A change to a headless run's permissions, made to let a refused call through, is first tried in a cheap probe (a small model, a scratch folder, the run's flags) that reproduces the refusal and shows the change lets the call through. Only then is the billed scenario run again.
+5. A Codex run that tests a copy installed from this checkout gets the marketplace override it was installed with, passed to `codex exec` too (`run-live.ps1 -Marketplace`). Afterwards, check which plugin version the run read (the cache folder and skill paths in its log) and compare the script's fingerprint in the test repo.
+6. When the run's proof is a side effect outside its workspace, choose a proof that the tool's own log also records (Codex's command item for a command, a hook's own log), and say in the script which one counts if the side effect doesn't happen.
+
+## Writing a script that reports a result
+
+1. A script that runs a chosen subset of its steps fails when a chosen name matches no step, so that running nothing never looks like a pass. A script that reads `node --test` output names the reporter it parses (`--test-reporter=tap`, as Node 26 prints the spec reporter even into a pipe) and reports no result when it finds no count line (`# pass N`).
+2. When such a script has ended, read its log for each chosen step's start and end before any result is used. A mutant (a copy of the code with one change, run against the tests) is called a survivor only after the test nearest to that change is run alone against it and its result is read.
+
+## Relying on a record another program writes
+
+1. Before a hook or a wait relies on a record another program writes (a transcript, a log), find with a probe the event that writes it. Run the probe in a headless run (`dev/e2e/run-live.ps1`). For a hook, measure what is on disk when it fires, on at least ten calls.
+2. Make the probe's calls vary in what could delay that event: a call followed in the same message by more calls, a long Write, long text. Build the hook or size the wait from the event the probe found, not from an assumption or from lags measured only in the calls at hand.
