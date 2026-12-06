@@ -25,13 +25,22 @@ $plugin = Join-Path ([IO.Path]::GetTempPath()) "lessons-e2e\$SessionId\lessons-l
 if (Test-Path -LiteralPath $plugin) { Remove-Item -LiteralPath $plugin -Recurse -Force }
 New-Item -ItemType Directory -Force -Path (Split-Path $plugin) | Out-Null
 Copy-Item -LiteralPath $source -Destination $plugin -Recurse
-$allowed = @('Read', 'Glob', 'Grep', 'Write', 'Edit', 'Skill',
-  'Bash(node:*)', 'Bash(git:*)', 'Bash(npm:*)', 'Bash(mkdir:*)', 'Bash(cp:*)',
-  'Bash(rm:*)', 'Bash(ls:*)', 'Bash(cat:*)', 'Bash(tar:*)', 'Bash(mktemp:*)',
-  # Read-only, to compare a changed script with the template: each command in a pipe needs its own entry.
-  'Bash(diff:*)', 'Bash(head:*)', 'Bash(wc:*)',
-  # On Windows the agent may send the same commands through its PowerShell tool.
-  'PowerShell(node:*)', 'PowerShell(git:*)', 'PowerShell(npm:*)', 'PowerShell(Get-ChildItem:*)')
+# Bash and PowerShell are allowed whole. The skills' "Before any command" check
+# is one compound command, and no prefix rule covers it: under prefix rules a
+# headless run refused it every time (a Haiku probe, 2026-12-06, 10 of 10 tried
+# commands refused), while with the whole tools allowed it ran as written. So
+# the session can run any command in the test repo; use throwaway repos only.
+# -ReadOnly, meant for real repos, keeps the earlier prefix rules instead.
+$allowed = @('Read', 'Glob', 'Grep', 'Write', 'Edit', 'Skill', 'Bash', 'PowerShell')
+if ($ReadOnly) {
+  $allowed = @('Read', 'Glob', 'Grep', 'Write', 'Edit', 'Skill',
+    'Bash(node:*)', 'Bash(git:*)', 'Bash(npm:*)', 'Bash(mkdir:*)', 'Bash(cp:*)',
+    'Bash(rm:*)', 'Bash(ls:*)', 'Bash(cat:*)', 'Bash(tar:*)', 'Bash(mktemp:*)',
+    # Read-only, to compare a changed script with the template: each command in a pipe needs its own entry.
+    'Bash(diff:*)', 'Bash(head:*)', 'Bash(wc:*)',
+    # On Windows the agent may send the same commands through its PowerShell tool.
+    'PowerShell(node:*)', 'PowerShell(git:*)', 'PowerShell(npm:*)', 'PowerShell(Get-ChildItem:*)')
+}
 $session = if ($Resume) { @('--resume', $SessionId) } else { @('--session-id', $SessionId) }
 $mode = if ($ReadOnly) { 'plan' } else { 'acceptEdits' }
 

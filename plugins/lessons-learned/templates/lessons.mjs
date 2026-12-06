@@ -2,8 +2,9 @@
 // lessons.mjs from the lessons-learned plugin, version 0.7.0.
 // Prints the rules in LESSONS.md for the lessons check in PLAYBOOK.md, and checks
 // the log's format. Reads LESSONS.md and PLAYBOOK.md (and, for --stale and
-// --review, the repo files their evidence names, and for --corrections the
-// transcript it is given) and writes nothing.
+// --review, the repo files their evidence names, for --corrections the
+// transcript it is given, and for --recent this repo's newest transcripts in
+// the home folder) and writes nothing.
 //
 // Both files are repo content, so the script treats them as untrusted. It reads
 // only regular files of at most 10 MB that sit in the folder itself (a symbolic
@@ -79,6 +80,12 @@
 //                                    correction and match no lesson or step:
 //                                    leads for new lessons. Tool output and
 //                                    text the app adds are never read
+//   node dev/lessons.mjs --recent[=<count>]
+//                                    --corrections for this repo's newest
+//                                    sessions (3, or the count, at most 20),
+//                                    which the script finds in the home folder
+//                                    by itself: of a Codex rollout's first line
+//                                    it compares the folder and prints nothing
 //
 // An entry may have an "Enforced by" field after its rule: hand (the default
 // when it is left out), or "test: <its file>" or "hook: <its file>", with any
@@ -107,7 +114,7 @@
 // or exit. The command line part runs only when this file is started directly.
 
 import {createHash} from 'node:crypto';
-import {closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync} from 'node:fs';
+import {closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {StringDecoder} from 'node:string_decoder';
@@ -115,7 +122,7 @@ import {fileURLToPath} from 'node:url';
 
 export const VERSION = '0.7.0';
 export const USAGE =
-  'usage: node dev/lessons.mjs [--dir <folder>] [--check | --all | --stale | --review | --corrections=<file> | --lint [--leads] [--all] [--json] | --doctor [--leads] [--all] [--json] | --leads | --pairs [--json] | --section <number> | --checked none | --checked [section <number>...] [lesson <number>...] | [--full] <word>...]';
+  'usage: node dev/lessons.mjs [--dir <folder>] [--check | --all | --stale | --review | --corrections=<file> | --recent[=<count>] | --lint [--leads] [--all] [--json] | --doctor [--leads] [--all] [--json] | --leads | --pairs [--json] | --section <number> | --checked none | --checked [section <number>...] [lesson <number>...] | [--full] <word>...]';
 export const CHECKED_FORM = '--checked takes none alone, or section and lesson, each followed by the numbers a lookup printed: --checked section 3 lesson 12';
 export const FIELDS = ['What went wrong', 'Why', 'Rule going forward', 'Evidence', 'Status'];
 // Every field in the order an entry gives them. "Enforced by" may be left out:
@@ -1943,6 +1950,155 @@ export function correctionsReport(log, path, chunk = CHUNK) {
   return {lines};
 }
 
+// ---- --recent ---------------------------------------------------------------
+
+// --recent[=<count>]: --corrections for the newest sessions of this repo. The
+// script finds them itself, so a session never reads a transcript's first
+// line, and never puts a path it read in a command. A Codex rollout's first
+// line holds text from the checkout (its branch name and remote URL) beside
+// the session's folder: the script compares the folder and whether the
+// session is a subagent's, and prints nothing of the line.
+// - Claude Code: `~/.claude/projects/<folder>/<id>.jsonl`, where <folder> is
+//   the repo's path with each character that is not a letter or a digit made
+//   a "-", and <id> is a UUID. Newest by the time it was last written.
+// - Codex: `~/.codex/sessions/<year>/<month>/<day>/rollout-<time>-<id>.jsonl`
+//   whose first line names this repo as its `cwd` and no subagent as its
+//   `source`. Newest by its folder and name, which hold its start time.
+// Only a folder that is no link is listed, and a file is read as
+// --corrections reads one. Each tool has its own limit, and the last line
+// says which one stopped the search: in the Claude Code folder the time of
+// no more than MAX_TIMES session files is read, and past that a newer one
+// may be among the rest; of Codex no more than MAX_LOOKS rollouts have their
+// first line read, newest first, so past that only older ones are left out.
+const RECENT = 3; // sessions read when no count is given
+const MAX_RECENT = 20; // the most a count can ask for
+const MAX_TIMES = 20000; // Claude Code session files whose time is read
+const MAX_LOOKS = 2000; // Codex rollouts whose first line is read
+const MAX_META = 1024 * 1024; // bytes of a rollout's first line
+const META_CHUNK = 64 * 1024; // bytes of it read at a time
+const SESSION_FILE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[.]jsonl$/;
+const ROLLOUT_FILE = /^rollout-[0-9T-]{1,40}-[0-9a-f-]{1,80}[.]jsonl$/;
+// A folder's entries, newest name first, or none when it is a link, is not a
+// folder or can't be listed.
+function listed(path) {
+  try {
+    if (!lstatSync(path).isDirectory()) return [];
+    return readdirSync(path).sort().reverse();
+  } catch {
+    return [];
+  }
+}
+// The first record of a rollout file, read through one handle, or null.
+function firstRecord(path) {
+  let fd;
+  try {
+    const seen = lstatSync(path, {bigint: true});
+    if (!seen.isFile() || seen.nlink !== 1n) return null;
+    fd = openSync(path, OPEN);
+    const now = fstatSync(fd, {bigint: true});
+    if (now.dev !== seen.dev || now.ino !== seen.ino || !now.isFile() || now.nlink !== 1n) return null;
+    const parts = [];
+    let total = 0;
+    for (;;) {
+      const buf = Buffer.alloc(META_CHUNK);
+      const got = readSync(fd, buf, 0, buf.length, null);
+      if (got <= 0) break;
+      const nl = buf.subarray(0, got).indexOf(10);
+      parts.push(buf.subarray(0, nl < 0 ? got : nl));
+      total += got;
+      if (nl >= 0) break;
+      if (total >= MAX_META) return null;
+    }
+    return JSON.parse(Buffer.concat(parts).toString('utf8'));
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+// The lines to print. `home` is there for the tests.
+export function recentReport(log, count = RECENT, home = homedir()) {
+  const spelled = [resolve(log.root)];
+  try {
+    const real = realpathSync.native(log.root);
+    if (real !== spelled[0]) spelled.push(real);
+  } catch {
+    // The root's real path can't be read: its name as given is compared.
+  }
+  const fold = (p) => foldAscii(resolve(p));
+  const roots = new Set(spelled.map(fold));
+  const timeOf = (path) => {
+    try {
+      const stat = lstatSync(path);
+      return stat.isFile() ? stat.mtimeMs : null;
+    } catch {
+      return null;
+    }
+  };
+  const found = [];
+  const notes = [];
+  // Claude Code: the time of each session file is read before any is picked,
+  // since a name (a UUID) says nothing of its age.
+  let times = 0;
+  let unread = 0;
+  for (const folder of new Set(spelled.map((p) => p.replace(/[^A-Za-z0-9]/g, '-')))) {
+    const at = join(home, '.claude', 'projects', folder);
+    for (const name of listed(at)) {
+      if (!SESSION_FILE.test(name)) continue;
+      if (times >= MAX_TIMES) {
+        unread++;
+        continue;
+      }
+      times++;
+      const time = timeOf(join(at, name));
+      if (time !== null) found.push({kind: 'Claude Code', path: join(at, name), time});
+    }
+  }
+  if (unread) notes.push(`the Claude Code folder holds ${times + unread} session files and the time of ${times} was read: a newer session may be among the other ${unread}`);
+  // Codex: newest first by folder and name, and counted apart from the above.
+  const sessions = join(home, '.codex', 'sessions');
+  let rollouts = 0;
+  let looks = 0;
+  walk: for (const year of listed(sessions)) {
+    if (!/^[0-9]{4}$/.test(year)) continue;
+    for (const month of listed(join(sessions, year))) {
+      if (!/^[0-9]{2}$/.test(month)) continue;
+      for (const day of listed(join(sessions, year, month))) {
+        if (!/^[0-9]{2}$/.test(day)) continue;
+        const at = join(sessions, year, month, day);
+        for (const name of listed(at)) {
+          if (!ROLLOUT_FILE.test(name)) continue;
+          if (rollouts >= count) break walk;
+          if (looks >= MAX_LOOKS) {
+            notes.push(`stopped after the first line of ${MAX_LOOKS} Codex rollouts, newest first: older rollouts were not looked at`);
+            break walk;
+          }
+          looks++;
+          const meta = firstRecord(join(at, name));
+          const p = meta && meta.type === 'session_meta' && meta.payload && typeof meta.payload === 'object' ? meta.payload : null;
+          if (!p || typeof p.cwd !== 'string' || !roots.has(fold(p.cwd))) continue;
+          if (p.source === undefined || JSON.stringify(p.source).includes('subagent')) continue;
+          const time = timeOf(join(at, name));
+          if (time === null) continue;
+          found.push({kind: 'Codex', path: join(at, name), time});
+          rollouts++;
+        }
+      }
+    }
+  }
+  const stopped = notes.length ? ` (${notes.join('; ')})` : '';
+  const picked = found.sort((a, b) => b.time - a.time).slice(0, count);
+  if (!picked.length) return [`-- recent: no session of this repo found under ~/.claude/projects or ~/.codex/sessions${stopped}`];
+  const lines = [];
+  for (const f of picked) {
+    lines.push(`-- session (${f.kind}): ${f.path}`);
+    const report = correctionsReport(log, f.path);
+    lines.push(...(report.error ? [report.error] : report.lines));
+  }
+  lines.push(`-- recent: the ${picked.length} newest session${picked.length === 1 ? '' : 's'} of this repo read${stopped}`);
+  return lines;
+}
+
 // --pairs: rule pairs that share a topic and may pull in opposite directions,
 // for a model to review. Items are open lessons' rules, PLAYBOOK steps, and
 // the lines of rule files that read as rules (a list item, or a line with
@@ -2354,6 +2510,7 @@ function parseArgs(args) {
   let full = false;
   let section = null;
   let transcript = null;
+  let recent = 0;
   const words = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -2401,6 +2558,13 @@ function parseArgs(args) {
       const file = a.slice('--corrections='.length);
       const home = process.platform === 'win32' ? /^~(?:[\\/]|$)/ : /^~(?:\/|$)/;
       transcript = resolve(home.test(file) ? join(homedir(), file.slice(1)) : file);
+    } else if (a === '--recent' || a.startsWith('--recent=')) {
+      // The count comes after "=", in the same argument, as a file does for
+      // --corrections: the lessons gate reads a word after it as a topic word.
+      const count = a === '--recent' ? String(RECENT) : a.slice('--recent='.length);
+      if (mode !== 'counts' || words.length || !/^[1-9][0-9]?$/.test(count) || Number(count) > MAX_RECENT) return null;
+      mode = 'recent';
+      recent = Number(count);
     } else if (a.startsWith('-')) {
       return null;
     } else {
@@ -2423,7 +2587,7 @@ function parseArgs(args) {
   }
   if (leads && mode !== 'lint' && mode !== 'doctor') return null;
   if (json && mode !== 'lint' && mode !== 'doctor' && mode !== 'pairs') return null;
-  return {dir, mode, words, all, json, leads, section, full, transcript};
+  return {dir, mode, words, all, json, leads, section, full, transcript, recent};
 }
 
 function main() {
@@ -2433,7 +2597,7 @@ function main() {
     process.exitCode = 2;
     return;
   }
-  const {dir, mode, words, all, json, leads, section, full, transcript} = parsed;
+  const {dir, mode, words, all, json, leads, section, full, transcript, recent} = parsed;
   const refs = mode === 'checked' ? checkedRefs(words) : null;
   if (mode === 'checked' && !refs) {
     say(CHECKED_FORM);
@@ -2468,6 +2632,12 @@ function main() {
       return;
     }
     report.lines.forEach((l) => say(l));
+    const end = problemsLine(log);
+    if (end) say(end);
+    return;
+  }
+  if (mode === 'recent') {
+    recentReport(log, recent).forEach((l) => say(l));
     const end = problemsLine(log);
     if (end) say(end);
     return;

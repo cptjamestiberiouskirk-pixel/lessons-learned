@@ -5,7 +5,8 @@
 // git push until, in this turn and after its last commit or push to that repo,
 // the session has run a lookup and recorded the lessons checked, both with its
 // own repo's dev/lessons.mjs where that is this plugin's script or an earlier
-// release's (0.2.0 to 0.7.0). Elsewhere it asks for a visible "Lessons
+// release's (0.2.0 to 0.7.0), or with the templates/lessons.mjs beside this
+// hook and `--dir` at that repo's top folder. Elsewhere it asks for a visible "Lessons
 // checked:" line in the reply's text, which counts as the record in the
 // session's own repo too.
 //
@@ -26,7 +27,7 @@ import {createHash} from 'node:crypto';
 
 // The fingerprint of this release's templates/lessons.mjs, as the setup skill
 // computes it (sha256 of the text with CRLF made LF). A test keeps it equal.
-const FINGERPRINT = '8c393f8158e7c2b41d96b55d33542a56621b0e4fdc0641d56853a7bbf1926a5a';
+const FINGERPRINT = '0fa86387ef3dfe0bcde11392a3eccac7714c32d798f268a13e1c7480ac0ef429';
 // The fingerprints of the released scripts, from each release tag's
 // templates/lessons.mjs. Each takes `node dev/lessons.mjs <word>...` as a
 // lookup, so a repo set up by an older release still needs one. Those
@@ -242,6 +243,32 @@ function readInRepo(root, parts, max) {
 function isInRepo(real, root, parts) {
   const base = withSep(root);
   return real.startsWith(base) && foldAscii(real.slice(base.length)) === foldAscii(join(...parts));
+}
+
+// The templates/lessons.mjs beside this hook: its real path, and each path it
+// may be named by in a command. Those are the real path and, where the hook
+// was started through a link (an install folder that is one), the path it was
+// started with. No other path counts, so no link to the template does.
+let own;
+function ownTemplate() {
+  if (own !== undefined) return own;
+  own = null;
+  try {
+    // This file's own path. Node 20.11 and later give it; before that, on
+    // Linux and macOS, it comes from the file URL with no host. Elsewhere
+    // there is none, and the plugin's copy counts as nothing.
+    const url = import.meta.url;
+    const self = import.meta.filename ?? (process.platform !== 'win32' && typeof url === 'string' && url.startsWith('file:///') ? decodeURIComponent(new URL(url).pathname) : '');
+    if (typeof self !== 'string' || !self) return own;
+    const beside = (hook) => resolve(dirname(hook), '..', 'templates', 'lessons.mjs');
+    const real = realOf(beside(self));
+    if (real === null) return own;
+    const names = new Set([foldAscii(real)]);
+    const started = process.argv[1];
+    if (typeof started === 'string' && started && !unc(started) && !tooLong(started) && realOf(started) === realOf(self)) names.add(foldAscii(beside(resolve(started))));
+    own = {real, names};
+  } catch {}
+  return own;
 }
 
 function hasCheck(root) {
@@ -1482,18 +1509,27 @@ function walk(command, dialect, cwd, out = [], depth = 0, legacy = false, split 
       let word = false;
       let checked = false;
       let mode = false;
+      // Each --dir with its value: the repo the script reads.
+      const dirs = [];
       for (let j = at + 1; j < args.length; j++) {
         // A section name is not a topic word: --section prints no open lesson.
-        if (args[j].text === '--dir' || args[j].text === '--section') j++;
+        if (args[j].text === '--dir') dirs.push(args[++j]);
+        else if (args[j].text === '--section') j++;
         else if (args[j].text === '--checked') checked = true;
-        // --review and --corrections print no lesson for a word: a word with
-        // them, such as a file given after a space, gets the usage line.
-        else if (/^--(?:review|corrections)(?:=|$)/.test(args[j].text)) mode = true;
+        // --review, --corrections and --recent print no lesson for a word: a
+        // word with them, such as a file or a count given after a space, gets
+        // the usage line.
+        else if (/^--(?:review|corrections|recent)(?:=|$)/.test(args[j].text)) mode = true;
         else if (!args[j].text.startsWith('-')) word = true;
       }
       // With --checked the words name the lessons checked: a record of them,
       // which counts as the line, and never a lookup.
-      if (word && !mode) out.push({kind: checked ? 'record' : 'lookup', script: args[at].dyn ? null : move(here, args[at])});
+      // `dir` is the one --dir's folder, or null with none, with more than
+      // one, or with one that can't be told.
+      if (word && !mode) {
+        const one = dirs.length === 1 && dirs[0] !== undefined && !dirs[0].dyn && dirs[0].text !== '' && dirs[0].text !== '-' ? move(here, dirs[0]) : null;
+        out.push({kind: checked ? 'record' : 'lookup', script: args[at].dyn ? null : move(here, args[at]), dir: one});
+      }
     }
   }
   return out;
@@ -1856,9 +1892,9 @@ function verdict(ctx) {
   const apply = (events, stopAtGated) => {
     for (const e of events) {
       if (e.kind === 'lookup') {
-        if (ctx.isScript(e.script)) lookup = true;
+        if (ctx.isScript(e.script, e.dir)) lookup = true;
       } else if (e.kind === 'record') {
-        if (ctx.isScript(e.script)) line = true;
+        if (ctx.isScript(e.script, e.dir)) line = true;
       } else if (ctx.gated(e.dir)) {
         if (stopAtGated) return;
         line = false;
@@ -2161,10 +2197,17 @@ async function main() {
       const root = gatedRoot(dir);
       return root !== null && roots.has(root);
     },
-    isScript: (script) => {
+    // The repo's own dev/lessons.mjs, whatever its --dir; or this plugin's
+    // own template, named by one of its own paths, with one --dir that is
+    // the session's repo root.
+    isScript: (script, dir) => {
       if (!needLookup || !script) return false;
       const real = realOf(script);
-      return real !== null && isInRepo(real, home, ['dev', 'lessons.mjs']);
+      if (real === null) return false;
+      if (isInRepo(real, home, ['dev', 'lessons.mjs'])) return true;
+      const mine = ownTemplate();
+      if (mine === null || real !== mine.real || !mine.names.has(foldAscii(script))) return false;
+      return typeof dir === 'string' && realOf(dir) === home;
     },
   };
   // The turn is judged with each reading, and passes only if all pass.

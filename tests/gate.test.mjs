@@ -7,15 +7,17 @@ import assert from 'node:assert/strict';
 import {spawn, spawnSync} from './child.mjs';
 import {execFileSync} from 'node:child_process';
 import {createHash, randomBytes} from 'node:crypto';
-import {appendFileSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {appendFileSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
-import {can, NO_HARD_LINKS} from './links.mjs';
+import {can, NO_HARD_LINKS, REFUSED} from './links.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PLUGIN = join(ROOT, 'plugins/lessons-learned');
 const GATE = process.env.LESSONS_GATE_SCRIPT || join(PLUGIN, 'hooks/lessons-gate.mjs');
+// The hook file a test starts: GATE, unless a test sets another path to it.
+let gateAt = GATE;
 const TEMPLATE = readFileSync(join(PLUGIN, 'templates/lessons.mjs'), 'utf8');
 const PLAYBOOK = readFileSync(join(PLUGIN, 'templates/PLAYBOOK.md'), 'utf8');
 const OFF = ' To turn this check off: LESSONS_GATE=off (see the lessons-learned README).';
@@ -169,7 +171,7 @@ function gate(payload, env = {}, args = []) {
   const e = {...process.env, ...WAIT, ...env};
   if (!('LESSONS_GATE' in env)) delete e.LESSONS_GATE;
   const started = performance.now();
-  const r = spawnSync(process.execPath, [...args, GATE], {input: JSON.stringify(payload), encoding: 'utf8', env: e});
+  const r = spawnSync(process.execPath, [...args, gateAt], {input: JSON.stringify(payload), encoding: 'utf8', env: e});
   const ms = performance.now() - started;
   const out = r.stdout.trim();
   let reason = null;
@@ -308,11 +310,13 @@ test('property: a lessons.mjs call is a record or a lookup by its --checked and 
 // reads the file as a topic word, even a path with spaces in quotes. A call
 // with --review or --corrections is never a lookup, also when a word comes
 // with it, such as a file given after a space: the script prints its usage.
-test('a lookup with only --check, --stale, --all, --section, --review or --corrections is not a lookup', () => {
+test('a lookup with only --check, --stale, --all, --section, --review, --corrections or --recent is not a lookup', () => {
   const root = makeRepo();
   for (const cmd of ['node dev/lessons.mjs --check', 'node dev/lessons.mjs --stale', 'node dev/lessons.mjs --all', 'node dev/lessons.mjs --dir x --check 2>&1', 'node dev/lessons.mjs --section "The lessons check"', 'node dev/lessons.mjs --section Committing', 'node dev/lessons.mjs --dir . --section Committing',
     'node dev/lessons.mjs --review', 'node dev/lessons.mjs --dir . --review', 'node dev/lessons.mjs --corrections=t.jsonl', 'node dev/lessons.mjs --corrections="C:/Users/a b/t.jsonl"', "node dev/lessons.mjs '--corrections=/home/a b/t.jsonl'",
-    'node dev/lessons.mjs --corrections t.jsonl', 'node dev/lessons.mjs --corrections "C:/Users/a b/t.jsonl"', 'node dev/lessons.mjs --corrections=C:/Users/a b/t.jsonl', 'node dev/lessons.mjs --corrections= t.jsonl', 'node dev/lessons.mjs --review deploy', 'node dev/lessons.mjs deploy --review', 'node dev/lessons.mjs --review=x cache']) {
+    'node dev/lessons.mjs --corrections t.jsonl', 'node dev/lessons.mjs --corrections "C:/Users/a b/t.jsonl"', 'node dev/lessons.mjs --corrections=C:/Users/a b/t.jsonl', 'node dev/lessons.mjs --corrections= t.jsonl', 'node dev/lessons.mjs --review deploy', 'node dev/lessons.mjs deploy --review', 'node dev/lessons.mjs --review=x cache',
+    // --recent takes its count after "=": with a word, the script prints its usage.
+    'node dev/lessons.mjs --recent 3', 'node dev/lessons.mjs --recent deploy', 'node dev/lessons.mjs --dir . --recent 3', 'node dev/lessons.mjs deploy --recent=2']) {
     const r = edit(root, (t) => t.newMessage().text(LINE).call('toolu_l', 'Bash', {command: cmd}));
     assert.equal(r.deny, true, cmd);
   }
@@ -321,6 +325,106 @@ test('a lookup with only --check, --stale, --all, --section, --review or --corre
   for (const cmd of [`cd "${root}" && node dev/lessons.mjs commit test`, `node "${join(root, 'dev', 'lessons.mjs')}" hook`, 'node ./dev/lessons.mjs --dir . skill']) {
     const r = edit(root, (t) => t.newMessage().text(LINE).call('toolu_l', 'PowerShell', {command: cmd}));
     assert.equal(r.deny, false, cmd);
+  }
+});
+
+// The setup and review skills run Node by the full path their check found
+// (Codex's round 2 on PR 50), so the gate must read such a command as it reads
+// `node`: by the program's name, in sh and after PowerShell's `&`.
+test('a lookup and a record run by Node\'s full path count, in sh and in PowerShell', () => {
+  const root = makeRepo();
+  const forms = [['Bash', '"/c/Program Files/nodejs/node"'], ['Bash', '"C:/Program Files/nodejs/node.exe"'], ['Bash', '/usr/local/bin/node'], ['PowerShell', '& "C:\\Program Files\\nodejs\\node.exe"'], ['PowerShell', '& "/usr/bin/node"']];
+  for (const [tool, node] of forms) {
+    const look = edit(root, (t) => t.newMessage().text(LINE).call('toolu_l', tool, {command: `${node} dev/lessons.mjs deploy`}));
+    assert.equal(look.deny, false, `a lookup: ${tool}: ${node}`);
+    const rec = edit(root, (t) => t.newMessage().call('toolu_l', tool, {command: `${node} dev/lessons.mjs deploy`}).record(`${node} dev/lessons.mjs --checked none`, {tool}));
+    assert.equal(rec.deny, false, `a lookup and a record: ${tool}: ${node}`);
+  }
+});
+
+// PR 50, Codex round 2: the skills run the plugin's own templates/lessons.mjs
+// on the repo, never the repo's dev/lessons.mjs, so the gate counts that too:
+// the template beside the hook, named by the hook's own path, with one --dir
+// that is the session's repo root. Anything else counts as nothing.
+test("a lookup and a record with the plugin's own template and --dir at the repo root count", () => {
+  const root = makeRepo();
+  const own = fwd(join(dirname(GATE), '..', 'templates', 'lessons.mjs'));
+  mkdirSync(join(root, 'sub'));
+  for (const tool of ['Bash', 'PowerShell']) {
+    const call = tool === 'Bash' ? 'node' : '& node';
+    for (const look of [`${call} "${own}" --dir . deploy`, `${call} "${own}" --dir "${fwd(root)}" deploy`, `${call} "${own}" deploy hook --dir .`, `cd sub; ${call} "${own}" --dir .. deploy`]) {
+      assert.equal(edit(root, (t) => t.newMessage().text(LINE).call('toolu_l', tool, {command: look})).deny, false, `a lookup: ${tool}: ${look}`);
+    }
+    const both = edit(root, (t) => t.newMessage().call('toolu_l', tool, {command: `${call} "${own}" --dir . deploy`}).record(`${call} "${own}" --dir . --checked none`, {tool}));
+    assert.equal(both.deny, false, `a lookup and a record: ${tool}`);
+  }
+});
+
+test("the plugin's template counts as nothing with no --dir, another --dir, two of them, or under another path", (t) => {
+  const root = makeRepo();
+  const other = makeRepo();
+  const own = fwd(join(dirname(GATE), '..', 'templates', 'lessons.mjs'));
+  // A copy in the repo under the plugin's own folder names, and one beside it.
+  const alike = join(root, 'plugins', 'lessons-learned', 'templates');
+  mkdirSync(alike, {recursive: true});
+  writeFileSync(join(alike, 'lessons.mjs'), TEMPLATE);
+  const not = [
+    ['no --dir', `node "${own}" deploy`],
+    ['--dir at another repo', `node "${own}" --dir "${fwd(other)}" deploy`],
+    ['--dir above the repo', `node "${own}" --dir .. deploy`],
+    ['--dir below the repo', `node "${own}" --dir plugins deploy`],
+    ['two --dir', `node "${own}" --dir . --dir "${fwd(other)}" deploy`],
+    ['two --dir, the repo last', `node "${own}" --dir "${fwd(other)}" --dir . deploy`],
+    ['--dir from a variable', `node "${own}" --dir $D deploy`],
+    ['--dir with no value', `node "${own}" deploy --dir`],
+    ['--dir=', `node "${own}" --dir=. deploy`],
+    ['run from another folder', `cd "${fwd(other)}" && node "${own}" --dir . deploy`],
+    ['a copy in the repo', 'node plugins/lessons-learned/templates/lessons.mjs --dir . deploy'],
+    ['the template from a variable', 'node "$T/templates/lessons.mjs" --dir . deploy'],
+  ];
+  if (can.folderLink) {
+    symlinkSync(join(dirname(GATE), '..', 'templates'), join(root, 'linked'), 'junction');
+    not.push(['a folder link to the templates in the repo', 'node linked/lessons.mjs --dir . deploy']);
+  }
+  let fileLink = true;
+  try {
+    mkdirSync(join(root, 'soft'));
+    symlinkSync(join(dirname(GATE), '..', 'templates', 'lessons.mjs'), join(root, 'soft', 'lessons.mjs'), 'file');
+    not.push(['a link to the template in the repo', 'node soft/lessons.mjs --dir . deploy']);
+  } catch (e) {
+    if (!REFUSED.includes(e.code)) throw e;
+    fileLink = false;
+  }
+  for (const [why, cmd] of not) {
+    assert.equal(edit(root, (t) => t.newMessage().text(LINE).call('toolu_l', 'Bash', {command: cmd})).reason, REASON_LOOKUP, `as a lookup: ${why}`);
+    const rec = cmd.replace(/ deploy/, ' --checked none');
+    assert.equal(edit(root, (t) => t.lookup().record(rec)).reason, REASON_LOOKUP, `as a record: ${why}`);
+  }
+  // In a repo whose own script is not a known one, the gate asks for the line
+  // only, and a record with the template is not that line.
+  const changed = makeRepo({script: 'changed'});
+  assert.equal(edit(changed, (t) => t.newMessage().call('toolu_l', 'Bash', {command: `node "${own}" --dir . deploy`}).record(`node "${own}" --dir . --checked none`)).reason, REASON_LINE, 'a changed repo script');
+  t.diagnostic(`links staged: folder ${can.folderLink}, file ${fileLink}`);
+});
+
+// The hook started through a folder link (an install folder that is a link):
+// the template counts by the path the hook was started with, and by its real
+// path, and by no other link to it.
+test("the plugin's template counts by the path the hook was started with", (t) => {
+  if (!can.folderLink) return t.skip('no folder link can be made here');
+  const root = makeRepo();
+  const at = scratch();
+  symlinkSync(join(dirname(GATE), '..'), join(at, 'install'), 'junction');
+  symlinkSync(join(dirname(GATE), '..'), join(at, 'second'), 'junction');
+  const real = fwd(realpathSync.native(join(dirname(GATE), '..', 'templates', 'lessons.mjs')));
+  gateAt = join(at, 'install', 'hooks', 'lessons-gate.mjs');
+  try {
+    const run = (path) => edit(root, (x) => x.newMessage().text(LINE).call('toolu_l', 'Bash', {command: `node "${path}" --dir . deploy`}));
+    assert.equal(run(`${fwd(at)}/install/templates/lessons.mjs`).deny, false, 'the path the hook was started with');
+    assert.equal(run(real).deny, false, 'the real path');
+    assert.equal(run(`${fwd(at)}/second/templates/lessons.mjs`).reason, REASON_LOOKUP, 'another link to the plugin');
+  } finally {
+    gateAt = GATE;
   }
 });
 
@@ -2619,20 +2723,27 @@ test('setup removes a script it replaces before its first write, and the gate th
 // In an end-to-end run (2026-11-30) a session kept a 0.3.1 script, ran the
 // lookup and made its first edit before it wrote the line. The deny then led it
 // to run the old script twice more. With a kept script the line comes first.
-test('with an earlier release\'s script kept, setup writes the line before its lookup, and the two let the edit through', (t) => {
+// PR 50, Codex round 2: the lookup is made with the plugin's own copy, so
+// setup runs no kept script at all.
+test('with an earlier release\'s script kept, setup writes the line before its lookup with the plugin\'s copy, and the two let the edit through', (t) => {
   for (const skill of ['plugins/lessons-learned/skills/setup/SKILL.md', 'plugins/lessons-learned-codex/skills/lessons-setup/SKILL.md']) {
     const text = readFileSync(join(ROOT, skill), 'utf8');
     const build = text.slice(text.indexOf('### 4. Build'), text.indexOf('### 5. Verify'));
-    const keep = build.indexOf('If the user keeps an earlier release');
-    const run = build.indexOf('`node dev/lessons.mjs setup` once', keep);
-    assert.ok(keep >= 0 && run > keep, `${skill}: step 4 names the lookup with a kept script`);
-    assert.match(build.slice(keep, run), /after writing the line/, `${skill}: step 4 runs that lookup after the line`);
+    const line = build.indexOf('write the line `Lessons checked: ');
+    const run = build.indexOf('run that lookup once');
+    assert.ok(line >= 0 && run > line, `${skill}: step 4 names the line, then the lookup`);
+    assert.match(build.slice(line, run), /After writing the line, $/, `${skill}: step 4 runs that lookup after the line`);
+    assert.doesNotMatch(build, /`node dev\/lessons\.mjs /, `${skill}: step 4 runs the repo's script`);
+    assert.ok(build.includes('`node "<script>" --dir . setup`'), `${skill}: step 4 gives the lookup with the plugin's copy`);
   }
   const old = RELEASES.map(releaseScript).find((text) => text !== null);
   if (old === undefined) return t.skip('no release tags in this clone');
   const root = makeRepo({script: {text: old}});
-  assert.equal(edit(root, (s) => s.lookup()).reason, REASON_LOOKUP, 'the lookup alone');
-  assert.equal(edit(root, (s) => s.newMessage().text(LINE).lookup()).deny, false, 'the line, then the lookup');
+  const own = fwd(join(dirname(GATE), '..', 'templates', 'lessons.mjs'));
+  const look = {command: `node "${own}" --dir . setup`};
+  assert.equal(edit(root, (s) => s.call('toolu_l', 'Bash', look)).reason, REASON_LOOKUP, 'the lookup alone');
+  assert.equal(edit(root, (s) => s.newMessage().text(LINE).call('toolu_l', 'Bash', look)).deny, false, 'the line, then the lookup with the plugin\'s copy');
+  assert.equal(edit(root, (s) => s.newMessage().text(LINE).lookup()).deny, false, 'the line, then the lookup with the kept script, as before');
 });
 
 // Review round 1 of the hold (2026-11-30), from its gate probe: with a kept
@@ -2641,14 +2752,13 @@ test('with an earlier release\'s script kept, setup writes the line before its l
 // gate asks for a lookup with the old script. Step 4 also ran that lookup on the
 // fingerprint of step 1, which may be a turn old, and removed a replaced script
 // under a `dev` that the path check could show as a link.
-test('with an earlier release\'s script kept, setup hashes it again and runs its lookup once PLAYBOOK.md has the lessons check', (t) => {
+test('with an earlier release\'s script kept, setup runs its lookup once PLAYBOOK.md has the lessons check', (t) => {
   for (const skill of ['plugins/lessons-learned/skills/setup/SKILL.md', 'plugins/lessons-learned-codex/skills/lessons-setup/SKILL.md']) {
     const text = readFileSync(join(ROOT, skill), 'utf8');
     const build = text.slice(text.indexOf('### 4. Build'), text.indexOf('### 5. Verify'));
-    const keep = build.indexOf('If the user keeps an earlier release');
-    const run = build.indexOf('`node dev/lessons.mjs setup` once', keep);
-    assert.ok(keep >= 0 && run > keep, `${skill}: step 4 names the lookup with a kept script`);
-    assert.match(build.slice(keep, run), /fingerprint command again/, `${skill}: step 4 hashes a kept script again before its lookup`);
+    const run = build.indexOf('run that lookup once');
+    assert.ok(run >= 0, `${skill}: step 4 names the lookup`);
+    assert.doesNotMatch(build, /If the user keeps an earlier release|fingerprint command again/, `${skill}: step 4 has no run that waits on a hash`);
     assert.match(build.slice(run, run + 300), /right after the (write|copy or edit) that brings the check in/, `${skill}: step 4 runs that lookup once a write brings the lessons check in`);
     assert.match(build, /shows `dev` as a `folder` and the script as a plain `file`/, `${skill}: step 4 removes a script only from a plain dev folder`);
     // The first call the gate checks: any Write or Edit in Claude Code, an
@@ -2660,6 +2770,7 @@ test('with an earlier release\'s script kept, setup hashes it again and runs its
     assert.ok(build.includes(`before the first ${early} of this step, write the line`), `${skill}: the line comes before the first ${early}`);
     // The message quotes the whole phrase. "once" is also in the anchor of
     // `run` above, so removing or replacing that word fails there first.
+    assert.ok(build.includes(`run that lookup once: before the first ${first}`), `${skill}: the lookup's timing follows its anchor`);
     const timing = `once: before the first ${first} if \`PLAYBOOK.md\` already has the lessons check, or else right after the ${early} that brings the check in, before the next ${first}.`;
     assert.ok(build.includes(timing), `${skill}: step 4 gives a kept script's lookup as "${timing}"`);
     assert.ok(build.includes(`remove it before that first ${early}, once the path check`), `${skill}: a replaced script is removed before the first gated call`);
@@ -2674,6 +2785,8 @@ test('with an earlier release\'s script kept, setup hashes it again and runs its
     writeFileSync(join(root, 'PLAYBOOK.md'), PLAYBOOK);
     assert.equal(edit(root, (s) => s.newMessage().text(LINE)).reason, REASON_LOOKUP, `${name}: once the check is in, a line alone`);
     assert.equal(edit(root, (s) => s.newMessage().text(LINE).lookup()).deny, false, `${name}: once the check is in, the line, then the lookup`);
+    const own = fwd(join(dirname(GATE), '..', 'templates', 'lessons.mjs'));
+    assert.equal(edit(root, (s) => s.newMessage().text(LINE).call('toolu_l', 'Bash', {command: `node "${own}" --dir . setup`})).deny, false, `${name}: once the check is in, the line, then the lookup with the plugin's copy`);
   }
 });
 

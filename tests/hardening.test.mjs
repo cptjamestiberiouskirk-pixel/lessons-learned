@@ -184,7 +184,7 @@ test('the templates and skills hold no single-backslash unicode escape', () => {
   const files = ['lessons-learned/templates/lessons.mjs', 'lessons-learned/templates/LESSONS.md', 'lessons-learned/templates/PLAYBOOK.md',
     'lessons-learned/skills/setup/SKILL.md', 'lessons-learned-codex/skills/lessons-setup/SKILL.md',
     'lessons-learned/skills/review/SKILL.md', 'lessons-learned-codex/skills/lessons-review/SKILL.md',
-    ...['releases.md', 'offers.md', 'other-plugins.md'].flatMap((f) => [`lessons-learned/skills/setup/${f}`, `lessons-learned-codex/skills/lessons-setup/${f}`])];
+    ...['commands.md', 'releases.md', 'offers.md', 'other-plugins.md'].flatMap((f) => [`lessons-learned/skills/setup/${f}`, `lessons-learned-codex/skills/lessons-setup/${f}`])];
   for (const f of files) {
     const lines = readFileSync(join(plugins, f), 'utf8').split('\n');
     lines.forEach((line, i) => assert.doesNotMatch(line, escape, `${f}:${i + 1}`));
