@@ -5,7 +5,7 @@ import {test, after} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from './child.mjs';
 import {createHash} from 'node:crypto';
-import {mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
+import {linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -44,11 +44,24 @@ test('--check accepts Enforced by as hand, or hand, test or hook with what enfor
     entry('2026-01-05', 'Five', {enforced: 'hand: a chat reply no test sees'}) +
     entry('2026-01-04', 'Four', {enforced: 'test: `tests/deploy.test.mjs`, search "tags first"'}) +
     entry('2026-01-03', 'Three', {enforced: 'hook: `hooks/guard.mjs`', status: 'closed: the guard hook'}) +
-    entry('2026-01-02', 'Two', {enforced: 'test: deploy order', status: 'promoted to PLAYBOOK "Deploying"'}) +
+    entry('2026-01-02', 'Two', {enforced: 'test: tests/deploy.test.mjs deploy order', status: 'promoted to PLAYBOOK "Deploying"'}) +
     entry('2026-01-01', 'One');
   const r = run(repo(log), ['--check']);
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /^6 lessons: 4 open, 1 promoted, 1 closed; 0 bad$/m);
+});
+
+// Codex's security review of PR 50: a test or hook named by a path outside
+// the repo passed --check, and the review skill read whatever it named.
+test('--check reports a test or hook that does not start with a file in the repo', () => {
+  const values = ['test: deploy order', 'test: /home/user/.ssh/id_ed25519', 'hook: ../hooks/guard.mjs',
+    'test: C:\\Users\\me\\a.test.mjs', 'hook: guard', 'test: `tests/a b.mjs`', 'hook: tests//a.mjs', 'test: ~/.ssh/config'];
+  for (const value of values) {
+    const r = run(repo(HEADER + entry('2026-01-01', 'Named', {enforced: value})), ['--check']);
+    assert.equal(r.code, 1, `${value}: ${r.out}`);
+    const kind = value.slice(0, 4);
+    assert.match(r.out, new RegExp(`Named: Enforced by ${kind} must start with its file in the repo \\(letters, digits, \\. _ - and /, no empty, \\. or \\.\\. part\\), then a space or a comma and any note`), value);
+  }
 });
 
 test('--check reports an Enforced by of another kind, with nothing after test or hook, empty, out of order or twice', () => {
@@ -86,16 +99,16 @@ test('an Enforced by that goes on over an indented line is read whole', () => {
 
 test('a lookup, --full, --all and --section show a test or hook after the rule, and nothing for hand', () => {
   const log = HEADER +
-    entry('2026-01-04', 'Deploy tagged', {rule: 'tag the release first', enforced: 'test: deploy order'}) +
+    entry('2026-01-04', 'Deploy tagged', {rule: 'tag the release first', enforced: 'test: tests/deploy.test.mjs, deploy order'}) +
     entry('2026-01-03', 'Deploy guarded', {rule: 'never deploy a branch', enforced: 'hook: `hooks/guard.mjs`', status: 'promoted to PLAYBOOK "Deploying"'}) +
     entry('2026-01-02', 'Deploy by hand', {rule: 'say the version', enforced: 'hand'}) +
     entry('2026-01-01', 'Deploy plain', {rule: 'read the log'});
   const dir = repo(log);
   const lookup = run(dir, ['deploy']).out;
-  assert.match(lookup, /^lesson 4: tag the release first \(enforced by test: deploy order\)$/m);
+  assert.match(lookup, /^lesson 4: tag the release first \(enforced by test: tests\/deploy\.test\.mjs, deploy order\)$/m);
   assert.match(lookup, /^lesson 2: say the version$/m);
   assert.match(lookup, /^lesson 1: read the log$/m);
-  assert.match(run(dir, ['--full', 'deploy']).out, /^ {4}tag the release first \(enforced by test: deploy order\)$/m);
+  assert.match(run(dir, ['--full', 'deploy']).out, /^ {4}tag the release first \(enforced by test: tests\/deploy\.test\.mjs, deploy order\)$/m);
   const all = run(dir, ['--all']).out;
   assert.match(all, /^ {4}never deploy a branch \(enforced by hook: `hooks\/guard\.mjs`\)$/m);
   assert.match(all, /^ {4}say the version$/m);
@@ -184,16 +197,45 @@ test('--review proposes a step that may already say a rule, a closing for a test
   const dir = repo(HEADER +
     entry('2026-01-04', 'Deployed a branch', {rule: 'tag the release before the deploy job runs and never deploy from a branch'}) +
     entry('2026-01-03', 'Tested order', {rule: 'a step order', enforced: 'test: `tests/order.test.mjs`'}) +
-    entry('2026-01-02', 'Hooked', {rule: 'a guarded call', enforced: 'hook: guard', status: 'promoted to PLAYBOOK "Deploying"'}) +
+    entry('2026-01-02', 'Hooked', {rule: 'a guarded call', enforced: 'hook: `hooks/guard.mjs`', status: 'promoted to PLAYBOOK "Deploying"'}) +
     entry('2026-01-01', 'Moved file', {rule: 'a rule', evidence: '`src/gone.mjs`', enforced: 'hand'}));
+  mkdirSync(join(dir, 'tests'));
+  writeFileSync(join(dir, 'tests', 'order.test.mjs'), 'test order\n');
   const out = run(dir, ['--review']).out;
   assert.match(out, /^PROMOTE into a step: its rule shares .* with PLAYBOOK "Deploying" \(section 2\) step 1: if the step says it, promote it there \(the lessons check, step 5\)\n {4}lesson 4: 2026-01-04 "Deployed a branch"$/m);
-  assert.match(out, /^CLOSE: Enforced by test: `tests\/order\.test\.mjs`: if that enforces the whole rule, close it \(the lessons check, step 6\)\n {4}lesson 3: /m);
-  assert.match(out, /^CLOSE: Enforced by hook: guard: .*\n {4}lesson 2: /m);
+  assert.match(out, /^CLOSE: Enforced by test: `tests\/order\.test\.mjs`: read `tests\/order\.test\.mjs`, a file in the repo, and if it enforces the whole rule, close the lesson \(the lessons check, step 6\)\n {4}lesson 3: /m);
+  assert.match(out, /^CLOSE: Enforced by hook: `hooks\/guard\.mjs`: `hooks\/guard\.mjs`: no such file: read nothing for it, and fix the Enforced by field\n {4}lesson 2: /m);
   assert.doesNotMatch(out, /CLOSE: Enforced by hand/);
   assert.match(out, /^EVIDENCE: `src\/gone\.mjs`: .*: fix the Evidence \(the lessons check, step 6\)\n {4}lesson 1: 2026-01-01 "Moved file"$/m);
   assert.match(out, /^-- review: \d+ groups? of open lessons .*, 1 open lesson a step may already cover, 2 lessons a test or hook enforces, 1 with evidence to review$/m);
   assert.match(out, /^-- proposals only: nothing was changed/m);
+});
+
+// The file a CLOSE lead tells the session to read is looked up as --stale
+// looks up evidence: a folder, a second hard link (which may be a file
+// outside the repo) or a link on the way gets no read.
+test('--review names no file to read for a test or hook that is a folder, a hard link or behind a symbolic link', () => {
+  const outside = mkdtempSync(join(tmpdir(), 'lessons-outside-'));
+  folders.push(outside);
+  writeFileSync(join(outside, 'secret.txt'), 'a secret\n');
+  const dir = repo(HEADER +
+    entry('2026-01-03', 'Folder', {enforced: 'test: tests/sub'}) +
+    entry('2026-01-02', 'Hard', {enforced: 'test: tests/hard.mjs'}) +
+    entry('2026-01-01', 'Soft', {enforced: 'hook: hooks/guard.mjs'}));
+  mkdirSync(join(dir, 'tests', 'sub'), {recursive: true});
+  linkSync(join(outside, 'secret.txt'), join(dir, 'tests', 'hard.mjs'));
+  let linked = true;
+  try {
+    symlinkSync(outside, join(dir, 'hooks'), 'junction');
+  } catch {
+    linked = false; // a system without the right to make links
+  }
+  const out = run(dir, ['--review']).out;
+  assert.match(out, /^CLOSE: Enforced by test: tests\/sub: `tests\/sub`: not a regular file: read nothing for it, and fix the Enforced by field\n {4}lesson 3: /m);
+  assert.match(out, /^CLOSE: Enforced by test: tests\/hard\.mjs: `tests\/hard\.mjs`: a file with a second hard link: read nothing for it, and fix the Enforced by field\n {4}lesson 2: /m);
+  if (linked) assert.match(out, /^CLOSE: Enforced by hook: hooks\/guard\.mjs: `hooks\/guard\.mjs`: not checked: a symbolic link on the way: read nothing for it, and fix the Enforced by field\n {4}lesson 1: /m);
+  assert.doesNotMatch(out, /: read `/);
+  assert.doesNotMatch(out, /a secret/);
 });
 
 test('--review changes no file, takes no other mode and no words, and ends with the format-problem line', () => {

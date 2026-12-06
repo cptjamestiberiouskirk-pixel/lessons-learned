@@ -81,9 +81,11 @@
 //                                    text the app adds are never read
 //
 // An entry may have an "Enforced by" field after its rule: hand (the default
-// when it is left out), or "test: <the test>" or "hook: <the hook>" when one
-// checks the rule. A lookup shows a test or hook after the rule. A closed
-// lesson can't be enforced by hand: --check reports it.
+// when it is left out), or "test: <its file>" or "hook: <its file>", with any
+// note after the file, when one checks the rule. --check reports a test or
+// hook that doesn't start with a file in the repo. A lookup shows a test or
+// hook after the rule. A closed lesson can't be enforced by hand: --check
+// reports it.
 //
 // A finding that is wrong can be silenced where it is, with its rule ID and a
 // reason, on a line of its own: <!-- lint-ignore <rule>: <reason> -->. In
@@ -120,9 +122,13 @@ export const FIELDS = ['What went wrong', 'Why', 'Rule going forward', 'Evidence
 // without it, the rule is followed by hand.
 export const ORDER = ['What went wrong', 'Why', 'Rule going forward', 'Enforced by', 'Evidence', 'Status'];
 // What "Enforced by" holds: hand alone, or hand, test or hook, a colon and a
-// space, and a note or what checks the rule (a test's name, a hook's file).
-// The kind is read for --check and --review; the rest is shown as written.
+// space, and a note or what checks the rule. The kind is read for --check and
+// --review; the rest is shown as written. A test or hook starts with its file,
+// in backticks or not, as a file name in Evidence is written (isFileName), then
+// a space or a comma and any note. --review looks that file up as --stale does,
+// so a session is never sent to read a file outside the repo for it.
 const ENFORCED = /^(hand)$|^(hand|test|hook): (.+)$/s;
+const ENFORCED_FILE = /^(?:`([^`]*)`|([^\s,`]+))(?=$|[\s,])/;
 const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_LINE = 2000; // characters of one printed line
 const MAX_BAD = 50; // BAD lines printed by --check
@@ -410,6 +416,12 @@ export function loadLog(root) {
           entry.enforced = {kind: m[1] || m[2], what: m[3] || ''};
           if (entry.status === 'closed' && entry.enforced.kind === 'hand')
             problem(entry.line, `${entry.label}: closed, but Enforced by is hand: a lesson closes only when a test or a tool enforces its whole rule`);
+          if (entry.enforced.kind !== 'hand') {
+            const f = entry.enforced.what.match(ENFORCED_FILE);
+            const name = f ? f[1] ?? f[2] : '';
+            if (isFileName(name)) entry.enforced.file = name;
+            else problem(entry.line, `${entry.label}: Enforced by ${entry.enforced.kind} must start with its file in the repo (letters, digits, . _ - and /, no empty, . or .. part), then a space or a comma and any note`);
+          }
         }
       }
       entries.push(entry);
@@ -1736,9 +1748,22 @@ export function reviewReport(log) {
     }
   });
 
+  // A test or hook's file, looked up as --stale looks up evidence: only a
+  // regular file in the repo, with one hard link and no link on the way, is
+  // named to read. The lookups stop with the leads that are printed.
+  const look = finder(log.root);
   const closing = log.entries
-    .filter((e) => e.status !== 'closed' && e.enforced && e.enforced.kind !== 'hand')
-    .map((e) => `CLOSE: Enforced by ${e.enforced.kind}: ${e.enforced.what}: if that enforces the whole rule, close it (the lessons check, step 6)\n${lessonLine(e)}`);
+    .filter((e) => e.status !== 'closed' && e.enforced && e.enforced.file)
+    .map((e, i) => {
+      const head = `CLOSE: Enforced by ${e.enforced.kind}: ${e.enforced.what}`;
+      if (i >= MAX_SHOWN) return head;
+      const name = label(e.enforced.file);
+      const f = look(e.enforced.file);
+      const wrong = f.problem || (!f.stat.isFile() ? 'not a regular file' : f.stat.nlink > 1n ? 'a file with a second hard link' : '');
+      return wrong
+        ? `${head}: \`${name}\`: ${wrong}: read nothing for it, and fix the Enforced by field\n${lessonLine(e)}`
+        : `${head}: read \`${name}\`, a file in the repo, and if it enforces the whole rule, close the lesson (the lessons check, step 6)\n${lessonLine(e)}`;
+    });
 
   const stale = staleLeads(log);
   const evidence = stale.found.map(({entry: e, notes}) => `EVIDENCE: ${notes.join('; ')}: fix the Evidence (the lessons check, step 6)\n${lessonLine(e)}`);

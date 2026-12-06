@@ -55,7 +55,7 @@ With the plugin installed in Claude Code or Codex, two hooks back the check up. 
 - **Seen again:** a lesson seen a second time becomes a step in a `PLAYBOOK.md` section. The lint hook and `--leads` point out the overlap: `second-sighting` for two open lessons with one rule, `dup-rule` for an open lesson a step may already cover.
 - **Promoted:** the step states the rule in short form. Each lesson's Status becomes `promoted to PLAYBOOK "<section>"`, which links it to the section, so the section needs no list of its lessons. `node dev/lessons.mjs --section <number>` prints the section's steps and the rules of the lessons promoted into it.
 - **Closed:** a lesson closes only when a test or a tool enforces its whole rule. Its Status names that test or tool, and the lookup stops printing it. A code change alone doesn't close a lesson. `--stale` finds lessons whose evidence went stale, as leads to fix, not as lessons to close.
-- **Enforced by:** an optional field after the rule says what checks it: `hand` (the default), `hand: <a note>`, `test: <the test>` or `hook: <the hook>`. A lookup shows a test or hook after the rule, and `--check` reports a closed lesson whose field says `hand`. Where a test or hook can check a rule, write it, rather than more text.
+- **Enforced by:** an optional field after the rule says what checks it: `hand` (the default), `hand: <a note>`, `test: <its file>` or `hook: <its file>`. A lookup shows a test or hook after the rule, and `--check` reports a closed lesson whose field says `hand`. Where a test or hook can check a rule, write it, rather than more text.
 
 ### 3. Live lint, health checks and plain files any agent can read
 

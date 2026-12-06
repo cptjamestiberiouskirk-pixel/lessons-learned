@@ -11,7 +11,7 @@ Format, checked by `node dev/lessons.mjs --check`. A field's text may go on over
 - What went wrong:
 - Why:
 - Rule going forward:
-- Enforced by: hand | hand: <a note> | test: <the test that checks the rule> | hook: <the hook that checks it>   (may be left out: then hand)
+- Enforced by: hand | hand: <a note> | test: <its file in the repo>, <which test> | hook: <its file in the repo>   (may be left out: then hand)
 - Evidence: a commit, a test, a run, the user's words, or a file and text it holds: `path/from/root`, search "text"
 - Status: open | promoted to PLAYBOOK "<section>" | closed: <the test or tool that now enforces the whole rule>
 ```

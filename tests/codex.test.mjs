@@ -71,6 +71,23 @@ test('both review skills say the same thing, and each holds only SKILL.md', () =
   assert.doesNotMatch(codex, /CLAUDE_PLUGIN_ROOT|\/lessons-learned:/);
 });
 
+// Codex's security review of PR 50: the review skill ran the repo's script to
+// read its usage, so a crafted repo ran its own code. Both review skills hash
+// the script first, and run it only on this plugin's fingerprint. A CLOSE lead
+// is read only where the script found its file in the repo.
+test('both review skills hash the repo\'s script before they run it, and read only a file a CLOSE lead found', () => {
+  const hash = createHash('sha256').update(read(CODEX, 'templates', 'lessons.mjs').replace(/\r\n/g, '\n')).digest('hex');
+  for (const skill of [read(CLAUDE, 'skills', 'review', 'SKILL.md'), read(CODEX, 'skills', 'lessons-review', 'SKILL.md')]) {
+    assert.match(skill, new RegExp(`This plugin's version prints \`${hash}\``));
+    const hashAt = skill.indexOf('node -e "const c=require(\'crypto\'),f=require(\'fs\');console.log(c.createHash(\'sha256\').update(f.readFileSync(\'dev/lessons.mjs\',\'utf8\').replace(/\\r\\n/g,\'\\n\')).digest(\'hex\'))"');
+    assert.ok(hashAt > 0, 'the fingerprint command, as the setup skill gives it');
+    const runAt = skill.indexOf('`node dev/lessons.mjs');
+    assert.ok(runAt > hashAt, 'the fingerprint command comes before the first run of the script');
+    assert.match(skill, /run nothing with the script/);
+    assert.match(skill, /read only the file the `CLOSE` lead names after `read`/);
+  }
+});
+
 // A script the user kept may be one setup never checked. Step 5 hashes it
 // before it runs anything with it.
 test('both skills run the fingerprint command in step 5 before they run the repo\'s script', () => {
