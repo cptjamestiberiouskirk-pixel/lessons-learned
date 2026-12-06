@@ -304,12 +304,20 @@ test('property: a lessons.mjs call is a record or a lookup by its --checked and 
   }
 });
 
-test('a lookup with only --check, --stale, --all or --section is not a lookup', () => {
+// --corrections takes its file after "=", in the same word, so the gate never
+// reads the file as a topic word, even a path with spaces in quotes. A call
+// with --review or --corrections is never a lookup, also when a word comes
+// with it, such as a file given after a space: the script prints its usage.
+test('a lookup with only --check, --stale, --all, --section, --review or --corrections is not a lookup', () => {
   const root = makeRepo();
-  for (const cmd of ['node dev/lessons.mjs --check', 'node dev/lessons.mjs --stale', 'node dev/lessons.mjs --all', 'node dev/lessons.mjs --dir x --check 2>&1', 'node dev/lessons.mjs --section "The lessons check"', 'node dev/lessons.mjs --section Committing', 'node dev/lessons.mjs --dir . --section Committing']) {
+  for (const cmd of ['node dev/lessons.mjs --check', 'node dev/lessons.mjs --stale', 'node dev/lessons.mjs --all', 'node dev/lessons.mjs --dir x --check 2>&1', 'node dev/lessons.mjs --section "The lessons check"', 'node dev/lessons.mjs --section Committing', 'node dev/lessons.mjs --dir . --section Committing',
+    'node dev/lessons.mjs --review', 'node dev/lessons.mjs --dir . --review', 'node dev/lessons.mjs --corrections=t.jsonl', 'node dev/lessons.mjs --corrections="C:/Users/a b/t.jsonl"', "node dev/lessons.mjs '--corrections=/home/a b/t.jsonl'",
+    'node dev/lessons.mjs --corrections t.jsonl', 'node dev/lessons.mjs --corrections "C:/Users/a b/t.jsonl"', 'node dev/lessons.mjs --corrections=C:/Users/a b/t.jsonl', 'node dev/lessons.mjs --corrections= t.jsonl', 'node dev/lessons.mjs --review deploy', 'node dev/lessons.mjs deploy --review', 'node dev/lessons.mjs --review=x cache']) {
     const r = edit(root, (t) => t.newMessage().text(LINE).call('toolu_l', 'Bash', {command: cmd}));
     assert.equal(r.deny, true, cmd);
   }
+  const ps = edit(root, (t) => t.newMessage().text(LINE).call('toolu_l', 'PowerShell', {command: 'node dev/lessons.mjs --corrections C:\\t.jsonl'}));
+  assert.equal(ps.deny, true, 'PowerShell --corrections C:\\t.jsonl');
   for (const cmd of [`cd "${root}" && node dev/lessons.mjs commit test`, `node "${join(root, 'dev', 'lessons.mjs')}" hook`, 'node ./dev/lessons.mjs --dir . skill']) {
     const r = edit(root, (t) => t.newMessage().text(LINE).call('toolu_l', 'PowerShell', {command: cmd}));
     assert.equal(r.deny, false, cmd);

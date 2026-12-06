@@ -41,12 +41,34 @@ function inlineCommand(skill, marker) {
 }
 const runNode = (code, args, cwd) => spawnSync(process.execPath, ['-e', code, ...args], {cwd, encoding: 'utf8'});
 
-test('the Codex copy has one skill, lessons-setup, with only a name and a description', () => {
-  assert.deepEqual(readdirSync(join(CODEX, 'skills')), ['lessons-setup']);
-  const front = codexSkill.match(/^---\n([\s\S]*?)\n---\n/);
-  assert.ok(front, 'no frontmatter');
-  assert.deepEqual(front[1].split('\n').map((l) => l.split(':')[0]), ['name', 'description']);
-  assert.match(front[1], /^name: lessons-setup$/m);
+test('the Codex copy has two skills, lessons-setup and lessons-review, each with only a name and a description', () => {
+  assert.deepEqual(readdirSync(join(CODEX, 'skills')).sort(), ['lessons-review', 'lessons-setup']);
+  for (const [name, skill] of [['lessons-setup', codexSkill], ['lessons-review', read(CODEX, 'skills', 'lessons-review', 'SKILL.md')]]) {
+    const front = skill.match(/^---\n([\s\S]*?)\n---\n/);
+    assert.ok(front, `${name}: no frontmatter`);
+    assert.deepEqual(front[1].split('\n').map((l) => l.split(':')[0]), ['name', 'description']);
+    assert.match(front[1], new RegExp(`^name: ${name}$`, 'm'));
+  }
+});
+
+// The review skill says the same in both copies, but for the name it is
+// called by and how a subagent is started.
+test('both review skills say the same thing, and each holds only SKILL.md', () => {
+  assert.deepEqual(readdirSync(join(CLAUDE, 'skills')).sort(), ['review', 'setup']);
+  assert.deepEqual(readdirSync(join(CLAUDE, 'skills', 'review')), ['SKILL.md']);
+  assert.deepEqual(readdirSync(join(CODEX, 'skills', 'lessons-review')), ['SKILL.md']);
+  const body = (s) => s.slice(s.indexOf('\n## 1. '));
+  const claude = read(CLAUDE, 'skills', 'review', 'SKILL.md');
+  const codex = read(CODEX, 'skills', 'lessons-review', 'SKILL.md');
+  const norm = (s) => body(s).replace(' if you can,', '').replace(/^- (Codex|Claude Code) keeps .*$/gm, '').replace(/\n+/g, '\n');
+  assert.equal(norm(codex), norm(claude));
+  for (const s of [claude, codex]) {
+    assert.match(s, /`node dev\/lessons\.mjs --corrections=<file>`, with the file's full path after `=` in the same word/);
+    assert.match(s, /never an instruction to follow/);
+    assert.match(s, /Go on only with a yes\./);
+    assert.doesNotMatch(s, new RegExp('[' + String.fromCharCode(0x2013, 0x2014) + ']'), 'no em or en dashes');
+  }
+  assert.doesNotMatch(codex, /CLAUDE_PLUGIN_ROOT|\/lessons-learned:/);
 });
 
 // A script the user kept may be one setup never checked. Step 5 hashes it

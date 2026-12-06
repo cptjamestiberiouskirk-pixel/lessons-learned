@@ -26,7 +26,7 @@ import {createHash} from 'node:crypto';
 
 // The fingerprint of this release's templates/lessons.mjs, as the setup skill
 // computes it (sha256 of the text with CRLF made LF). A test keeps it equal.
-const FINGERPRINT = '3a7362216445a6065578a6bd63309e9800947add857b3136210ab9cf713966a3';
+const FINGERPRINT = '7864c570c8b844b858385bdc87a75195c415a86a598467fc1fa66aa5b6295bf0';
 // The fingerprints of the released scripts, from each release tag's
 // templates/lessons.mjs. Each takes `node dev/lessons.mjs <word>...` as a
 // lookup, so a repo set up by an older release still needs one. Those
@@ -1481,15 +1481,19 @@ function walk(command, dialect, cwd, out = [], depth = 0, legacy = false, split 
       if (at < 0 || program(args[at].text) !== 'lessons.mjs') continue;
       let word = false;
       let checked = false;
+      let mode = false;
       for (let j = at + 1; j < args.length; j++) {
         // A section name is not a topic word: --section prints no open lesson.
         if (args[j].text === '--dir' || args[j].text === '--section') j++;
         else if (args[j].text === '--checked') checked = true;
+        // --review and --corrections print no lesson for a word: a word with
+        // them, such as a file given after a space, gets the usage line.
+        else if (/^--(?:review|corrections)(?:=|$)/.test(args[j].text)) mode = true;
         else if (!args[j].text.startsWith('-')) word = true;
       }
       // With --checked the words name the lessons checked: a record of them,
       // which counts as the line, and never a lookup.
-      if (word) out.push({kind: checked ? 'record' : 'lookup', script: args[at].dyn ? null : move(here, args[at])});
+      if (word && !mode) out.push({kind: checked ? 'record' : 'lookup', script: args[at].dyn ? null : move(here, args[at])});
     }
   }
   return out;

@@ -94,6 +94,10 @@ Lessons checked:
 
 `node dev/lessons.mjs --stale` lists open and promoted lessons whose evidence names a file that is gone, or text that file no longer holds, and names a file it didn't check or search, with the reason. Each is a lead for evidence to fix, not a reason to close the lesson.
 
+A lesson may have an `Enforced by` field after its rule: `hand` (the default when it is left out), `hand: <a note>`, `test: <the test>` or `hook: <the hook>`. A lookup shows a test or hook after the rule, and `--check` reports a closed lesson whose field says `hand`.
+
+`node dev/lessons.mjs --review` prints proposals and changes nothing: groups of open lessons that may share a rule (to promote as one step), open lessons a step may already say, lessons whose `Enforced by` names a test or hook (to close if it checks the whole rule), and the `--stale` leads. `node dev/lessons.mjs --corrections=<file>` reads a Claude Code or Codex transcript and prints the turns the user typed that read as a correction and match no lesson or step. It reads only those turns, never tool output or text the app adds. The review skill, `/lessons-learned:review`, runs `--review` when you ask for a review of the lessons, and `--corrections` on recent sessions only with your yes. It judges each lead and applies only what you approve.
+
 `node dev/lessons.mjs --lint` does what `--check` does and more. It reads the rules, the playbook's steps and the rule files (`CLAUDE.md` and `AGENTS.md`, or those a `Rule files:` line in `LESSONS.md`'s header names) and reports, each with a rule ID:
 
 - a file, command or flag a rule names that isn't in the repo (`stale-path`, `stale-flag`);

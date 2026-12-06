@@ -7,7 +7,7 @@ description: Add a lessons-learned log (LESSONS.md) and a playbook of checklists
 
 This sets up the lessons check in the current repo. It has five parts:
 
-1. **`LESSONS.md`** at the repo root: a dated log, newest first. Each entry is `## YYYY-MM-DD: short title` followed by the fields `What went wrong`, `Why`, `Rule going forward`, `Evidence`, `Status`, in that order. Status is `open`, `promoted to PLAYBOOK "<section>"` or `closed: <the test or tool that now enforces the whole rule>`. Entries are never deleted.
+1. **`LESSONS.md`** at the repo root: a dated log, newest first. Each entry is `## YYYY-MM-DD: short title` followed by the fields `What went wrong`, `Why`, `Rule going forward`, `Evidence`, `Status`, in that order, with an optional `Enforced by` (`hand`, `test: <the test>` or `hook: <the hook>`) after the rule. Status is `open`, `promoted to PLAYBOOK "<section>"` or `closed: <the test or tool that now enforces the whole rule>`. Entries are never deleted.
 2. **`PLAYBOOK.md`** at the repo root: checklists for the project's recurring work. Its first section, "The lessons check", lists the steps a session runs before each significant step. Its second, "Checking your work", lists what a session runs and reports before it calls a change done or commits it, and when review rounds stop. Every later section is built from lessons, and a lesson's Status names its section.
 3. **`dev/lessons.mjs`**: finds lessons by topic, prints a section's steps with the rules of the lessons promoted into it, checks the format of both files, and lists lessons whose evidence names a file that is gone or no longer holds the text it quotes, and a file it didn't check or search, with the reason. It reads and never writes.
 4. **One entry-point line** in the file agents read at session start (`AGENTS.md` or `CLAUDE.md`), pointing at "The lessons check".
@@ -31,7 +31,7 @@ To tell whether a repo's `dev/lessons.mjs` is this plugin's version, run this fr
 node -e "const c=require('crypto'),f=require('fs');console.log(c.createHash('sha256').update(f.readFileSync('dev/lessons.mjs','utf8').replace(/\r\n/g,'\n')).digest('hex'))"
 ```
 
-This plugin's version prints `3a7362216445a6065578a6bd63309e9800947add857b3136210ab9cf713966a3`. For a script kept in another folder, change the path in the command.
+This plugin's version prints `7864c570c8b844b858385bdc87a75195c415a86a598467fc1fa66aa5b6295bf0`. For a script kept in another folder, change the path in the command.
 
 Earlier releases print other values. `releases.md` lists them, with what changed since each: read it when the command prints a value other than this plugin's.
 

@@ -55,6 +55,7 @@ With the plugin installed in Claude Code or Codex, two hooks back the check up. 
 - **Seen again:** a lesson seen a second time becomes a step in a `PLAYBOOK.md` section. The lint hook and `--leads` point out the overlap: `second-sighting` for two open lessons with one rule, `dup-rule` for an open lesson a step may already cover.
 - **Promoted:** the step states the rule in short form. Each lesson's Status becomes `promoted to PLAYBOOK "<section>"`, which links it to the section, so the section needs no list of its lessons. `node dev/lessons.mjs --section <number>` prints the section's steps and the rules of the lessons promoted into it.
 - **Closed:** a lesson closes only when a test or a tool enforces its whole rule. Its Status names that test or tool, and the lookup stops printing it. A code change alone doesn't close a lesson. `--stale` finds lessons whose evidence went stale, as leads to fix, not as lessons to close.
+- **Enforced by:** an optional field after the rule says what checks it: `hand` (the default), `hand: <a note>`, `test: <the test>` or `hook: <the hook>`. A lookup shows a test or hook after the rule, and `--check` reports a closed lesson whose field says `hand`. Where a test or hook can check a rule, write it, rather than more text.
 
 ### 3. Live lint, health checks and plain files any agent can read
 
@@ -67,6 +68,7 @@ With the plugin installed in Claude Code or Codex, two hooks back the check up. 
 - **`--lint` rules:** `stale-path` and `stale-flag` for a file, command or flag a rule names that isn't there, `unopenable-evidence` and `outside-rule` for evidence or rules only one machine has, `unsettled-label` for an `INFERRED` or `HYPOTHESIZED` label no one settled, `suspicious-instruction` for text that reads like an injected instruction, `md-heading` and `md-steps` for the playbook's structure, `size-budget` for token budgets, and `unreached` for an open lesson no topic word in step 1 finds.
 - **`--doctor`:** runs `--lint` and adds a summary of the whole log and its token budgets. It exits 1 on an error and 0 on warnings, so it fits a CI step or a pre-commit hook. Setup offers both.
 - **`--stale`, `--leads` and `--pairs`:** `--stale` lists lessons whose evidence names a file that is gone, or text that file no longer holds. `--leads` adds word-overlap warnings such as `second-sighting` and `dup-rule`. `--pairs` lists rules and steps on one topic that may pull in opposite directions, for a person to judge.
+- **A review on request:** `--review` proposes open lessons to promote together, lessons a step may already say, lessons a test or hook may let you close, and stale evidence. `--corrections=<file>` finds turns you typed in a Claude Code or Codex session that read as a correction and match no lesson. The review skill (`/lessons-learned:review`, or `lessons-review` in Codex) runs them, judges each lead, has a fresh reviewer try to refute what it confirms, and changes nothing until you approve.
 - **Plain repo files:** the check runs from `LESSONS.md`, `PLAYBOOK.md`, `dev/lessons.mjs` and one entry line. Any agent that reads `CLAUDE.md`, `AGENTS.md` or `GEMINI.md` and can run Node 22 can follow it, plugin or not. [Host and agent comparison](#host-and-agent-comparison) lists them.
 - **With [Trailmark](https://github.com/cptjamestiberiouskirk-pixel/trailmark):** Trailmark keeps a session handoff outside the repo and says where the work stands. lessons-learned keeps the project's rules in the repo and says how to do the work without repeating mistakes. They write to different places, and a handoff names a lesson as `LESSONS.md "<title>"` without copying its rule.
 - **With the [Elephant-Goldfish Model](https://github.com/google/elephant-goldfish-model):** it writes design specs under `docs/designs/` and review reports. A finding that keeps coming back in its reviews is a good candidate for a lesson.
@@ -195,6 +197,8 @@ An update doesn't change the files in a repo you set up. To bring a repo up to d
 | `node dev/lessons.mjs --doctor` | `--lint` with a summary of the log and its token budgets. Exits 1 on an error |
 | `node dev/lessons.mjs --leads` | `--lint` plus the word-overlap leads: `dup-rule`, `second-sighting`, `promoted-drift`, `quoted-tool-output`, `unlabeled-claim` |
 | `node dev/lessons.mjs --pairs` | Rules and steps on one topic that may pull in opposite directions, at most 40, strongest first |
+| `node dev/lessons.mjs --review` | Proposals, never a change: groups of open lessons that may share a rule, open lessons a step may already say, lessons whose Enforced by names a test or hook, and the `--stale` leads |
+| `node dev/lessons.mjs --corrections=<file>` | Turns the user typed in a Claude Code or Codex transcript that read as a correction and match no lesson or step. The file goes after `=`, in the same word |
 
 `--all` after `--lint` or `--doctor` also lists the findings silenced in place, and `--json` prints one JSON object for CI. `--dir <folder>` reads `LESSONS.md` and `PLAYBOOK.md` from another folder, to try the script on a sample log.
 
@@ -271,6 +275,7 @@ Budget: lookup 2000, all 6000, lessons 24000, section 1500
 | **Reads the entry line in** | `CLAUDE.md` | `AGENTS.md` | `AGENTS.md`, `GEMINI.md` | `AGENTS.md` | `GEMINI.md` (or `AGENTS.md` by setting) |
 | **Plugin** | `lessons-learned` | `lessons-learned-codex` | `lessons-learned-codex` from a clone | None | None |
 | **Setup** | `/lessons-learned:setup` | `lessons-setup` | `lessons-setup`, or set up from Claude Code or Codex | Set up from Claude Code or Codex | Set up from Claude Code or Codex |
+| **Review of the lessons** | `/lessons-learned:review` | `lessons-review` | `lessons-review` from a clone (it passes `agy plugin validate`; not run there) | `node dev/lessons.mjs --review` by hand | `node dev/lessons.mjs --review` by hand |
 | **Lessons gate (PreToolUse)** | Edit, Write, MultiEdit, NotebookEdit, and Bash or PowerShell with `git commit` or `git push` | `apply_patch`, and shell commands with `git commit` or `git push`, once trusted | None | None | None |
 | **Lint hook (PostToolUse)** | After Edit, Write, MultiEdit | After `apply_patch`, once trusted | None | None | None |
 | **Where the line or record counts** | The current turn, carried past a background task's notification | Its own turn only | Followed by hand | Followed by hand | Followed by hand |
@@ -313,8 +318,8 @@ Review changes to `LESSONS.md` and `PLAYBOOK.md` like code: whoever can change t
 
 | Path | Purpose |
 |---|---|
-| `plugins/lessons-learned/` | The Claude Code plugin: the setup skill, both hooks with `hooks/hooks.json`, and the three templates. Beside its `SKILL.md`, the skill keeps three files it reads when a step names them: `releases.md`, `offers.md` and `other-plugins.md` |
-| `plugins/lessons-learned-codex/` | The Codex copy, which `agy plugin validate` also accepts for Antigravity: the same hooks and templates, with its own skill (and the same three files beside it) and `hooks/hooks.json` |
+| `plugins/lessons-learned/` | The Claude Code plugin: the setup and review skills, both hooks with `hooks/hooks.json`, and the three templates. Beside its `SKILL.md`, the setup skill keeps three files it reads when a step names them: `releases.md`, `offers.md` and `other-plugins.md` |
+| `plugins/lessons-learned-codex/` | The Codex copy, which `agy plugin validate` also accepts for Antigravity: the same hooks and templates, with its own setup skill (and the same three files beside it), its own review skill and `hooks/hooks.json` |
 | `.claude-plugin/`, `.agents/plugins/` | The Claude Code and Codex marketplace files |
 | `docs/` | The animated emblem, badges, terminal hero (`hero-demo.svg`), four feature screens and architecture diagram, left out of release archives |
 | `dev/lessons.mjs` | This repo's own copy of the script, the same text as the templates |
