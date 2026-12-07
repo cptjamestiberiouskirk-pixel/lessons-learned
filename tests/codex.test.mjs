@@ -96,7 +96,8 @@ test('both review skills run the repo\'s script nowhere, hash it only to offer a
     assert.ok(hashAt > skill.indexOf('Then make the edits.'), 'the hash comes after the edits: nothing waits on it');
     assert.doesNotMatch(skill, /node dev\/lessons\.mjs/, 'no command runs the repo\'s script');
     assert.doesNotMatch(skill, /On that value|On any other value, or none/, 'no run depends on the hash');
-    assert.match(skill, /read only the file the `CLOSE` lead names after `read`/);
+    // Codex comment 4820331098: the read now also waits for the user's yes.
+    assert.match(skill, /Read it only with the user's yes, and only that file, with your tool for reading files: the script found it in the repo/);
   }
 });
 

@@ -583,6 +583,23 @@ test('the fingerprint command hashes a plain file, and prints no value for a fol
   for (const [name, skill] of reviews) assert.match(skill, /behind no link: the command compares the file's real path with this folder's real path plus `dev\/lessons\.mjs`, so a `dev` that is a link, or spelled in another letter case, gets that line too\. Tell the user that, and offer nothing\./, name);
 });
 
+// Codex review round 3 on PR 50, comment 4820331098: an `Enforced by` field
+// can name any file in the repo, `.env` too, and --review then printed a
+// CLOSE lead to read it. By the user's "Ask before reading", the review shows
+// the path and reads the file only with the user's yes.
+test('each review skill asks the user before it reads the file a CLOSE lead names', () => {
+  for (const [name, skill] of reviews) {
+    const close = skill.match(/^- \*\*CLOSE:\*\*.*$/m)?.[0] || '';
+    assert.ok(close, `${name}: no CLOSE step`);
+    assert.match(close, /^- \*\*CLOSE:\*\* first show the user the path the `CLOSE` lead names after `read`, and ask whether to read it/, name);
+    assert.match(close, /a secrets file such as `\.env` too/, name);
+    assert.match(close, /Read it only with the user's yes, and only that file/, name);
+    assert.match(close, /Without a yes, read nothing for it, and the lesson stays open\./, name);
+    assert.ok(close.indexOf('ask whether to read it') < close.indexOf('with your tool for reading files'), `${name}: the ask comes before the read`);
+  }
+  assert.match(read(REPO, 'SECURITY.md'), /The review reads a CLOSE lead's file only with your yes/);
+});
+
 // Second review of round 2, items 5 and 6: what the docs say of the check.
 test('SECURITY.md and the security screen describe the check as it runs', () => {
   const security = read(REPO, 'SECURITY.md');

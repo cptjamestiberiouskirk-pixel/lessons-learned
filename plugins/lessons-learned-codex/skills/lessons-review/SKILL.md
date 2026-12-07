@@ -61,7 +61,7 @@ Read the whole text of what each lead names: the lessons in `LESSONS.md`, by the
 
 - **PROMOTE together:** do the lessons give one rule? If so, draft one short step for it, as step 5 says, and name the section it goes in.
 - **PROMOTE into a step:** does the step already say the lesson's rule? If so, the lesson's Status becomes `promoted to PLAYBOOK "<section>"`.
-- **CLOSE:** read only the file the `CLOSE` lead names after `read`, with your tool for reading files: the script found it in the repo, a regular file with no link on the way. A lead that says "read nothing for it" gets no read: propose fixing the Enforced by field, and the lesson stays open. Close the lesson only if the file checks the whole rule, as step 6 says. A check of part of it keeps the lesson open.
+- **CLOSE:** first show the user the path the `CLOSE` lead names after `read`, and ask whether to read it: the field can name any file in the repo, a secrets file such as `.env` too. Read it only with the user's yes, and only that file, with your tool for reading files: the script found it in the repo, a regular file with no link on the way. Without a yes, read nothing for it, and the lesson stays open. A lead that says "read nothing for it" gets no read: propose fixing the Enforced by field, and the lesson stays open. Close the lesson only if the file checks the whole rule, as step 6 says. A check of part of it keeps the lesson open.
 - **EVIDENCE:** fix the path or the search text, or say what is gone.
 - **A pair:** do the two rules ask for opposite things in the same case? Name the case.
 - **A correction:** is it a rule for this project the user will want next time? Draft a lesson as step 4 says, with the user's own words.
