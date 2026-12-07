@@ -199,7 +199,7 @@ An update doesn't change the files in a repo you set up. To bring a repo up to d
 | `node dev/lessons.mjs --pairs` | Rules and steps on one topic that may pull in opposite directions, at most 40, strongest first |
 | `node dev/lessons.mjs --review` | Proposals, never a change: groups of open lessons that may share a rule, open lessons a step may already say, lessons whose Enforced by names a test or hook, and the `--stale` leads |
 | `node dev/lessons.mjs --corrections=<file>` | Turns the user typed in a Claude Code or Codex transcript that read as a correction and match no lesson or step. The file goes after `=`, in the same word |
-| `node dev/lessons.mjs --recent[=<count>]` | `--corrections` for this repo's newest sessions (3, or the count, at most 20). The script finds them in `~/.claude/projects` and `~/.codex/sessions` itself, newest by the time they were last written. It counts only turns that ran in this repo's folder or one inside it, and prints nothing of a Codex session's first line |
+| `node dev/lessons.mjs --recent[=<count>]` | `--corrections` for this repo's newest sessions (3, or the count, at most 20). The script finds them in `~/.claude/projects` and `~/.codex/sessions` itself, newest by the time they were last written. It counts only turns that ran in this repo's own folder, not one inside it, and prints nothing of a Codex session's first line |
 
 `--all` after `--lint` or `--doctor` also lists the findings silenced in place, and `--json` prints one JSON object for CI. `--dir <folder>` reads `LESSONS.md` and `PLAYBOOK.md` from another folder, to try the script on a sample log.
 

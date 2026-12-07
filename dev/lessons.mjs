@@ -116,7 +116,7 @@
 import {createHash} from 'node:crypto';
 import {closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync} from 'node:fs';
 import {homedir} from 'node:os';
-import {dirname, isAbsolute, join, resolve, sep} from 'node:path';
+import {dirname, isAbsolute, join, resolve} from 'node:path';
 import {StringDecoder} from 'node:string_decoder';
 import {fileURLToPath} from 'node:url';
 
@@ -1959,7 +1959,7 @@ function typedText(o) {
 // a transcript of many short turns holds no more in memory than one of few.
 //
 // `only` is --recent's: {kind, inside}, where inside(folder) says whether a
-// folder a record names is the repo's or one inside it. --corrections reads
+// folder a record names is the repo's own folder (not one inside it). --corrections reads
 // the file the user named and gives none, so it compares no folder. With it,
 // the file must show that its turns are this repo's, or {skipped: true} is
 // returned and nothing of it is printed:
@@ -2128,9 +2128,10 @@ export function recentReport(log, count = RECENT, home = homedir()) {
   }
   const fold = (p) => foldAscii(resolve(p));
   const roots = new Set(spelled.map(fold));
-  // Whether a folder a record names is the repo's, and whether it is that or
-  // one inside it: a root's name and a separator start the inner one's name
-  // (a root that ends in a separator, as `C:\` does, takes none).
+  // Whether a folder a record names is the repo's own folder: folded as
+  // below, it is one of the root's names. A folder inside the repo does not
+  // count (Codex comment 4820682663 on PR 50): it can be a link to another
+  // repo, and nothing is looked up on disk to tell.
   // Only a full path counts. On Windows that is a drive letter and a
   // separator: a path with no drive names a folder on the drive the script
   // runs on, and a network or device form (`\\server\share`, `\\?\C:\`) is
@@ -2139,15 +2140,10 @@ export function recentReport(log, count = RECENT, home = homedir()) {
   // A folder a record names is compared as it is written, and nothing is
   // looked up on disk for it (no real path, no stat): a record must not make
   // the script touch a folder. So a path through a link is not the path the
-  // link leads to, inside the repo too. On Windows and macOS only A to Z are
-  // compared in any case (foldAscii): a name that differs from the repo's in
-  // the case of another letter does not count, and its turn is left out.
-  const inside = (cwd) => {
-    if (!named(cwd)) return false;
-    const at = fold(cwd);
-    for (const root of roots) if (at === root || at.startsWith(root.endsWith(sep) ? root : root + sep)) return true;
-    return false;
-  };
+  // link leads to. On Windows and macOS only A to Z are compared in any case
+  // (foldAscii): a name that differs from the repo's in the case of another
+  // letter does not count, and its turn is left out.
+  const inside = (cwd) => named(cwd) && roots.has(fold(cwd));
   const timeOf = (path) => {
     try {
       const stat = lstatSync(path);

@@ -94,7 +94,7 @@ Last, say whether the repo's own script is this plugin's version. This command h
 node -e "const c=require('crypto'),f=require('fs'),r=f.realpathSync.native,p='dev/lessons.mjs',s=f.lstatSync(p);console.log(s.isFile()&&s.nlink===1&&s.size<=1048576&&r(p)===require('path').join(r('.'),p)?c.createHash('sha256').update(f.readFileSync(p,'utf8').replace(/\r\n/g,'\n')).digest('hex'):'not a regular file')"
 ```
 
-This plugin's version prints `64e339fb564fe493f37a81ed45d7430b9d049ac75d4cc13d0db39f2a2ab16817`. On any other value, tell the user, and offer this plugin's setup skill, which can update the script. It prints `not a regular file`, and no value, unless it is a plain file with one name, at most 1 MiB, behind no link: the command compares the file's real path with this folder's real path plus `dev/lessons.mjs`, so a `dev` that is a link, or spelled in another letter case, gets that line too. Tell the user that, and offer nothing.
+This plugin's version prints `5dad9a7f0e5c2814339ada4ad10d913d809091f964e0197f724f5e813e63df20`. On any other value, tell the user, and offer this plugin's setup skill, which can update the script. It prints `not a regular file`, and no value, unless it is a plain file with one name, at most 1 MiB, behind no link: the command compares the file's real path with this folder's real path plus `dev/lessons.mjs`, so a `dev` that is a link, or spelled in another letter case, gets that line too. Tell the user that, and offer nothing.
 
 ## A full review
 

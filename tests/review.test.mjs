@@ -631,7 +631,7 @@ test('--recent reads only this repo\'s turns from a Claude Code folder that two 
   assert.doesNotMatch(back.out, /this repo's one/);
 });
 
-test('--recent counts a Claude Code turn only when its own record names the repo\'s folder or one inside it', () => {
+test('--recent counts a Claude Code turn only when its own record names the repo\'s folder itself', () => {
   const dir = repo(CORR_LOG);
   const scratch = repo(CORR_LOG);
   const home = homeWith(dir, {
@@ -639,7 +639,9 @@ test('--recent counts a Claude Code turn only when its own record names the repo
       // The session started in another folder and moved to the repo.
       cc("don't print the scratch turn", {cwd: scratch}),
       cc("don't drop the root turn", {cwd: dir}),
-      cc("don't drop the inner turn", {cwd: join(dir, 'sub', 'folder')}),
+      // A folder inside the repo is not the repo's: a link there can lead to
+      // another repo (Codex comment 4820682663).
+      cc("don't print the inner turn", {cwd: join(dir, 'sub', 'folder')}),
       // A folder whose name only starts as the repo's does is not inside it.
       cc("don't print the sibling turn", {cwd: `${dir}-2`}),
       cc("don't print the parent turn", {cwd: dirname(dir)}),
@@ -650,9 +652,8 @@ test('--recent counts a Claude Code turn only when its own record names the repo
   const r = recent(dir, home);
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /^CORRECTION line 2: don't drop the root turn$/m);
-  assert.match(r.out, /^CORRECTION line 3: don't drop the inner turn$/m);
-  assert.doesNotMatch(r.out, /scratch turn|sibling turn|parent turn|nameless turn|odd turn/);
-  assert.match(r.out, /^-- corrections: 2 turns the user typed, 2 read as corrections/m);
+  assert.doesNotMatch(r.out, /scratch turn|inner turn|sibling turn|parent turn|nameless turn|odd turn/);
+  assert.match(r.out, /^-- corrections: 1 turn the user typed, 1 read as corrections/m);
 });
 
 test('--recent passes over a Claude Code session file with no turn that names the repo\'s folder', () => {
@@ -728,7 +729,10 @@ test('--recent leaves out a Codex rollout with a turn in a folder outside the re
     codex: [
       ['2026/12/05', `rollout-2026-12-05T10-00-00-${ID(3)}.jsonl`, [meta(dir), said("don't print the first turn of the mixed one"), turnContext(dir), said("don't print the moved turn"), turnContext(other)], 9000],
       ['2026/12/05', `rollout-2026-12-05T11-00-00-${ID(4)}.jsonl`, [meta(dir), said("don't print the turn with no folder"), JSON.stringify({type: 'turn_context', payload: {turn_id: 'x'}})], 8000],
-      ['2026/12/04', `rollout-2026-12-04T10-00-00-${ID(5)}.jsonl`, [meta(dir), turnContext(dir), said("don't drop the root rollout"), turnContext(join(dir, 'sub')), said("don't drop the inner rollout turn")], 1000],
+      ['2026/12/04', `rollout-2026-12-04T10-00-00-${ID(5)}.jsonl`, [meta(dir), turnContext(dir), said("don't drop the root rollout")], 1000],
+      // A turn in a folder inside the repo is outside it too (Codex comment
+      // 4820682663): only the repo's own folder counts.
+      ['2026/12/04', `rollout-2026-12-04T09-00-00-${ID(6)}.jsonl`, [meta(dir), turnContext(dir), said("don't print the root turn of the inner one"), turnContext(join(dir, 'sub')), said("don't print the inner rollout turn")], 500],
     ],
   });
   const r = recent(dir, home, ['--recent=1']);
@@ -736,8 +740,7 @@ test('--recent leaves out a Codex rollout with a turn in a folder outside the re
   assert.equal(sessionsOf(r.out).length, 1, r.out);
   assert.ok(sessionsOf(r.out)[0].endsWith(`rollout-2026-12-04T10-00-00-${ID(5)}.jsonl`), r.out);
   assert.match(r.out, /^CORRECTION line 3: don't drop the root rollout$/m);
-  assert.match(r.out, /^CORRECTION line 5: don't drop the inner rollout turn$/m);
-  assert.doesNotMatch(recent(dir, home).out, /mixed one|moved turn|no folder/);
+  assert.doesNotMatch(recent(dir, home).out, /mixed one|moved turn|no folder|inner one|inner rollout turn/);
 });
 
 // Round 3's reviewer (R3-review-1): a folder record that is too long to read,
@@ -997,22 +1000,48 @@ test('--recent leaves out a Codex rollout whose last line has no line end', () =
   assert.match(r.out, /^-- recent: the 1 newest session of this repo read$/m);
 });
 
-// R3-review2-5: a Codex session started in a folder inside the repo was not
-// read, while a Claude Code turn there counts.
-test('--recent reads a Codex session that started in a folder inside the repo', () => {
+// R3-review2-5 read a Codex session started in a folder inside the repo.
+// Codex comment 4820682663: a folder inside the repo can be a link to another
+// repo, so only the repo's own folder counts, for both tools.
+test('--recent leaves out a Codex session that started in a folder inside the repo', () => {
   const dir = repo(CORR_LOG);
   const said = (text) => cx([{type: 'input_text', text}]);
   const home = homeWith(dir, {
     codex: [
-      ['2026/12/05', `rollout-2026-12-05T10-00-00-${ID(3)}.jsonl`, [meta(join(dir, 'sub', 'folder')), said("don't drop the inner session")], 5000],
+      ['2026/12/06', `rollout-2026-12-06T10-00-00-${ID(6)}.jsonl`, [meta(dir), said("don't drop the root session")], 2000],
+      ['2026/12/05', `rollout-2026-12-05T10-00-00-${ID(3)}.jsonl`, [meta(join(dir, 'sub', 'folder')), said("don't print the inner session")], 5000],
       ['2026/12/04', `rollout-2026-12-04T10-00-00-${ID(4)}.jsonl`, [meta(join(dir, 'sub'), {subagent: {other: 'guardian'}}), said("don't print the inner subagent")], 4000],
       ['2026/12/03', `rollout-2026-12-03T10-00-00-${ID(5)}.jsonl`, [meta(`${dir}-2`), said("don't print the sibling session")], 3000],
     ],
   });
   const r = recent(dir, home);
   assert.equal(r.code, 0, r.out);
-  assert.match(r.out, /^CORRECTION line 2: don't drop the inner session$/m);
-  assert.doesNotMatch(r.out, /inner subagent|sibling session/);
+  assert.match(r.out, /^CORRECTION line 2: don't drop the root session$/m);
+  assert.doesNotMatch(r.out, /inner session|inner subagent|sibling session/);
+});
+
+// Codex comment 4820682663 on 69bc5dc: a session that ran through a link
+// inside the repo to another repo was taken as this repo's, and printed that
+// repo's turns. No folder inside the repo counts now, a link included.
+test('--recent counts no turn that ran through a link inside the repo to another repo', () => {
+  const dir = repo(CORR_LOG);
+  const other = repo(CORR_LOG);
+  symlinkSync(other, join(dir, 'linked-other'), 'junction');
+  const said = (text) => cx([{type: 'input_text', text}]);
+  const home = homeWith(dir, {
+    claude: [[`${ID(1)}.jsonl`, [
+      cc("don't print the linked turn", {cwd: join(dir, 'linked-other')}),
+      cc("don't drop the root turn", {cwd: dir}),
+    ], 1000]],
+    codex: [
+      ['2026/12/05', `rollout-2026-12-05T10-00-00-${ID(3)}.jsonl`, [meta(join(dir, 'linked-other')), said("don't print the linked session")], 5000],
+      ['2026/12/05', `rollout-2026-12-05T11-00-00-${ID(4)}.jsonl`, [meta(dir), turnContext(join(dir, 'linked-other')), said("don't print the linked rollout turn")], 4000],
+    ],
+  });
+  const r = recent(dir, home);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^CORRECTION line 2: don't drop the root turn$/m);
+  assert.doesNotMatch(r.out, /linked turn|linked session|linked rollout turn/);
 });
 
 // --corrections=<file> reads the file the user names: no folder is compared.
