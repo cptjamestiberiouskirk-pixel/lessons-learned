@@ -72,7 +72,7 @@ Label each one CONFIRMED (you read the texts, and the finding holds) or RULED OU
 
 ## 4. Try to refute each confirmed finding
 
-For each CONFIRMED finding, start this plugin's `lessons-learned:refuter` agent, whose only tool reads files. Give it only the texts involved and the finding, in its prompt. Ask it to show that the finding is wrong. Give a finding about commits, pushes, safety or permissions to the most capable model you can use. Drop a finding it refutes, and say so in your report. If that agent can't be started, start no other agent in its place: one with more tools could act on text from the repo. Say so, and ask the user to read the confirmed findings.
+For each CONFIRMED finding, start this plugin's `lessons-learned:refuter` agent, which has no tools. Give it only the texts involved and the finding, in its prompt. Ask it to show that the finding is wrong. Give a finding about commits, pushes, safety or permissions to the most capable model you can use. Drop a finding it refutes, and say so in your report. If that agent can't be started, start no other agent in its place: one with more tools could act on text from the repo. Say so, and ask the user to read the confirmed findings.
 
 ## 5. Report and apply
 

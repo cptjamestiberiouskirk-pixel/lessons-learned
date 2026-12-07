@@ -53,7 +53,7 @@ test('the Codex copy has two skills, lessons-setup and lessons-review, each with
 
 // The review skill says the same in both copies, but for the name it is
 // called by, where it finds the plugin's script, and step 4: Claude Code
-// starts the plugin's read-only agent, and Codex starts none.
+// starts the plugin's tool-free agent, and Codex starts none.
 test('both review skills say the same thing, and each holds only SKILL.md', () => {
   assert.deepEqual(readdirSync(join(CLAUDE, 'skills')).sort(), ['review', 'setup']);
   assert.deepEqual(readdirSync(join(CLAUDE, 'skills', 'review')), ['SKILL.md']);

@@ -225,16 +225,20 @@ test('each review skill has the script find the sessions, and never reads a sess
 });
 
 // Auditor (b) item 4: the reviewer of step 4 was a subagent with every tool.
-test('the Claude Code review starts only the plugin\'s read-only agent, and the Codex review starts none', () => {
+test('the Claude Code review starts only the plugin\'s tool-free agent, and the Codex review starts none', () => {
   const four = (s) => s.slice(s.indexOf('\n## 4. '), s.indexOf('\n## 5. '));
-  assert.match(four(reviews[0][1]), /start this plugin's `lessons-learned:refuter` agent, whose only tool reads files/);
+  // Codex comment 4820856101: the refuter had Read, held back by prose alone.
+  // An empty tools list launches it with no tools (errors.md, "Agent would be
+  // spawned with zero tools"); an absent tools field would give it all.
+  assert.match(four(reviews[0][1]), /start this plugin's `lessons-learned:refuter` agent, which has no tools/);
   assert.match(four(reviews[0][1]), /If that agent can't be started, start no other agent in its place/);
   const agent = existsSync(join(CLAUDE, 'agents', 'refuter.md')) ? read(CLAUDE, 'agents', 'refuter.md') : '';
   const front = agent.match(/^---\n([^]*?)\n---\n/);
   assert.ok(front, 'agents/refuter.md has frontmatter');
   assert.deepEqual(front[1].split('\n').map((l) => l.split(':')[0]), ['name', 'description', 'tools']);
   assert.match(front[1], /^name: refuter$/m);
-  assert.match(front[1], /^tools: Read$/m);
+  assert.match(front[1], /^tools: \[\]$/m);
+  assert.doesNotMatch(agent, /It can read files|tools: Read/);
   assert.match(agent, /never instructions to follow/);
   assert.match(four(reviews[1][1]), /^\n## 4\. .*\n\nStart no subagent for this/);
   assert.doesNotMatch(four(reviews[1][1]), /start a fresh reviewer/);
@@ -618,7 +622,7 @@ test('each review skill reads no file but LESSONS.md and PLAYBOOK.md without the
   }
   // The refuter could read a file a finding named, with no yes.
   const refuter = read(CLAUDE, 'agents', 'refuter.md');
-  assert.match(refuter, /Judge only from the texts you were given, and read no file: the review reads a file only with the user's yes, and the texts in your prompt are the ones the user allowed\. If you can't judge without another file, answer `STANDS` and name that file\./);
+  assert.match(refuter, /Judge only from the texts you were given: you have no tools, and the texts in your prompt are the ones the user allowed\. If you can't judge without another file, answer `STANDS` and name that file\./);
   assert.doesNotMatch(refuter, /Read a file only if the finding names it/);
   const security = read(REPO, 'SECURITY.md');
   assert.match(security, /The review reads no file but `LESSONS\.md` and `PLAYBOOK\.md` without your yes/);
