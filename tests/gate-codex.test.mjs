@@ -11,7 +11,7 @@ import {spawnSync} from './child.mjs';
 import {createHash, randomUUID} from 'node:crypto';
 import {mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {dirname, join, resolve} from 'node:path';
+import {dirname, join, resolve, sep} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -429,6 +429,38 @@ test('codex: a gate out of time denies the call', () => {
   assert.equal(patch(root, ready).deny, false, 'an edit in time');
   assert.equal(patch(root, ready, {env: late}).reason, REASON_LATE, 'an edit out of time');
   assert.equal(command(root, 'ls -la', () => {}, {env: late}).deny, false, 'no git: not read');
+});
+
+// PR 50, Codex round 2: the skills make the gate's lookup with the plugin's
+// own templates/lessons.mjs and --dir at the repo, never the repo's script.
+// Codex starts the hook from a `node -e` that imports it, so the hook has no
+// path it was started with: only the template's real path counts.
+test('codex: a lookup with the plugin\'s own template and --dir at the repo counts, run as Codex starts the hook too', () => {
+  const root = makeRepo();
+  const own = join(PLUGIN, 'templates', 'lessons.mjs').split(sep).join('/');
+  const look = `node "${own}" --dir . deploy`;
+  assert.equal(patch(root, (r) => r.say(LINE).ran(look)).deny, false, 'the line and the lookup');
+  assert.equal(patch(root, (r) => r.ran(look).ran(`node "${own}" --dir . --checked none`)).deny, false, 'the lookup and a record');
+  for (const [why, cmd] of [['no --dir', `node "${own}" deploy`], ['--dir elsewhere', `node "${own}" --dir .. deploy`], ['a copy in the repo', 'node templates/lessons.mjs --dir . deploy']]) {
+    assert.equal(patch(root, (r) => r.say(LINE).ran(cmd)).reason, REASON_LOOKUP, why);
+  }
+  // As hooks.json starts it: imported, from PLUGIN_ROOT.
+  const hooks = JSON.parse(readFileSync(join(PLUGIN, 'hooks/hooks.json'), 'utf8'));
+  const start = hooks.hooks.PreToolUse[0].hooks[0].command;
+  const input = (build) => {
+    const r = new Rollout(root).prompt();
+    build(r);
+    const p = patchOf(join(root, 'src.txt'));
+    r.calling(`text(await tools.apply_patch(${JSON.stringify(p)}))`);
+    return JSON.stringify(payload(r, r.write(), 'apply_patch', p));
+  };
+  for (const [name, how] of LAUNCHERS) {
+    const yes = launch(how, start, {PLUGIN_ROOT: PLUGIN}, input((r) => r.say(LINE).ran(look)), root);
+    assert.equal(yes.status, 0, `${name}: ${yes.stderr}`);
+    assert.equal(yes.stdout.trim(), '', `${name}: the line and the lookup with the template pass`);
+    const no = launch(how, start, {PLUGIN_ROOT: PLUGIN}, input((r) => r.say(LINE).ran(`node "${own}" deploy`)), root);
+    assert.equal(onlyJson(no, `${name}: no --dir`), REASON_LOOKUP);
+  }
 });
 
 test('codex: hooks.json matches Bash and apply_patch, and its command runs the hook from PLUGIN_ROOT in each shell Codex may use', () => {

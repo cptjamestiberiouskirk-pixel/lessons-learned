@@ -6,12 +6,14 @@ Once a repo is set up, the plugin isn't needed to follow the check: the files ar
 
 ## What setup adds to a repo
 
-Its one skill, `lessons-setup`, adds:
+The `lessons-setup` skill adds:
 
 - **`LESSONS.md`:** a dated log of what went wrong, why, and the rule going forward, with evidence.
 - **`PLAYBOOK.md`:** checklists. "The lessons check" comes first, then "Checking your work", a check of your work before a change is called done and when review rounds stop, then the steps built from the log.
 - **`dev/lessons.mjs`:** a small script that finds lessons by topic, records the lessons checked, checks the log's format, lists lessons whose evidence may be stale and, with `--lint`, finds rules a session may not be able to follow. It reads and never writes.
 - **One line in `AGENTS.md`** that points each chat at the check. Cursor, Windsurf, OpenCode and GitHub Copilot read `AGENTS.md` too, and setup offers the line in `GEMINI.md` for Gemini CLI.
+
+The plugin's second skill, `lessons-review`, runs only when you ask for a review of the lessons. It runs the plugin's own copy of the script on the repo, not the repo's `dev/lessons.mjs`, after a check that finds Node outside the repo: `--review` (groups of open lessons that may share a rule, lessons a step may already say, lessons whose `Enforced by` field names a test or hook, stale evidence) and, only with your yes, `--recent`, which finds this repo's newest sessions itself (turns you typed that read as a correction and match no lesson). It judges each lead, starts no subagent, and changes nothing until you approve.
 
 ## Install
 
@@ -83,7 +85,7 @@ For each section the lookup names, it runs `node dev/lessons.mjs --section <numb
 
 Once trusted, the gate runs before each `apply_patch` call and each shell command. In a repo whose `PLAYBOOK.md` has `## The lessons check`, it denies an `apply_patch` edit, and a shell command that runs `git commit` or `git push`, until Codex has done the check in this turn, after its last commit or push to that repo.
 
-- **In the session's own repo,** where `dev/lessons.mjs` is this release's or an earlier release's (0.2.0 to 0.7.0), it needs a lookup with that script, then either a record made with it (`node dev/lessons.mjs --checked section <number> lesson <number>`, or `--checked none`) or a visible `Lessons checked:` line.
+- **In the session's own repo,** where `dev/lessons.mjs` is this release's or an earlier release's (0.2.0 to 0.7.0), it needs a lookup with that script, then either a record made with it (`node dev/lessons.mjs --checked section <number> lesson <number>`, or `--checked none`) or a visible `Lessons checked:` line. A lookup or record made with the plugin's own `templates/lessons.mjs`, named by its real path with one `--dir` at that repo's top folder, counts too: the two skills use that, so they never run the repo's script.
 - **Elsewhere,** it needs the visible line.
 
 In Codex, the own repo of a shell command is the one the command runs in, which is not always the one the session started in. Codex gives the hook the folder the command runs in as its `cwd`, so a command run with another `workdir` is judged by the repo of that folder.
