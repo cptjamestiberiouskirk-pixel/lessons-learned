@@ -5,7 +5,7 @@ import {test, after} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from './child.mjs';
 import {createHash} from 'node:crypto';
-import {linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync} from 'node:fs';
+import {linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -866,6 +866,10 @@ test('--recent counts no turn whose folder reaches the repo through a link, on W
   const dir = join(base, 'way', name);
   // A junction of another name to the repo.
   symlinkSync(join(base, 'real', name), join(base, 'other'), 'junction');
+  // The repo's real path as the file system names it: on a runner whose temp
+  // folder is spelled with an 8.3 short name (RUNNER~1), join() keeps that
+  // short name, while the script takes the root's real, long path.
+  const real = realpathSync.native(join(base, 'real', name));
   const home = homeWith(dir, {
     claude: [[`${ID(1)}.jsonl`, [
       cc("don't print the junction turn", {cwd: join(base, 'other')}),
@@ -873,9 +877,9 @@ test('--recent counts no turn whose folder reaches the repo through a link, on W
       // the repo's real folder for it, but through the junction.
       cc("don't print the turn through the way", {cwd: join(base, 'way', name.toUpperCase())}),
       cc("don't drop the plain turn", {cwd: dir}),
-      cc("don't print the real upper turn", {cwd: join(base, 'real', name.toUpperCase())}),
+      cc("don't print the real upper turn", {cwd: join(dirname(real), name.toUpperCase())}),
       // The repo's real path, as written, is the repo's too.
-      cc("don't drop the real path turn", {cwd: join(base, 'real', name)}),
+      cc("don't drop the real path turn", {cwd: real}),
     ], 1000]],
   });
   const r = recent(dir, home);
