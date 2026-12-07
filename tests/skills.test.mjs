@@ -597,7 +597,33 @@ test('each review skill asks the user before it reads the file a CLOSE lead name
     assert.match(close, /Without a yes, read nothing for it, and the lesson stays open\./, name);
     assert.ok(close.indexOf('ask whether to read it') < close.indexOf('with your tool for reading files'), `${name}: the ask comes before the read`);
   }
-  assert.match(read(REPO, 'SECURITY.md'), /The review reads a CLOSE lead's file only with your yes/);
+  assert.match(read(REPO, 'SECURITY.md'), /So the review reads a CLOSE lead's file only with your yes/);
+});
+
+// Codex comment 4820510059 on 3913f16: `Rule files: .env` passed --check, and
+// a full review read every rule file with no yes; a pair can name a rule
+// file's line too. By the user's "Fix whole class", one rule covers every file
+// the review reads besides LESSONS.md and PLAYBOOK.md, and each route says so.
+test('each review skill reads no file but LESSONS.md and PLAYBOOK.md without the user\'s yes, by every route', () => {
+  const rule = 'Of the repo\'s files, read only `LESSONS.md` and `PLAYBOOK.md` without asking. Read any other file, by any route (the file a `CLOSE` lead names, a rule file a pair names, the rule files of a full review), only after you showed the user its path and the user said yes to that path: `LESSONS.md` can name any file in the repo, a secrets file such as `.env` too. You may list several paths in one question; read only those the user says yes to. Without a yes, read nothing of that file, and tell the user what was left unread.';
+  for (const [name, skill] of reviews) {
+    const at = skill.indexOf('\n' + rule + '\n');
+    assert.ok(at > 0, `${name}: the rule`);
+    assert.ok(at < skill.indexOf('\n## 1. '), `${name}: the rule comes before step 1`);
+    const pair = skill.match(/^- \*\*A pair:\*\*.*$/m)?.[0] || '';
+    assert.match(pair, /If one of the two lines is in a file other than `LESSONS\.md` or `PLAYBOOK\.md`, show the user that path and ask before you read it, as "The script" says\. Without a yes, judge nothing of that pair, and say so\./, name);
+    const full = skill.slice(skill.indexOf('\n## A full review'));
+    assert.match(full, /Then show the user the rule files in the `ruleFiles` list of `node "<script>" --dir \. --lint --json`, the ones the script read without a problem, and read only those the user says yes to\./, name);
+    assert.doesNotMatch(full, /and only the rule files in the `ruleFiles` list/, `${name}: the full review still reads every rule file`);
+  }
+  // The refuter could read a file a finding named, with no yes.
+  const refuter = read(CLAUDE, 'agents', 'refuter.md');
+  assert.match(refuter, /Judge only from the texts you were given, and read no file: the review reads a file only with the user's yes, and the texts in your prompt are the ones the user allowed\. If you can't judge without another file, answer `STANDS` and name that file\./);
+  assert.doesNotMatch(refuter, /Read a file only if the finding names it/);
+  const security = read(REPO, 'SECURITY.md');
+  assert.match(security, /The review reads no file but `LESSONS\.md` and `PLAYBOOK\.md` without your yes/);
+  assert.match(security, /`--pairs` prints the words a rule file shares with a rule/);
+  assert.match(security, /The lint hook quotes a rule file's lines after an edit to that file/);
 });
 
 // Second review of round 2, items 5 and 6: what the docs say of the check.
