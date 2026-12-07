@@ -31,7 +31,7 @@ To tell whether a repo's `dev/lessons.mjs` is this plugin's version, run this fr
 node -e "const c=require('crypto'),f=require('fs'),r=f.realpathSync.native,p='dev/lessons.mjs',s=f.lstatSync(p);console.log(s.isFile()&&s.nlink===1&&s.size<=1048576&&r(p)===require('path').join(r('.'),p)?c.createHash('sha256').update(f.readFileSync(p,'utf8').replace(/\r\n/g,'\n')).digest('hex'):'not a regular file')"
 ```
 
-This plugin's version prints `0fa86387ef3dfe0bcde11392a3eccac7714c32d798f268a13e1c7480ac0ef429`. For a script kept in another folder, change the path in the command. It prints `not a regular file`, and no value, unless it is a plain file with one name, at most 1 MiB, behind no link: report that as **present, other version (not run)**.
+This plugin's version prints `64e339fb564fe493f37a81ed45d7430b9d049ac75d4cc13d0db39f2a2ab16817`. For a script kept in another folder, change the path in the command. It prints `not a regular file`, and no value, unless it is a plain file with one name, at most 1 MiB, behind no link: report that as **present, other version (not run)**.
 
 Earlier releases print other values. `releases.md` lists them, with what changed since each: read it when the command prints a value other than this plugin's.
 

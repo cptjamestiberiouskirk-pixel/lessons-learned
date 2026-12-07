@@ -116,7 +116,7 @@
 import {createHash} from 'node:crypto';
 import {closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync} from 'node:fs';
 import {homedir} from 'node:os';
-import {dirname, join, resolve} from 'node:path';
+import {dirname, isAbsolute, join, resolve, sep} from 'node:path';
 import {StringDecoder} from 'node:string_decoder';
 import {fileURLToPath} from 'node:url';
 
@@ -1825,8 +1825,15 @@ const WRAPPED = /^\s*<[A-Za-z][\w-]{0,80}[\s/>]/;
 // session still in use adds to its transcript as it is read: only the bytes it
 // had when it was opened are read, and a last line cut there doesn't parse, so
 // it is left out. `chunk` is there for the tests, which read a small file in
-// small chunks to reach the joins between them.
-export function readTranscript(path, onRecord, chunk = CHUNK) {
+// small chunks to reach the joins between them. A line that holds one of the
+// texts in `also` (each at most MAX_MARK characters) goes to onRecord too:
+// --recent names the records that hold a rollout's folders this way. Such a
+// line is not passed over in silence when it has more than MAX_RECORD
+// characters: onRecord(line, null) says that it was there and was not read.
+// With `also`, a last line with no line end is reported the same way,
+// whatever it holds: it is a record still being written.
+const MAX_MARK = 64;
+export function readTranscript(path, onRecord, chunk = CHUNK, also = []) {
   let stat;
   try {
     stat = lstatSync(path, {bigint: true});
@@ -1852,8 +1859,25 @@ export function readTranscript(path, onRecord, chunk = CHUNK) {
     let line = 1;
     let carry = '';
     let skipping = false; // in a line longer than MAX_RECORD
+    const marked = (text) => also.some((mark) => text.includes(mark));
+    // Of a line that is skipped, only whether a text of `also` is in it is
+    // kept: `seen`, and the last characters read, where one may be cut.
+    let seen = false;
+    let tail = '';
+    const pass = (piece) => {
+      if (!also.length) return;
+      if (marked(tail + piece)) seen = true;
+      tail = (tail + piece).slice(-MAX_MARK);
+    };
+    const passed = () => {
+      if (seen) onRecord(line, null);
+      seen = false;
+      tail = '';
+    };
     const take = (text) => {
-      if (text.length <= MAX_RECORD && text.includes('"user"')) onRecord(line, text);
+      if (text.length > MAX_RECORD) {
+        if (marked(text)) onRecord(line, null);
+      } else if (text.includes('"user"') || marked(text)) onRecord(line, text);
     };
     while (left > 0) {
       const got = readSync(fd, buf, 0, Math.min(buf.length, left), null);
@@ -1863,6 +1887,10 @@ export function readTranscript(path, onRecord, chunk = CHUNK) {
       let start = 0;
       for (let nl = text.indexOf('\n'); nl >= 0; nl = text.indexOf('\n', start)) {
         if (!skipping) take(carry + text.slice(start, nl));
+        else {
+          pass(text.slice(start, nl));
+          passed();
+        }
         carry = '';
         skipping = false;
         line++;
@@ -1871,12 +1899,18 @@ export function readTranscript(path, onRecord, chunk = CHUNK) {
       if (!skipping) {
         carry += text.slice(start);
         if (carry.length > MAX_RECORD) {
+          pass(carry);
           carry = '';
           skipping = true;
         }
-      }
+      } else pass(text.slice(start));
     }
-    if (!skipping) take(carry + decoder.end());
+    // What is left has no line end. With `also`, the caller must know of each
+    // record that can hold a folder, and a record cut before its type says
+    // nothing of what it is: it is reported as not read.
+    const last = skipping ? '' : carry + decoder.end();
+    if (also.length && (skipping || last !== '')) onRecord(line, null);
+    else if (!skipping) take(last);
     return {};
   } catch {
     return {error: `lessons: cannot read ${path}`};
@@ -1885,16 +1919,19 @@ export function readTranscript(path, onRecord, chunk = CHUNK) {
   }
 }
 
+// One transcript record as an object, or null when the line is no JSON object.
+function recordOf(raw) {
+  try {
+    const o = JSON.parse(raw);
+    return o && typeof o === 'object' ? o : null;
+  } catch {
+    return null;
+  }
+}
+
 // The text of a turn the user typed, from one transcript record that names a
 // user, or '' when the record is anything else.
-function typedText(raw) {
-  let o;
-  try {
-    o = JSON.parse(raw);
-  } catch {
-    return '';
-  }
-  if (!o || typeof o !== 'object') return '';
+function typedText(o) {
   let parts = null;
   if (o.type === 'user') {
     if (o.isMeta || o.isCompactSummary || o.isSidechain || 'toolUseResult' in o) return '';
@@ -1920,12 +1957,50 @@ function typedText(raw) {
 // read, and only the first MAX_TURNS that read as corrections are kept, each
 // as its printed form and the topic of its first MAX_LINT_LINE characters, so
 // a transcript of many short turns holds no more in memory than one of few.
-export function correctionsReport(log, path, chunk = CHUNK) {
+//
+// `only` is --recent's: {kind, inside}, where inside(folder) says whether a
+// folder a record names is the repo's or one inside it. --corrections reads
+// the file the user named and gives none, so it compares no folder. With it,
+// the file must show that its turns are this repo's, or {skipped: true} is
+// returned and nothing of it is printed:
+// - 'Claude Code': each record holds the folder its turn ran in (`cwd`). Only
+//   a record of type "user" whose own folder is inside counts, as a turn and
+//   as a sign that the session is this repo's. A record with no folder, or
+//   in a rollout's form, counts as neither.
+// - 'Codex': a user message holds no folder. A turn's folder is in a
+//   turn_context record, which can come before or after the message, so no
+//   turn can be tied to one. The whole rollout is skipped when a turn_context
+//   or session_meta record names no folder or one that is not inside, when
+//   a line that holds one of those two names is too long to read or doesn't
+//   parse, and when the last line has no line end.
+const FOLDER_RECORDS = ['"turn_context"', '"session_meta"'];
+export function correctionsReport(log, path, chunk = CHUNK, only = null) {
   let typed = 0;
   let cued = 0;
+  const codex = only !== null && only.kind === 'Codex';
+  let own = only ? codex : true;
+  let foreign = false;
   const compared = [];
   const read = readTranscript(path, (line, raw) => {
-    const text = typedText(raw);
+    const o = raw === null ? null : recordOf(raw);
+    if (!o) {
+      // A folder record too long to read, or one that doesn't parse (the
+      // last line of a session being written can be cut): its folder is not
+      // known, and its turn's message can be on an earlier line.
+      if (codex && (raw === null || FOLDER_RECORDS.some((mark) => raw.includes(mark)))) foreign = true;
+      return;
+    }
+    if (codex) {
+      if (o.type === 'turn_context' || o.type === 'session_meta') {
+        if (!only.inside(o.payload && typeof o.payload === 'object' ? o.payload.cwd : undefined)) foreign = true;
+        return;
+      }
+      if (o.type !== 'response_item') return;
+    } else if (only) {
+      if (o.type !== 'user' || !only.inside(o.cwd)) return;
+      own = true;
+    }
+    const text = typedText(o);
     if (!text) return;
     typed++;
     const head = text.slice(0, MAX_LINT_LINE);
@@ -1935,8 +2010,9 @@ export function correctionsReport(log, path, chunk = CHUNK) {
     // A private key's whole block is left out, not only its first line.
     const printed = show(unkeyed(text.replace(PEM_BLOCK, '<not printed: shaped like a key>').replace(/\s+/g, ' ')), MAX_TURN_SHOWN);
     compared.push({line, printed, topic: topicOf(head)});
-  }, chunk);
+  }, chunk, codex ? FOLDER_RECORDS : []);
   if (read.error) return {error: read.error};
+  if (!own || foreign) return {skipped: true};
   const items = [
     ...log.entries.slice(0, MAX_ITEMS).map((e) => topicOf(`${e.title}. ${e.fields['What went wrong'] || ''} ${e.fields['Rule going forward'] || ''}`)),
     ...playbookSteps(log).slice(0, MAX_ITEMS).map((s) => topicOf(s.text)),
@@ -1960,20 +2036,35 @@ export function correctionsReport(log, path, chunk = CHUNK) {
 // session is a subagent's, and prints nothing of the line.
 // - Claude Code: `~/.claude/projects/<folder>/<id>.jsonl`, where <folder> is
 //   the repo's path with each character that is not a letter or a digit made
-//   a "-", and <id> is a UUID. Newest by the time it was last written.
+//   a "-", and <id> is a UUID. Two repos can share that folder (`a-b` and
+//   `a_b`), so the folder's name proves nothing: a turn counts only when its
+//   own record's `cwd` is the repo's folder or one inside it, and a file with
+//   no such record is passed over (correctionsReport, `only`).
 // - Codex: `~/.codex/sessions/<year>/<month>/<day>/rollout-<time>-<id>.jsonl`
-//   whose first line names this repo as its `cwd` and no subagent as its
-//   `source`. Newest by its folder and name, which hold its start time.
+//   whose first line names the repo's folder or one inside it as its `cwd`
+//   and no subagent as its `source`, and none of whose turns ran in a folder
+//   outside the repo.
+// A folder a record names counts only as a full path: a relative one would
+// be resolved against the folder the script runs in. It is compared as it
+// is written, with A to Z in any case on Windows and macOS, and is never
+// looked up on disk.
+// One time ranks the files of both tools, for which are looked at and for
+// the order they print in: the time a file was last written. A name holds a
+// rollout's start time, and a session resumed later is written to again.
+// The files are then checked newest first, until the count is reached.
+// So each run reads the time of every rollout, up to MAX_TIMES, where a
+// walk by name could stop at the count: that is the cost of one rule.
 // Only a folder that is no link is listed, and a file is read as
-// --corrections reads one. Each tool has its own limit, and the last line
-// says which one stopped the search: in the Claude Code folder the time of
-// no more than MAX_TIMES session files is read, and past that a newer one
-// may be among the rest; of Codex no more than MAX_LOOKS rollouts have their
-// first line read, newest first, so past that only older ones are left out.
+// --corrections reads one. Each tool has its own limits, and the last line
+// says which one stopped the search: the time of no more than MAX_TIMES
+// files is read (in the Claude Code folder a newer one may be among the
+// rest; of Codex the rollouts with the latest names are the ones read), and
+// no more than MAX_LOOKS files are opened to check whose they are, newest
+// first, so past that only older ones are left out.
 const RECENT = 3; // sessions read when no count is given
 const MAX_RECENT = 20; // the most a count can ask for
-const MAX_TIMES = 20000; // Claude Code session files whose time is read
-const MAX_LOOKS = 2000; // Codex rollouts whose first line is read
+const MAX_TIMES = 20000; // files of each tool whose time is read
+const MAX_LOOKS = 2000; // files of each tool opened to check whose they are
 const MAX_META = 1024 * 1024; // bytes of a rollout's first line
 const META_CHUNK = 64 * 1024; // bytes of it read at a time
 const SESSION_FILE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[.]jsonl$/;
@@ -1988,15 +2079,20 @@ function listed(path) {
     return [];
   }
 }
-// The first record of a rollout file, read through one handle, or null.
+// The first record of a rollout file, read through one handle: {record},
+// where the record is null when the line is no JSON, or {unread: true} when
+// the file is one the script doesn't read (not a regular file with one hard
+// link, changed while it was read, a first line of MAX_META bytes or more)
+// or can't open or read.
 function firstRecord(path) {
   let fd;
+  let text;
   try {
     const seen = lstatSync(path, {bigint: true});
-    if (!seen.isFile() || seen.nlink !== 1n) return null;
+    if (!seen.isFile() || seen.nlink !== 1n) return {unread: true};
     fd = openSync(path, OPEN);
     const now = fstatSync(fd, {bigint: true});
-    if (now.dev !== seen.dev || now.ino !== seen.ino || !now.isFile() || now.nlink !== 1n) return null;
+    if (now.dev !== seen.dev || now.ino !== seen.ino || !now.isFile() || now.nlink !== 1n) return {unread: true};
     const parts = [];
     let total = 0;
     for (;;) {
@@ -2007,13 +2103,18 @@ function firstRecord(path) {
       parts.push(buf.subarray(0, nl < 0 ? got : nl));
       total += got;
       if (nl >= 0) break;
-      if (total >= MAX_META) return null;
+      if (total >= MAX_META) return {unread: true};
     }
-    return JSON.parse(Buffer.concat(parts).toString('utf8'));
+    text = Buffer.concat(parts).toString('utf8');
   } catch {
-    return null;
+    return {unread: true};
   } finally {
     if (fd !== undefined) closeSync(fd);
+  }
+  try {
+    return {record: JSON.parse(text)};
+  } catch {
+    return {record: null};
   }
 }
 // The lines to print. `home` is there for the tests.
@@ -2027,6 +2128,26 @@ export function recentReport(log, count = RECENT, home = homedir()) {
   }
   const fold = (p) => foldAscii(resolve(p));
   const roots = new Set(spelled.map(fold));
+  // Whether a folder a record names is the repo's, and whether it is that or
+  // one inside it: a root's name and a separator start the inner one's name
+  // (a root that ends in a separator, as `C:\` does, takes none).
+  // Only a full path counts. On Windows that is a drive letter and a
+  // separator: a path with no drive names a folder on the drive the script
+  // runs on, and a network or device form (`\\server\share`, `\\?\C:\`) is
+  // not taken, so that no record makes the script reach for another machine.
+  const named = (cwd) => typeof cwd === 'string' && isAbsolute(cwd) && (process.platform !== 'win32' || /^[A-Za-z]:[\\/]/.test(cwd));
+  // A folder a record names is compared as it is written, and nothing is
+  // looked up on disk for it (no real path, no stat): a record must not make
+  // the script touch a folder. So a path through a link is not the path the
+  // link leads to, inside the repo too. On Windows and macOS only A to Z are
+  // compared in any case (foldAscii): a name that differs from the repo's in
+  // the case of another letter does not count, and its turn is left out.
+  const inside = (cwd) => {
+    if (!named(cwd)) return false;
+    const at = fold(cwd);
+    for (const root of roots) if (at === root || at.startsWith(root.endsWith(sep) ? root : root + sep)) return true;
+    return false;
+  };
   const timeOf = (path) => {
     try {
       const stat = lstatSync(path);
@@ -2055,10 +2176,10 @@ export function recentReport(log, count = RECENT, home = homedir()) {
     }
   }
   if (unread) notes.push(`the Claude Code folder holds ${times + unread} session files and the time of ${times} was read: a newer session may be among the other ${unread}`);
-  // Codex: newest first by folder and name, and counted apart from the above.
+  // Codex: the time of each rollout is read too, as a name holds only the
+  // time its session started. Counted apart from the above.
   const sessions = join(home, '.codex', 'sessions');
   let rollouts = 0;
-  let looks = 0;
   walk: for (const year of listed(sessions)) {
     if (!/^[0-9]{4}$/.test(year)) continue;
     for (const month of listed(join(sessions, year))) {
@@ -2068,33 +2189,58 @@ export function recentReport(log, count = RECENT, home = homedir()) {
         const at = join(sessions, year, month, day);
         for (const name of listed(at)) {
           if (!ROLLOUT_FILE.test(name)) continue;
-          if (rollouts >= count) break walk;
-          if (looks >= MAX_LOOKS) {
-            notes.push(`stopped after the first line of ${MAX_LOOKS} Codex rollouts, newest first: older rollouts were not looked at`);
+          if (rollouts >= MAX_TIMES) {
+            notes.push(`the time of ${MAX_TIMES} Codex rollouts was read, latest name first: a session resumed since may be among the others`);
             break walk;
           }
-          looks++;
-          const meta = firstRecord(join(at, name));
-          const p = meta && meta.type === 'session_meta' && meta.payload && typeof meta.payload === 'object' ? meta.payload : null;
-          if (!p || typeof p.cwd !== 'string' || !roots.has(fold(p.cwd))) continue;
-          if (p.source === undefined || JSON.stringify(p.source).includes('subagent')) continue;
-          const time = timeOf(join(at, name));
-          if (time === null) continue;
-          found.push({kind: 'Codex', path: join(at, name), time});
           rollouts++;
+          const time = timeOf(join(at, name));
+          if (time !== null) found.push({kind: 'Codex', path: join(at, name), time});
         }
       }
     }
   }
+  // Both tools' files, newest first by the time they were last written. Each
+  // is opened to check whose it is, until the count is reached. A file that
+  // is not this repo's is passed over and does not count.
+  found.sort((a, b) => b.time - a.time);
+  const looks = {'Claude Code': 0, Codex: 0};
+  const full = {
+    'Claude Code': `stopped after ${MAX_LOOKS} Claude Code session files were opened, newest first: older session files were not looked at`,
+    Codex: `stopped after the first line of ${MAX_LOOKS} Codex rollouts, newest first: older rollouts were not looked at`,
+  };
+  const picked = [];
+  let unreadable = 0;
+  for (const f of found) {
+    if (picked.length >= count) break;
+    if (looks[f.kind] >= MAX_LOOKS) {
+      if (full[f.kind]) notes.push(full[f.kind]);
+      full[f.kind] = '';
+      continue;
+    }
+    looks[f.kind]++;
+    if (f.kind === 'Codex') {
+      const first = firstRecord(f.path);
+      if (first.unread) {
+        unreadable++;
+        continue;
+      }
+      const meta = first.record;
+      const p = meta && meta.type === 'session_meta' && meta.payload && typeof meta.payload === 'object' ? meta.payload : null;
+      if (!p || !inside(p.cwd)) continue;
+      if (p.source === undefined || JSON.stringify(p.source).includes('subagent')) continue;
+    }
+    const report = correctionsReport(log, f.path, CHUNK, {kind: f.kind, inside});
+    if (report.skipped) continue;
+    // A file that can't be read can't be shown to be this repo's.
+    if (report.error) unreadable++;
+    else picked.push({...f, report: report.lines});
+  }
+  if (unreadable) notes.push(`${unreadable} file${unreadable === 1 ? '' : 's'} could not be read and ${unreadable === 1 ? 'was' : 'were'} left out`);
   const stopped = notes.length ? ` (${notes.join('; ')})` : '';
-  const picked = found.sort((a, b) => b.time - a.time).slice(0, count);
   if (!picked.length) return [`-- recent: no session of this repo found under ~/.claude/projects or ~/.codex/sessions${stopped}`];
   const lines = [];
-  for (const f of picked) {
-    lines.push(`-- session (${f.kind}): ${f.path}`);
-    const report = correctionsReport(log, f.path);
-    lines.push(...(report.error ? [report.error] : report.lines));
-  }
+  for (const f of picked) lines.push(`-- session (${f.kind}): ${f.path}`, ...f.report);
   lines.push(`-- recent: the ${picked.length} newest session${picked.length === 1 ? '' : 's'} of this repo read${stopped}`);
   return lines;
 }

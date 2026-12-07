@@ -480,8 +480,8 @@ test('--recent reads the newest sessions of this repo from both tools, and print
   const other = repo(CORR_LOG);
   const home = homeWith(dir, {
     claude: [
-      [`${ID(1)}.jsonl`, [cc("don't rename the claude one")], 1000],
-      [`${ID(2)}.jsonl`, [cc("don't read the oldest one")], 100],
+      [`${ID(1)}.jsonl`, [cc("don't rename the claude one", {cwd: dir})], 1000],
+      [`${ID(2)}.jsonl`, [cc("don't read the oldest one", {cwd: dir})], 100],
       ['agent-abc.jsonl', [cc("don't read a subagent file")], 5000],
     ],
     codex: [
@@ -531,7 +531,7 @@ test('--recent finds the newest session among more than 2,000, whatever its name
   const old = [];
   for (let n = 1; n <= 2100; n++) old.push([`${NTH(n)}.jsonl`, [], 100]);
   const home = homeWith(dir, {
-    claude: [[`${NTH(0)}.jsonl`, [cc("don't miss the newest one")], 9000], ...old],
+    claude: [[`${NTH(0)}.jsonl`, [cc("don't miss the newest one", {cwd: dir})], 9000], ...old],
     codex: [['2026/12/05', `rollout-2026-12-05T10-00-00-${ID(3)}.jsonl`, [meta(dir), cx([{type: 'input_text', text: "don't starve the codex one"}])], 5000]],
   });
   const r = recent(dir, home, ['--recent=2']);
@@ -549,7 +549,7 @@ test('--recent says which limit stopped it: Codex rollouts past 2,000, newest fi
   const other = repo(CORR_LOG);
   const codex = [['2026/12/01', `rollout-2026-12-01T10-00-00-${ID(3)}.jsonl`, [meta(dir), cx([{type: 'input_text', text: "don't reach the old one"}])], 100]];
   for (let n = 0; n < 2000; n++) codex.push(['2026/12/02', `rollout-2026-12-02T10-00-00-${NTH(n)}.jsonl`, [meta(other)], 200]);
-  const home = homeWith(dir, {claude: [[`${ID(1)}.jsonl`, [cc("don't lose the claude one")], 50]], codex});
+  const home = homeWith(dir, {claude: [[`${ID(1)}.jsonl`, [cc("don't lose the claude one", {cwd: dir})], 50]], codex});
   const r = recent(dir, home);
   assert.equal(r.code, 0, r.out);
   assert.doesNotMatch(r.out, /don't reach the old one/);
@@ -561,8 +561,14 @@ test('--recent says so when the Claude Code folder holds more session files than
   const home = homeWith(dir, {});
   const projects = join(home, '.claude', 'projects', resolve(dir).replace(/[^A-Za-z0-9]/g, '-'));
   for (let n = 0; n < 20003; n++) writeFileSync(join(projects, `${NTH(n)}.jsonl`), '');
+  // One of the 20,000 names whose time is read (the last names: they are
+  // listed last name first) is a session of this repo, and the newest.
+  writeFileSync(join(projects, `${NTH(20002)}.jsonl`), cc("don't lose the one among many", {cwd: dir}) + '\n');
+  const later = Date.now() / 1000 + 1000;
+  utimesSync(join(projects, `${NTH(20002)}.jsonl`), later, later);
   const r = recent(dir, home, ['--recent=1']);
   assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^CORRECTION line 1: don't lose the one among many$/m);
   assert.match(r.out, /^-- recent: the 1 newest session of this repo read \(the Claude Code folder holds 20003 session files and the time of 20000 was read: a newer session may be among the other 3\)$/m);
 });
 
@@ -583,4 +589,432 @@ test('--recent lists no folder that is a link, and reads no rollout that is one'
   mkdirSync(join(day, '06'));
   writeFileSync(join(day, '06', `rollout-2026-12-06T10-00-00-${ID(7)}.jsonl`), [meta(dir), cx([{type: 'input_text', text: "don't follow the link"}])].join('\n') + '\n');
   assert.match(recent(dir, home).out, /^CORRECTION line 2: don't follow the link$/m);
+});
+
+// PR 50, Codex round 3 (comments 4819102834 and 4819119606): the Claude Code
+// folder's name is the repo's path with each character that is no letter or
+// digit made a "-", so two repos can share one folder. Every session file in
+// it was read as this repo's.
+const sessionsOf = (out) => out.split('\n').filter((l) => l.startsWith('-- session '));
+test('--recent reads only this repo\'s turns from a Claude Code folder that two repos share', () => {
+  const base = mkdtempSync(join(tmpdir(), 'lessons-fold-'));
+  folders.push(base);
+  const [dir, other] = ['a-b', 'a_b'].map((name) => {
+    mkdirSync(join(base, name));
+    writeFileSync(join(base, name, 'LESSONS.md'), CORR_LOG);
+    writeFileSync(join(base, name, 'PLAYBOOK.md'), BOOK);
+    return join(base, name);
+  });
+  const fold = (p) => resolve(p).replace(/[^A-Za-z0-9]/g, '-');
+  assert.equal(fold(dir), fold(other), 'the two repos share one folder');
+  const home = homeWith(dir, {
+    claude: [
+      [`${ID(1)}.jsonl`, [cc("don't rename this repo's one", {cwd: dir})], 1000],
+      [`${ID(2)}.jsonl`, [cc("don't print the other repo's one", {cwd: other})], 5000],
+    ],
+  });
+  // The other repo's session is the newest: it is passed over, not counted.
+  const one = recent(dir, home, ['--recent=1']);
+  assert.equal(one.code, 0, one.out);
+  assert.equal(sessionsOf(one.out).length, 1, one.out);
+  assert.ok(sessionsOf(one.out)[0].endsWith(`${ID(1)}.jsonl`), one.out);
+  assert.match(one.out, /^CORRECTION line 1: don't rename this repo's one$/m);
+  assert.doesNotMatch(one.out, /other repo/);
+  const all = recent(dir, home);
+  assert.equal(sessionsOf(all.out).length, 1, all.out);
+  assert.doesNotMatch(all.out, /other repo/);
+  assert.match(all.out, /^-- recent: the 1 newest session of this repo read$/m);
+  // And the other way round.
+  const back = recent(other, home);
+  assert.equal(sessionsOf(back.out).length, 1, back.out);
+  assert.match(back.out, /^CORRECTION line 1: don't print the other repo's one$/m);
+  assert.doesNotMatch(back.out, /this repo's one/);
+});
+
+test('--recent counts a Claude Code turn only when its own record names the repo\'s folder or one inside it', () => {
+  const dir = repo(CORR_LOG);
+  const scratch = repo(CORR_LOG);
+  const home = homeWith(dir, {
+    claude: [[`${ID(1)}.jsonl`, [
+      // The session started in another folder and moved to the repo.
+      cc("don't print the scratch turn", {cwd: scratch}),
+      cc("don't drop the root turn", {cwd: dir}),
+      cc("don't drop the inner turn", {cwd: join(dir, 'sub', 'folder')}),
+      // A folder whose name only starts as the repo's does is not inside it.
+      cc("don't print the sibling turn", {cwd: `${dir}-2`}),
+      cc("don't print the parent turn", {cwd: dirname(dir)}),
+      cc("don't print the nameless turn"),
+      cc("don't print the odd turn", {cwd: 7}),
+    ], 1000]],
+  });
+  const r = recent(dir, home);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^CORRECTION line 2: don't drop the root turn$/m);
+  assert.match(r.out, /^CORRECTION line 3: don't drop the inner turn$/m);
+  assert.doesNotMatch(r.out, /scratch turn|sibling turn|parent turn|nameless turn|odd turn/);
+  assert.match(r.out, /^-- corrections: 2 turns the user typed, 2 read as corrections/m);
+});
+
+test('--recent passes over a Claude Code session file with no turn that names the repo\'s folder', () => {
+  const dir = repo(CORR_LOG);
+  const home = homeWith(dir, {
+    claude: [
+      [`${ID(1)}.jsonl`, [cc("don't print the one with no folder")], 5000],
+      // A rollout's records have no folder of their own: in this folder they are not read.
+      [`${ID(2)}.jsonl`, [meta(dir), cx([{type: 'input_text', text: "don't print a rollout's turn from here"}])], 4000],
+      [`${ID(3)}.jsonl`, [cc("don't lose the older one", {cwd: dir})], 100],
+    ],
+  });
+  const one = recent(dir, home, ['--recent=1']);
+  assert.equal(one.code, 0, one.out);
+  assert.equal(sessionsOf(one.out).length, 1, one.out);
+  assert.ok(sessionsOf(one.out)[0].endsWith(`${ID(3)}.jsonl`), one.out);
+  assert.match(one.out, /^CORRECTION line 1: don't lose the older one$/m);
+  const all = recent(dir, home);
+  assert.doesNotMatch(all.out, /no folder|from here/);
+  assert.match(all.out, /^-- recent: the 1 newest session of this repo read$/m);
+  // With no session of the repo left, none is reported.
+  const none = recent(dir, homeWith(dir, {claude: [[`${ID(1)}.jsonl`, [cc("don't print the one with no folder")], 5000]]}));
+  assert.doesNotMatch(none.out, /no folder/);
+  assert.match(none.out, /^-- recent: no session of this repo found/m);
+});
+
+test('--recent takes no folder that is not a full path as the repo\'s, whatever folder it runs in', () => {
+  const dir = repo(CORR_LOG);
+  const home = homeWith(dir, {
+    claude: [[`${ID(1)}.jsonl`, [cc("don't print the dot turn", {cwd: '.'}), cc("don't print the empty turn", {cwd: ''})], 1000]],
+    codex: [
+      ['2026/12/05', `rollout-2026-12-05T10-00-00-${ID(3)}.jsonl`, [meta(''), cx([{type: 'input_text', text: "don't print the empty rollout"}])], 2000],
+      ['2026/12/05', `rollout-2026-12-05T11-00-00-${ID(4)}.jsonl`, [meta('.'), cx([{type: 'input_text', text: "don't print the dot rollout"}])], 2000],
+    ],
+  });
+  // Run in the repo's folder, where "." and "" resolve to it.
+  const r = spawnSync(process.execPath, [SCRIPT, '--dir', '.', '--recent'], {encoding: 'utf8', cwd: dir, env: {...process.env, HOME: home, USERPROFILE: home}});
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.doesNotMatch(r.stdout, /dot turn|empty turn|empty rollout|dot rollout/);
+  assert.match(r.stdout, /^-- recent: no session of this repo found/m);
+});
+
+// PR 50, Codex round 3 (comment 4819102839): Codex rollouts were taken by
+// name (start time) until the count was reached, and then ranked by the time
+// they were last written. A resumed older session was missed.
+test('--recent ranks a resumed Codex session by the time it was last written, whatever the count', () => {
+  const dir = repo(CORR_LOG);
+  const home = homeWith(dir, {
+    codex: [
+      ['2026/12/01', `rollout-2026-12-01T10-00-00-${ID(3)}.jsonl`, [meta(dir), cx([{type: 'input_text', text: "don't miss the resumed one"}])], 9000],
+      ['2026/12/05', `rollout-2026-12-05T10-00-00-${ID(4)}.jsonl`, [meta(dir), cx([{type: 'input_text', text: "don't rank the later name first"}])], 1000],
+    ],
+  });
+  const one = recent(dir, home, ['--recent=1']);
+  assert.equal(one.code, 0, one.out);
+  assert.equal(sessionsOf(one.out).length, 1, one.out);
+  assert.ok(sessionsOf(one.out)[0].endsWith(`rollout-2026-12-01T10-00-00-${ID(3)}.jsonl`), one.out);
+  assert.match(one.out, /^CORRECTION line 2: don't miss the resumed one$/m);
+  assert.doesNotMatch(one.out, /later name/);
+  const two = recent(dir, home, ['--recent=2']);
+  assert.deepEqual(sessionsOf(two.out).map((l) => l.slice(l.indexOf('rollout-'), l.indexOf('rollout-') + 18)), ['rollout-2026-12-01', 'rollout-2026-12-05'], two.out);
+});
+
+// A rollout's user messages hold no folder. Each turn's folder is in a
+// turn_context record, which can come before or after the message, so a turn
+// can't be tied to one: a rollout with a turn in another folder is left out.
+const turnContext = (cwd) => JSON.stringify({timestamp: 't', type: 'turn_context', payload: {turn_id: 'x', cwd, model: 'm'}});
+test('--recent leaves out a Codex rollout with a turn in a folder outside the repo', () => {
+  const dir = repo(CORR_LOG);
+  const other = repo(CORR_LOG);
+  const said = (text) => cx([{type: 'input_text', text}]);
+  const home = homeWith(dir, {
+    codex: [
+      ['2026/12/05', `rollout-2026-12-05T10-00-00-${ID(3)}.jsonl`, [meta(dir), said("don't print the first turn of the mixed one"), turnContext(dir), said("don't print the moved turn"), turnContext(other)], 9000],
+      ['2026/12/05', `rollout-2026-12-05T11-00-00-${ID(4)}.jsonl`, [meta(dir), said("don't print the turn with no folder"), JSON.stringify({type: 'turn_context', payload: {turn_id: 'x'}})], 8000],
+      ['2026/12/04', `rollout-2026-12-04T10-00-00-${ID(5)}.jsonl`, [meta(dir), turnContext(dir), said("don't drop the root rollout"), turnContext(join(dir, 'sub')), said("don't drop the inner rollout turn")], 1000],
+    ],
+  });
+  const r = recent(dir, home, ['--recent=1']);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(sessionsOf(r.out).length, 1, r.out);
+  assert.ok(sessionsOf(r.out)[0].endsWith(`rollout-2026-12-04T10-00-00-${ID(5)}.jsonl`), r.out);
+  assert.match(r.out, /^CORRECTION line 3: don't drop the root rollout$/m);
+  assert.match(r.out, /^CORRECTION line 5: don't drop the inner rollout turn$/m);
+  assert.doesNotMatch(recent(dir, home).out, /mixed one|moved turn|no folder/);
+});
+
+// Round 3's reviewer (R3-review-1): a folder record that is too long to read,
+// or that doesn't parse, was passed over, so its rollout printed.
+test('--recent leaves out a Codex rollout with a folder record it can\'t read', () => {
+  const dir = repo(CORR_LOG);
+  const other = repo(CORR_LOG);
+  const said = (text) => cx([{type: 'input_text', text}]);
+  const day = (n) => [`2026/12/0${n}`, `rollout-2026-12-0${n}T10-00-00-${ID(n)}.jsonl`];
+  // Longer than a record that is read (4 MiB of characters), in one chunk.
+  const padded = JSON.stringify({type: 'turn_context', payload: {pad: 'x'.repeat(5_000_000), cwd: other}});
+  // Longer than a chunk (8 MiB), with its type after the padding.
+  const spread = `{"payload":{"pad":"${'x'.repeat(9_000_000)}","cwd":${JSON.stringify(other)}},"type":"turn_context"}`;
+  const cut = turnContext(other).slice(0, -3);
+  const home = homeWith(dir, {
+    codex: [
+      [...day(1), [meta(dir), said("don't print the padded one"), padded], 9000],
+      [...day(2), [meta(dir), said("don't print the spread one"), spread], 8000],
+      [...day(3), [meta(dir), said("don't print the cut one"), cut, said("don't print after the cut")], 7000],
+      [...day(4), [meta(dir), said("don't print the unfinished one"), cut], 6000],
+      // A long or broken line that is no folder record leaves the rollout in.
+      [...day(5), [meta(dir), said("don't drop the control one"), JSON.stringify({type: 'event_msg', payload: {pad: 'x'.repeat(5_000_000)}}), '{"type":"event_msg",', turnContext(dir)], 100],
+    ],
+  });
+  // The fourth one ends in the cut line, with no line end: a session being written.
+  const live = join(home, '.codex', 'sessions', '2026', '12', '04', day(4)[1]);
+  writeFileSync(live, [meta(dir), said("don't print the unfinished one"), cut].join('\n'));
+  utimesSync(live, 6000, 6000);
+  const r = recent(dir, home, ['--recent=5']);
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /padded one|spread one|cut one|after the cut|unfinished one/);
+  assert.equal(sessionsOf(r.out).length, 1, r.out.slice(0, 2000));
+  assert.match(r.out, /^CORRECTION line 2: don't drop the control one$/m);
+});
+
+// R3-review-3: on Windows a path with no drive ("\Users\me\repo") is not full:
+// it names a folder on whichever drive the script runs on.
+test('--recent takes no folder without a drive letter as the repo\'s on Windows', {skip: process.platform !== 'win32'}, () => {
+  const dir = repo(CORR_LOG);
+  const bare = resolve(dir).slice(2);
+  assert.match(bare, /^[^A-Za-z:]/, bare);
+  const home = homeWith(dir, {
+    claude: [[`${ID(1)}.jsonl`, [cc("don't print the driveless turn", {cwd: bare})], 1000]],
+    codex: [['2026/12/05', `rollout-2026-12-05T10-00-00-${ID(3)}.jsonl`, [meta(bare), cx([{type: 'input_text', text: "don't print the driveless rollout"}])], 2000]],
+  });
+  // Run on the repo's drive, where the path resolves to the repo.
+  const r = spawnSync(process.execPath, [SCRIPT, '--dir', '.', '--recent'], {encoding: 'utf8', cwd: dir, env: {...process.env, HOME: home, USERPROFILE: home}});
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.doesNotMatch(r.stdout, /driveless/);
+  assert.match(r.stdout, /^-- recent: no session of this repo found/m);
+});
+
+// R3-review-4, and the trim after round 3's last review: Windows names a
+// folder in any case, and a record can spell the repo's folder in another
+// case than the repo's path. Only A to Z are compared in any case. To take
+// another letter's case, the script would have to look the folder up on
+// disk, and it looks up no folder a record names: the turn is left out.
+test('--recent leaves out a turn whose folder differs from the repo\'s in the case of a letter past A to Z, on Windows', {skip: process.platform !== 'win32'}, () => {
+  const base = mkdtempSync(join(tmpdir(), 'lessons-case-'));
+  folders.push(base);
+  const name = `caf${String.fromCharCode(233)}`;
+  const dir = join(base, name);
+  mkdirSync(dir);
+  writeFileSync(join(dir, 'LESSONS.md'), CORR_LOG);
+  writeFileSync(join(dir, 'PLAYBOOK.md'), BOOK);
+  const upper = join(base, name.toUpperCase());
+  assert.notEqual(upper, dir);
+  const home = homeWith(dir, {
+    claude: [[`${ID(1)}.jsonl`, [
+      cc("don't print the upper case turn", {cwd: upper}),
+      cc("don't print the missing folder turn", {cwd: join(base, 'CAFE')}),
+      // A to Z in another case, and the other letter as the repo has it: counted.
+      cc("don't drop the plain upper turn", {cwd: join(base.toUpperCase(), name)}),
+    ], 1000]],
+  });
+  const r = recent(dir, home);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^CORRECTION line 3: don't drop the plain upper turn$/m);
+  assert.doesNotMatch(r.out, /upper case turn|missing folder/);
+  assert.match(r.out, /^-- corrections: 1 turn the user typed/m);
+});
+
+// The two notes round 3's reviewer found no test for.
+test('--recent says so when it stopped after opening 2,000 Claude Code session files, and still reads Codex', () => {
+  const dir = repo(CORR_LOG);
+  const claude = [[`${NTH(9000)}.jsonl`, [cc("don't reach the old claude one", {cwd: dir})], 100]];
+  for (let n = 0; n < 2000; n++) claude.push([`${NTH(n)}.jsonl`, [], 200]);
+  const home = homeWith(dir, {claude, codex: [['2026/12/05', `rollout-2026-12-05T10-00-00-${ID(3)}.jsonl`, [meta(dir), cx([{type: 'input_text', text: "don't lose the codex one"}])], 50]]});
+  const r = recent(dir, home);
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /old claude one/);
+  assert.match(r.out, /^CORRECTION line 2: don't lose the codex one$/m);
+  assert.match(r.out, /^-- recent: the 1 newest session of this repo read \(stopped after 2000 Claude Code session files were opened, newest first: older session files were not looked at\)$/m);
+});
+
+test('--recent leaves out a session file it can\'t read, and counts it in the last line', () => {
+  const dir = repo(CORR_LOG);
+  const home = homeWith(dir, {
+    claude: [
+      [`${ID(1)}.jsonl`, [cc("don't print the linked one", {cwd: dir})], 5000],
+      [`${ID(2)}.jsonl`, [cc("don't lose the plain one", {cwd: dir})], 100],
+    ],
+  });
+  // A second hard link: the reader refuses such a file.
+  const projects = join(home, '.claude', 'projects', resolve(dir).replace(/[^A-Za-z0-9]/g, '-'));
+  linkSync(join(projects, `${ID(1)}.jsonl`), join(home, 'second-name.jsonl'));
+  const r = recent(dir, home, ['--recent=1']);
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /linked one/);
+  assert.match(r.out, /^CORRECTION line 1: don't lose the plain one$/m);
+  assert.match(r.out, /^-- recent: the 1 newest session of this repo read \(1 file could not be read and was left out\)$/m);
+});
+
+// Round 3's second reviewer (R3-review2-1): no test failed with the link
+// guard of the case comparison removed.
+test('--recent counts no turn whose folder reaches the repo through a link, on Windows', {skip: process.platform !== 'win32'}, () => {
+  const base = mkdtempSync(join(tmpdir(), 'lessons-link-'));
+  folders.push(base);
+  const name = `caf${String.fromCharCode(233)}`;
+  mkdirSync(join(base, 'real', name), {recursive: true});
+  writeFileSync(join(base, 'real', name, 'LESSONS.md'), CORR_LOG);
+  writeFileSync(join(base, 'real', name, 'PLAYBOOK.md'), BOOK);
+  // The repo is given by a path through a junction, so both that path and
+  // its real one are the repo's.
+  symlinkSync(join(base, 'real'), join(base, 'way'), 'junction');
+  const dir = join(base, 'way', name);
+  // A junction of another name to the repo.
+  symlinkSync(join(base, 'real', name), join(base, 'other'), 'junction');
+  const home = homeWith(dir, {
+    claude: [[`${ID(1)}.jsonl`, [
+      cc("don't print the junction turn", {cwd: join(base, 'other')}),
+      // Spelled as the repo's path in another case: the file system reaches
+      // the repo's real folder for it, but through the junction.
+      cc("don't print the turn through the way", {cwd: join(base, 'way', name.toUpperCase())}),
+      cc("don't drop the plain turn", {cwd: dir}),
+      cc("don't print the real upper turn", {cwd: join(base, 'real', name.toUpperCase())}),
+      // The repo's real path, as written, is the repo's too.
+      cc("don't drop the real path turn", {cwd: join(base, 'real', name)}),
+    ], 1000]],
+  });
+  const r = recent(dir, home);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^CORRECTION line 3: don't drop the plain turn$/m);
+  assert.match(r.out, /^CORRECTION line 5: don't drop the real path turn$/m);
+  assert.doesNotMatch(r.out, /junction turn|through the way|real upper turn/);
+});
+
+// R3-review2-2: a rollout that can't be read was passed over with no note.
+test('--recent counts a Codex rollout it can\'t read in the last line', () => {
+  const dir = repo(CORR_LOG);
+  const said = (text) => cx([{type: 'input_text', text}]);
+  const home = homeWith(dir, {
+    codex: [
+      ['2026/12/05', `rollout-2026-12-05T10-00-00-${ID(3)}.jsonl`, [meta(dir), said("don't print the linked rollout")], 5000],
+      ['2026/12/04', `rollout-2026-12-04T10-00-00-${ID(4)}.jsonl`, [meta(dir), said("don't lose the plain rollout")], 100],
+      // A first line that is no record is not this repo's: it is no file that can't be read.
+      ['2026/12/03', `rollout-2026-12-03T10-00-00-${ID(5)}.jsonl`, ['not a record'], 9000],
+    ],
+  });
+  linkSync(join(home, '.codex', 'sessions', '2026', '12', '05', `rollout-2026-12-05T10-00-00-${ID(3)}.jsonl`), join(home, 'second-name.jsonl'));
+  const r = recent(dir, home, ['--recent=1']);
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /linked rollout/);
+  assert.match(r.out, /^CORRECTION line 2: don't lose the plain rollout$/m);
+  assert.match(r.out, /^-- recent: the 1 newest session of this repo read \(1 file could not be read and was left out\)$/m);
+});
+
+// R3-review2-3, and the trim after round 3's last review: the real path of a
+// folder a record names was read, first for any folder, then for one that
+// was the repo's but for its case. Now no folder a record names is looked up
+// at all. The script's own function is run here with realpathSync.native
+// (a property of the function the script imports), lstatSync and statSync
+// counted, so nothing in the script is shaped for the test.
+test('--recent looks up no folder on disk that a record names', async () => {
+  const fs = (await import('node:fs')).default;
+  const {syncBuiltinESMExports} = await import('node:module');
+  const {loadLog, recentReport} = await import(pathToFileURL(SCRIPT).href);
+  const base = mkdtempSync(join(tmpdir(), 'lessons-look-'));
+  folders.push(base);
+  const name = `caf${String.fromCharCode(233)}`;
+  const dir = join(base, name);
+  mkdirSync(dir);
+  writeFileSync(join(dir, 'LESSONS.md'), CORR_LOG);
+  writeFileSync(join(dir, 'PLAYBOOK.md'), BOOK);
+  const other = repo(CORR_LOG);
+  // The repo's folder but for the case of one letter: on Windows it is there.
+  const near = join(base, name.toUpperCase());
+  const home = homeWith(dir, {
+    claude: [[`${ID(1)}.jsonl`, [cc("don't look up the other folder", {cwd: other}), cc("don't look up the near folder", {cwd: near}), cc("don't drop the root turn", {cwd: dir})], 1000]],
+    codex: [
+      ['2026/12/05', `rollout-2026-12-05T10-00-00-${ID(3)}.jsonl`, [meta(other), cx([{type: 'input_text', text: "don't look up the rollout's folder"}])], 2000],
+      ['2026/12/04', `rollout-2026-12-04T10-00-00-${ID(4)}.jsonl`, [meta(near), cx([{type: 'input_text', text: "don't look up the rollout's near folder"}])], 2000],
+    ],
+  });
+  const kept = {native: fs.realpathSync.native, lstatSync: fs.lstatSync, statSync: fs.statSync};
+  const asked = [];
+  const counted = (real) => (path, ...rest) => {
+    asked.push(String(path));
+    return real(path, ...rest);
+  };
+  fs.realpathSync.native = counted(kept.native);
+  fs.lstatSync = counted(kept.lstatSync);
+  fs.statSync = counted(kept.statSync);
+  syncBuiltinESMExports();
+  let lines;
+  try {
+    lines = recentReport(loadLog(dir), 3, home);
+  } finally {
+    fs.realpathSync.native = kept.native;
+    fs.lstatSync = kept.lstatSync;
+    fs.statSync = kept.statSync;
+    syncBuiltinESMExports();
+  }
+  assert.ok(lines.some((l) => l === "CORRECTION line 3: don't drop the root turn"), lines.join('\n'));
+  assert.ok(asked.includes(dir), 'the count works: the repo\'s own real path is read');
+  assert.ok(asked.some((p) => p.endsWith(`${ID(1)}.jsonl`)), 'the count works: a session file\'s time is read');
+  assert.deepEqual(asked.filter((p) => p.startsWith(near) || p.toLowerCase().startsWith(resolve(other).toLowerCase())), []);
+});
+
+// The note round 3's last reviewer found no test for.
+test('--recent says so when there are more Codex rollouts than it reads the time of', () => {
+  const dir = repo(CORR_LOG);
+  const home = homeWith(dir, {codex: [['2026/12/03', `rollout-2026-12-03T10-00-00-${ID(3)}.jsonl`, [meta(dir), cx([{type: 'input_text', text: "don't lose the one among many rollouts"}])], 5000]]});
+  const day = join(home, '.codex', 'sessions', '2026', '12', '02');
+  mkdirSync(day);
+  for (let n = 0; n < 20000; n++) writeFileSync(join(day, `rollout-2026-12-02T10-00-00-${NTH(n)}.jsonl`), '');
+  const later = Date.now() / 1000 + 1000;
+  utimesSync(join(home, '.codex', 'sessions', '2026', '12', '03', `rollout-2026-12-03T10-00-00-${ID(3)}.jsonl`), later, later);
+  const r = recent(dir, home, ['--recent=1']);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^CORRECTION line 2: don't lose the one among many rollouts$/m);
+  assert.match(r.out, /^-- recent: the 1 newest session of this repo read \(the time of 20000 Codex rollouts was read, latest name first: a session resumed since may be among the others\)$/m);
+});
+
+// R3-review2-4: a last line with no line end is a record still being
+// written. Cut before its type, nothing in it says it is a folder record.
+test('--recent leaves out a Codex rollout whose last line has no line end', () => {
+  const dir = repo(CORR_LOG);
+  const said = (text) => cx([{type: 'input_text', text}]);
+  const home = homeWith(dir, {
+    codex: [
+      ['2026/12/05', `rollout-2026-12-05T10-00-00-${ID(3)}.jsonl`, [], 5000],
+      ['2026/12/04', `rollout-2026-12-04T10-00-00-${ID(4)}.jsonl`, [meta(dir), said("don't lose the whole rollout")], 100],
+    ],
+  });
+  const live = join(home, '.codex', 'sessions', '2026', '12', '05', `rollout-2026-12-05T10-00-00-${ID(3)}.jsonl`);
+  writeFileSync(live, [meta(dir), said("don't print the turn before the cut"), '{"timestamp":"2026-12-05T10:00:0'].join('\n'));
+  utimesSync(live, 5000, 5000);
+  const r = recent(dir, home);
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /before the cut/);
+  assert.match(r.out, /^CORRECTION line 2: don't lose the whole rollout$/m);
+  assert.match(r.out, /^-- recent: the 1 newest session of this repo read$/m);
+});
+
+// R3-review2-5: a Codex session started in a folder inside the repo was not
+// read, while a Claude Code turn there counts.
+test('--recent reads a Codex session that started in a folder inside the repo', () => {
+  const dir = repo(CORR_LOG);
+  const said = (text) => cx([{type: 'input_text', text}]);
+  const home = homeWith(dir, {
+    codex: [
+      ['2026/12/05', `rollout-2026-12-05T10-00-00-${ID(3)}.jsonl`, [meta(join(dir, 'sub', 'folder')), said("don't drop the inner session")], 5000],
+      ['2026/12/04', `rollout-2026-12-04T10-00-00-${ID(4)}.jsonl`, [meta(join(dir, 'sub'), {subagent: {other: 'guardian'}}), said("don't print the inner subagent")], 4000],
+      ['2026/12/03', `rollout-2026-12-03T10-00-00-${ID(5)}.jsonl`, [meta(`${dir}-2`), said("don't print the sibling session")], 3000],
+    ],
+  });
+  const r = recent(dir, home);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^CORRECTION line 2: don't drop the inner session$/m);
+  assert.doesNotMatch(r.out, /inner subagent|sibling session/);
+});
+
+// --corrections=<file> reads the file the user names: no folder is compared.
+test('--corrections reads a file the user names whatever folder its records name', () => {
+  const other = repo(CORR_LOG);
+  const r = corrections([cc("don't filter the named file", {cwd: other}), cc("don't filter a turn with no folder")]);
+  assert.match(r.out, /^CORRECTION line 1: don't filter the named file$/m);
+  assert.match(r.out, /^CORRECTION line 2: don't filter a turn with no folder$/m);
 });
