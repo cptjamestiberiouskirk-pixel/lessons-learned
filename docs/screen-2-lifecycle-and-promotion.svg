@@ -134,17 +134,18 @@
   </g>
     <line x1="28" y1="147" x2="425" y2="147" stroke="#1e293b" stroke-width="1"/>
   </g>
-  <rect x="28" y="152" width="397" height="143" rx="7" fill="#060a12" stroke="#1e293b" stroke-width="1"/>
+  <rect x="28" y="152" width="397" height="154" rx="7" fill="#060a12" stroke="#1e293b" stroke-width="1"/>
   <text x="38.0" y="168.9" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#f8fafc" font-weight="700">## 2026-11-28: The export test read the CSV before the writer closed it</tspan></text>
   <text x="38.0" y="180.8" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#cbd5e1">- What went wrong: the export test read the CSV right after the call </tspan></text>
   <text x="38.0" y="192.7" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#cbd5e1">   returned and saw 0 rows, in 2 of 5 runs.</tspan></text>
   <text x="38.0" y="204.6" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#cbd5e1">- Why: the writer flushes on close, and the test didn't wait for the close.</tspan></text>
   <text x="38.0" y="216.5" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#34d399">- Rule going forward:</tspan><tspan fill="#cbd5e1"> a test that reads an exported file waits for the </tspan></text>
   <text x="38.0" y="228.4" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#cbd5e1">   writer's close event before it reads.</tspan></text>
-  <text x="38.0" y="240.3" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#60a5fa">- Evidence:</tspan><tspan fill="#cbd5e1"> `tests/export.test.js`, search &quot;await writer.closed&quot;</tspan></text>
-  <g class="s2-hl-1"><text x="38.0" y="252.2" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#fbbf24">- Status: open</tspan></text></g>
-  <text x="38.0" y="271.1" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#60a5fa">$ node dev/lessons.mjs --check</tspan></text>
-  <g class="s2-hl-1"><text x="38.0" y="283.0" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#34d399">4 lessons: 1 open, 2 promoted, 1 closed; 0 bad</tspan></text></g>
+  <text x="38.0" y="240.3" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#7c8aa5">- Enforced by:</tspan><tspan fill="#cbd5e1"> hand</tspan></text>
+  <text x="38.0" y="252.2" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#60a5fa">- Evidence:</tspan><tspan fill="#cbd5e1"> `tests/export.test.js`, search &quot;await writer.closed&quot;</tspan></text>
+  <g class="s2-hl-1"><text x="38.0" y="264.1" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#fbbf24">- Status: open</tspan></text></g>
+  <text x="38.0" y="283.0" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#60a5fa">$ node dev/lessons.mjs --check</tspan></text>
+  <g class="s2-hl-1"><text x="38.0" y="294.9" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#34d399">4 lessons: 1 open, 2 promoted, 1 closed; 0 bad</tspan></text></g>
 
   <!-- Card 2: Seen again -->
   <rect class="s2-c2" x="445" y="118" width="417" height="203" rx="10" fill="#0d1424" stroke="#24324a" stroke-width="1"/>
@@ -211,19 +212,20 @@
   </g>
     <line x1="455" y1="360" x2="852" y2="360" stroke="#1e293b" stroke-width="1"/>
   </g>
-  <rect x="455" y="365" width="397" height="173" rx="7" fill="#060a12" stroke="#1e293b" stroke-width="1"/>
-  <g class="s2-hl-4"><text x="465.0" y="381.9" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#34d399">- Status: closed: `tests/cli-flags.test.js` checks every flag the notes name</tspan></text></g>
-  <g class="s2-hl-4"><text x="465.0" y="393.8" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#cbd5e1">   </tspan><tspan fill="#34d399">against the help output</tspan></text></g>
-  <text x="465.0" y="412.7" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#60a5fa">$ node dev/lessons.mjs export test cache</tspan></text>
-  <text x="465.0" y="424.6" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#7c8aa5">...</tspan></text>
-  <g class="s2-closed-dim"><text x="465.0" y="436.5" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#7c8aa5">-- 3 match; 4 lessons: 1 open, 2 promoted, 1 closed</tspan><tspan fill="#fbbf24">  &lt;- a closed lesson is </tspan></text></g>
-  <g class="s2-closed-dim"><text x="465.0" y="448.4" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#cbd5e1">   </tspan><tspan fill="#fbbf24">no longer printed</tspan></text></g>
-  <text x="465.0" y="467.3" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#60a5fa">$ node dev/lessons.mjs --stale</tspan></text>
-  <text x="465.0" y="479.2" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#7c8aa5">-- 0 of 3 open or promoted lessons have evidence to review; 3 file names </tspan></text>
-  <text x="465.0" y="491.1" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#cbd5e1">   </tspan><tspan fill="#7c8aa5">checked; 0 name no file</tspan></text>
-  <text x="465.0" y="503.0" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#7c8aa5">-- a lead, not a verdict: read the lesson and fix its Evidence. Close it </tspan></text>
-  <text x="465.0" y="514.9" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#cbd5e1">   </tspan><tspan fill="#7c8aa5">only when a test or tool enforces its whole rule (The lessons check, </tspan></text>
-  <text x="465.0" y="526.8" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#cbd5e1">   </tspan><tspan fill="#7c8aa5">step 6)</tspan></text>
+  <rect x="455" y="365" width="397" height="185" rx="7" fill="#060a12" stroke="#1e293b" stroke-width="1"/>
+  <text x="465.0" y="381.9" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#60a5fa">- Enforced by:</tspan><tspan fill="#cbd5e1"> test: tests/cli-flags.test.js, checks every flag</tspan></text>
+  <g class="s2-hl-4"><text x="465.0" y="393.8" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#34d399">- Status: closed: `tests/cli-flags.test.js` checks every flag the notes name</tspan></text></g>
+  <g class="s2-hl-4"><text x="465.0" y="405.7" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#cbd5e1">   </tspan><tspan fill="#34d399">against the help output</tspan></text></g>
+  <text x="465.0" y="424.6" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#60a5fa">$ node dev/lessons.mjs export test cache</tspan></text>
+  <text x="465.0" y="436.5" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#7c8aa5">...</tspan></text>
+  <g class="s2-closed-dim"><text x="465.0" y="448.4" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#7c8aa5">-- 3 match; 4 lessons: 1 open, 2 promoted, 1 closed</tspan><tspan fill="#fbbf24">  &lt;- a closed lesson is </tspan></text></g>
+  <g class="s2-closed-dim"><text x="465.0" y="460.3" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#cbd5e1">   </tspan><tspan fill="#fbbf24">no longer printed</tspan></text></g>
+  <text x="465.0" y="479.2" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#60a5fa">$ node dev/lessons.mjs --stale</tspan></text>
+  <text x="465.0" y="491.1" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#7c8aa5">-- 0 of 3 open or promoted lessons have evidence to review; 3 file names </tspan></text>
+  <text x="465.0" y="503.0" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#cbd5e1">   </tspan><tspan fill="#7c8aa5">checked; 0 name no file</tspan></text>
+  <text x="465.0" y="514.9" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#7c8aa5">-- a lead, not a verdict: read the lesson and fix its Evidence. Close it </tspan></text>
+  <text x="465.0" y="526.8" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#cbd5e1">   </tspan><tspan fill="#7c8aa5">only when a test or tool enforces its whole rule (The lessons check, </tspan></text>
+  <text x="465.0" y="538.7" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8.1" xml:space="preserve"><tspan fill="#cbd5e1">   </tspan><tspan fill="#7c8aa5">step 6)</tspan></text>
   
 
   <!-- Footer -->
