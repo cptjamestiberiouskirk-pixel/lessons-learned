@@ -121,7 +121,7 @@ Run it before you report a change as done, and before a commit. A claim that som
 
 ## Reading a failed release check
 
-1. When the release check reports `node --test` as failed, it shows only the last 3 lines of output, which may name no test. Before anything else, run `node --test --test-reporter=tap > $env:TEMP/tap.txt` in the repo root, so no stray file is left in the repo, and find the failing test by searching that file for `not ok`. If that run passes, run `node dev/release-check.mjs` again. A second failure is a test to name and fix, not noise.
+1. When the release check reports `node --test` as failed, read the lines under that check before anything else. They name up to 3 failing tests, with the first lines of each one's error and its `#` lines, and the check's own line names a file in the OS temp folder that holds the run's full TAP. Search that file for `not ok` when more tests failed than are shown. If the report names no test and no file, run `node --test --test-reporter=tap > $env:TEMP/tap.txt` in the repo root, so no stray file is left in the repo, and search that file the same way. If a rerun passes, run `node dev/release-check.mjs` again. A second failure is a test to name and fix, not noise.
 
 ## Before a billed run
 
