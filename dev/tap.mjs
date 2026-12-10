@@ -5,7 +5,7 @@
 // prints spec into a pipe"). For each failing test it keeps the first lines of
 // its error and the "#" lines the test printed with t.diagnostic, which for a
 // growth test hold its times and ratio. Node 18.19.1 and 26.13.1 print the
-// same shape.
+// same shape. A crashed file's shape below was seen on Node 22.23.5 only.
 //
 // The text is split on LF only, and each line is matched whole with the s
 // flag, so a U+2028 in an error stays inside its line. The lines it returns to
@@ -13,7 +13,8 @@
 // escape, and are capped by LIMITS. A test file's own output comes as "#"
 // lines too, so a line printed by the next file can follow a failing test's
 // lines and be shown with them. A file that crashed is shown with the "#"
-// lines printed before it, which hold its reason (readTap says which).
+// lines printed since the last crashed file, from its last error line or its
+// last lines, which hold its reason (readTap and failureLines say how).
 //
 // It also holds the parts of dev/release-check.mjs that run and record a
 // node --test run, so tests/tap.test.mjs can reach them: the saver for a
@@ -62,21 +63,21 @@ const untap = (s) => s.replace(/\\([\\#])/g, '$1');
 // A test file that crashed (a syntax error, or process.exit in a test) is one
 // top-level failing test named for the file, with an exitCode field in its
 // YAML and the error "test failed". Its reason is what the file printed,
-// which comes as "#" lines before its "# Subtest:" line. So a crashed file's
-// "#" lines start with the top-level "#" lines since the top-level test
-// before it. TAP doesn't say which file printed a "#" line, so when that test
-// failed, the lines between the two are shown under both.
+// which comes as top-level "#" lines before that entry: before the file's own
+// tests, or between them, but never after the entry, as the file has ended.
+// TAP doesn't say which file printed a "#" line, so a crashed file gets every
+// top-level "#" line since the last crashed file, and is marked `file`.
+// failureLines shows them from the last error line, or the last ones.
 export function readTap(text) {
   const lines = String(text).split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l));
   let counts = null;
   const failing = [];
   const path = [];
-  // Top-level "#" lines since the last top-level test.
+  // Top-level "#" lines since the last crashed file.
   let loose = [];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (line.startsWith('# ') && !SUBTEST.test(line)) loose.push(untap(line.slice(2)));
-    else if (/^ok \d/.test(line)) loose = [];
     if (PLAN.test(line)) {
       counts = {};
       continue;
@@ -95,9 +96,7 @@ export function readTap(text) {
     m = NOT_OK.exec(line);
     if (!m) continue;
     const [, indent, title] = m;
-    const t = {name: [...path.slice(0, indent.length / 4), untap(title)].join(' > '), error: [], diagnostics: [], failureType: ''};
-    const before = loose;
-    if (indent === '') loose = [];
+    const t = {name: [...path.slice(0, indent.length / 4), untap(title)].join(' > '), error: [], diagnostics: [], failureType: '', file: false};
     let file = false;
     // Its YAML block: lines that start with its indent and two spaces.
     const inner = `${indent}  `;
@@ -114,9 +113,14 @@ export function readTap(text) {
       }
       if (lines[j] === `${inner}...`) j++;
     }
-    if (file) t.diagnostics = before;
+    if (file) {
+      t.file = true;
+      t.diagnostics = loose;
+      loose = [];
+    }
     // Then its "#" lines, at its own indent, up to the next test's "# Subtest:".
-    for (; j < lines.length && lines[j].startsWith(`${indent}# `) && !SUBTEST.test(lines[j]); j++) {
+    // The lines after a crashed file are the next file's, left to the loop.
+    for (; !file && j < lines.length && lines[j].startsWith(`${indent}# `) && !SUBTEST.test(lines[j]); j++) {
       const d = untap(lines[j].slice(indent.length + 2));
       t.diagnostics.push(d);
       if (indent === '') loose.push(d);
@@ -139,6 +143,9 @@ export function printable(text, width = LIMITS.width) {
   return shown.length <= width ? shown.join('') : `${shown.slice(0, width - 3).join('')}...`;
 }
 
+// A line where Node prints an error: "SyntaxError: ...", "Error [CODE]: ...".
+const ERROR_LINE = /^(?:[A-Z][A-Za-z]*)?Error\b/s;
+
 function failureLines(failing, limits) {
   const out = [];
   for (const t of failing.slice(0, limits.tests)) {
@@ -146,8 +153,18 @@ function failureLines(failing, limits) {
     const error = t.error.filter((l) => l.trim() !== '');
     for (const l of error.slice(0, limits.error)) out.push(`  error: ${l}`);
     if (error.length > limits.error) out.push(`  error: (${error.length - limits.error} more lines)`);
-    for (const d of t.diagnostics.slice(0, limits.diagnostics)) out.push(`  # ${d}`);
-    if (t.diagnostics.length > limits.diagnostics) out.push(`  # (${t.diagnostics.length - limits.diagnostics} more lines)`);
+    // A test's own "#" lines from the first. A crashed file's from its last
+    // error line, as an earlier file's lines can come first; with no error
+    // line, its last lines, as a file that exits prints its reason last.
+    const d = t.diagnostics;
+    let from = 0;
+    if (t.file) {
+      const e = d.findLastIndex((l) => ERROR_LINE.test(l));
+      from = e >= 0 ? e : Math.max(0, d.length - limits.diagnostics);
+    }
+    if (from > 0) out.push(`  # (${from} earlier lines)`);
+    for (const l of d.slice(from, from + limits.diagnostics)) out.push(`  # ${l}`);
+    if (d.length - from > limits.diagnostics) out.push(`  # (${d.length - from - limits.diagnostics} more lines)`);
   }
   if (failing.length > limits.tests) out.push(`(${failing.length - limits.tests} more failing tests)`);
   return out.map((l) => printable(l, limits.width));
@@ -155,10 +172,11 @@ function failureLines(failing, limits) {
 
 // What the release check records for a run: PASS only when it exited 0 and
 // its counts show no failure. `detail` is one line; `lines` go below it.
-// `status` is the exit code, or null when the run has none.
-export function tapRecord(stdout, status, stderr = '', limits = LIMITS) {
+// `status` is the exit code, or null when the run has none, and `signal` the
+// signal that ended it then, if one did.
+export function tapRecord(stdout, status, stderr = '', limits = LIMITS, signal = null) {
   const {counts, failing} = readTap(stdout);
-  const exit = status === null ? 'no exit code' : `exit ${status}`;
+  const exit = status !== null ? `exit ${status}` : signal ? `no exit code, ${printable(signal, 20)}` : 'no exit code';
   if (!counts) {
     const tail = `${stdout}\n${stderr}`.split('\n').map((l) => l.trim()).filter(Boolean).slice(-3);
     return {status: 'FAIL', detail: `no result: no "# pass N" line in its output (${exit})`, lines: tail.map((l) => printable(l, limits.width))};
@@ -194,9 +212,10 @@ export function runSaver(base = tmpdir()) {
 
 // A node --test run as the release check records it: its counts, and for a
 // failure, what each failing test printed. `r` is spawnSync's result, `file`
-// the name its output is saved under, and `save` a runSaver.
-export function testResult(prefix, r, file, save) {
-  const t = tapRecord(r.stdout, r.status, r.stderr);
+// the name its output is saved under, and `save` a runSaver. `read` is the
+// output to read, when it differs from what is saved, which is `r`'s as it came.
+export function testResult(prefix, r, file, save, read = r) {
+  const t = tapRecord(read.stdout, r.status, read.stderr, LIMITS, r.signal ?? null);
   return {status: t.status, detail: `${prefix}${t.detail}${t.status === 'PASS' ? '' : save(file, r.stdout, r.stderr)}`, lines: t.lines};
 }
 
@@ -232,13 +251,15 @@ export const LINUX_SCRIPT = [
   'node --test --test-reporter=tap',
 ].join('\n');
 
-// The WSL run of LINUX_SCRIPT as the release check records it. Exit 127 is
-// the script's own "no node in WSL", a skip.
+// The WSL run of LINUX_SCRIPT as the release check records it. Exit 127 with
+// only the script's own "no node in WSL" on stderr is a skip. Any other 127,
+// such as a shell that can't find tar, is a failure. The output is read with
+// NUL and CR taken out, and saved as it came.
 export function wslResult(r, save) {
   const clean = (s) => (s || '').replace(/\0/g, '').replace(/\r/g, '');
   if (r.error) return spawnError('wsl ', r, 'node-test-wsl.tap', save);
-  if (r.status === 127) return {status: 'SKIPPED', detail: 'no node in WSL', lines: []};
   const stderr = clean(r.stderr);
-  const version = stderr.match(/^node (v\S+)/m)?.[1] ?? 'node ?';
-  return testResult(`WSL, ${version}: `, {stdout: clean(r.stdout), stderr, status: r.status}, 'node-test-wsl.tap', save);
+  if (r.status === 127 && stderr.trim() === 'no node in WSL') return {status: 'SKIPPED', detail: 'no node in WSL', lines: []};
+  const version = printable(stderr.match(/^node (v\S+)/m)?.[1] ?? 'node ?', 40);
+  return testResult(`WSL, ${version}: `, r, 'node-test-wsl.tap', save, {stdout: clean(r.stdout), stderr});
 }
