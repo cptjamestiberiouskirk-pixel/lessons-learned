@@ -3,9 +3,11 @@
 // Read-only: it runs the tests, the validators, ESLint and this repo's own --check and --doctor,
 // and compares files; it changes nothing in the repo. On Windows the Linux
 // test run copies the repo's files into a temporary folder in WSL, and
-// removes it afterwards. When a node --test run fails, the report shows each
-// failing test's first error lines and its "#" lines, and saves the run's
-// full TAP in a new folder in the OS temp folder, which it names and leaves.
+// removes it afterwards. When a node --test run fails, the report shows up
+// to 3 failing tests, each with up to 3 lines of its error and 4 of its "#"
+// lines (LIMITS in dev/tap.mjs). It saves the run's full TAP, and its stderr
+// when it has any, in a new folder in the OS temp folder, which it names and
+// leaves.
 //
 //   node dev/release-check.mjs
 //

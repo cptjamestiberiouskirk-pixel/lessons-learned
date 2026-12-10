@@ -12,7 +12,8 @@
 // print have each control, format and separator character written as an
 // escape, and are capped by LIMITS. A test file's own output comes as "#"
 // lines too, so a line printed by the next file can follow a failing test's
-// lines and be shown with them.
+// lines and be shown with them. A file that crashed is shown with the "#"
+// lines printed before it, which hold its reason (readTap says which).
 //
 // It also holds the parts of dev/release-check.mjs that run and record a
 // node --test run, so tests/tap.test.mjs can reach them: the saver for a
@@ -34,21 +35,48 @@ const BLOCK = /^[|>][-+]?$/s;
 const TODO = / # TODO(?: .*)?$/s;
 
 // One pair of outer quotes off a one-line YAML value, as Node writes it with
-// util.inspect: '...', or "..." or `...` when the text holds a quote.
-const unquote = (v) => (v.length >= 2 && /^(['"`]).*\1$/s.test(v) ? v.slice(1, -1) : v);
+// util.inspect: '...', or "..." or `...` when the text holds a quote. Its
+// escapes are read back in one pass: \xHH, \uHHHH, \b \f \n \r \t \v \0, and
+// a backslash before any other character stands for that character. What
+// comes out is printed through printable, which writes each control
+// character as an escape again.
+const QUOTED = /^(['"`])(.*)\1$/s;
+const INSPECT = /\\(?:x([0-9A-Fa-f]{2})|u([0-9A-Fa-f]{4})|([^]))/g;
+const SHORT = {b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', 0: '\0'};
+const unquote = (v) => {
+  const m = QUOTED.exec(v);
+  if (!m) return v;
+  return m[2].replace(INSPECT, (_, x, u, c) => (x || u ? String.fromCharCode(parseInt(x || u, 16)) : (SHORT[c] ?? c)));
+};
+// Node's TAP reporter writes a backslash in a name or a "#" line as two, and
+// "#" as "\#". A control character it writes as an escape (a tab as "\t", in
+// Node 22.23.5 then with its backslash doubled), which is left as text.
+const untap = (s) => s.replace(/\\([\\#])/g, '$1');
 
 // {counts, failing}: counts is null when no "# pass N" line follows the run's
 // top-level plan line ("1..N"), which Node prints just before its counts.
 // Each failing test has its name (with its parents' names), its error lines
 // and its "#" lines. A parent that failed only because a subtest did is left
 // out, as its subtests are listed, and so is a failing todo test.
+//
+// A test file that crashed (a syntax error, or process.exit in a test) is one
+// top-level failing test named for the file, with an exitCode field in its
+// YAML and the error "test failed". Its reason is what the file printed,
+// which comes as "#" lines before its "# Subtest:" line. So a crashed file's
+// "#" lines start with the top-level "#" lines since the top-level test
+// before it. TAP doesn't say which file printed a "#" line, so when that test
+// failed, the lines between the two are shown under both.
 export function readTap(text) {
   const lines = String(text).split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l));
   let counts = null;
   const failing = [];
   const path = [];
+  // Top-level "#" lines since the last top-level test.
+  let loose = [];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
+    if (line.startsWith('# ') && !SUBTEST.test(line)) loose.push(untap(line.slice(2)));
+    else if (/^ok \d/.test(line)) loose = [];
     if (PLAN.test(line)) {
       counts = {};
       continue;
@@ -61,13 +89,16 @@ export function readTap(text) {
     m = SUBTEST.exec(line);
     if (m) {
       path.length = m[1].length / 4;
-      path.push(m[2]);
+      path.push(untap(m[2]));
       continue;
     }
     m = NOT_OK.exec(line);
     if (!m) continue;
     const [, indent, title] = m;
-    const t = {name: [...path.slice(0, indent.length / 4), title].join(' > '), error: [], diagnostics: [], failureType: ''};
+    const t = {name: [...path.slice(0, indent.length / 4), untap(title)].join(' > '), error: [], diagnostics: [], failureType: ''};
+    const before = loose;
+    if (indent === '') loose = [];
+    let file = false;
     // Its YAML block: lines that start with its indent and two spaces.
     const inner = `${indent}  `;
     let j = i + 1;
@@ -76,14 +107,20 @@ export function readTap(text) {
         const f = FIELD.exec(lines[j].slice(inner.length));
         if (!f) continue;
         if (f[1] === 'failureType') t.failureType = unquote(f[2]);
+        if (f[1] === 'exitCode') file = indent === '';
         if (f[1] !== 'error' || t.error.length) continue;
         if (!BLOCK.test(f[2])) t.error.push(unquote(f[2]));
         else for (; j + 1 < lines.length && lines[j + 1].startsWith(`${inner}  `); j++) t.error.push(lines[j + 1].slice(inner.length + 2));
       }
       if (lines[j] === `${inner}...`) j++;
     }
+    if (file) t.diagnostics = before;
     // Then its "#" lines, at its own indent, up to the next test's "# Subtest:".
-    for (; j < lines.length && lines[j].startsWith(`${indent}# `) && !SUBTEST.test(lines[j]); j++) t.diagnostics.push(lines[j].slice(indent.length + 2));
+    for (; j < lines.length && lines[j].startsWith(`${indent}# `) && !SUBTEST.test(lines[j]); j++) {
+      const d = untap(lines[j].slice(indent.length + 2));
+      t.diagnostics.push(d);
+      if (indent === '') loose.push(d);
+    }
     i = j - 1;
     if (t.failureType !== 'subtestsFailed' && !TODO.test(title)) failing.push(t);
   }
@@ -128,25 +165,31 @@ export function tapRecord(stdout, status, stderr = '', limits = LIMITS) {
   }
   const n = (k) => counts[k] ?? '?';
   const ok = status === 0 && counts.fail === 0;
-  return {status: ok ? 'PASS' : 'FAIL', detail: `${n('pass')} pass, ${n('fail')} fail, ${n('skipped')} skipped`, lines: failureLines(failing, limits)};
+  // A test that timed out counts as cancelled, not failed, and a run can
+  // exit non-zero with no test failed: each is named, so a FAIL never shows
+  // only clean counts.
+  const cancelled = counts.cancelled ? `, ${counts.cancelled} cancelled` : '';
+  const detail = `${n('pass')} pass, ${n('fail')} fail${cancelled}, ${n('skipped')} skipped${status === 0 ? '' : ` (${exit})`}`;
+  return {status: ok ? 'PASS' : 'FAIL', detail, lines: failureLines(failing, limits)};
 }
 
 // A saver for failed runs' output: each goes into one new folder in `base`
-// (the OS temp folder), made when the first is saved. The file is new: wx
-// fails on a name that is already there. It returns the text the check's line
-// ends with.
+// (the OS temp folder), made when the first is saved. The run's stdout goes
+// into `file`, and its stderr, when it has any, into `file` with
+// ".stderr.txt" added. Each file is new: wx fails on a name that is already
+// there. It returns the text the check's line ends with.
 export function runSaver(base = tmpdir()) {
   let folder;
-  return (file, tap) => {
+  const one = (what, path, text) => {
     try {
       folder ??= mkdtempSync(join(base, 'release-check-'));
-      const path = join(folder, file);
-      writeFileSync(path, tap, {flag: 'wx'});
-      return `; TAP in ${path}`;
+      writeFileSync(join(folder, path), text, {flag: 'wx'});
+      return `; ${what} in ${join(folder, path)}`;
     } catch (e) {
-      return `; TAP not saved: ${e.code || e.message}`;
+      return `; ${what} not saved: ${e.code || e.message}`;
     }
   };
+  return (file, stdout, stderr = '') => `${one('TAP', file, stdout ?? '')}${stderr ? one('stderr', `${file}.stderr.txt`, stderr) : ''}`;
 }
 
 // A node --test run as the release check records it: its counts, and for a
@@ -154,13 +197,22 @@ export function runSaver(base = tmpdir()) {
 // the name its output is saved under, and `save` a runSaver.
 export function testResult(prefix, r, file, save) {
   const t = tapRecord(r.stdout, r.status, r.stderr);
-  return {status: t.status, detail: `${prefix}${t.detail}${t.status === 'PASS' ? '' : save(file, r.stdout)}`, lines: t.lines};
+  return {status: t.status, detail: `${prefix}${t.detail}${t.status === 'PASS' ? '' : save(file, r.stdout, r.stderr)}`, lines: t.lines};
+}
+
+// spawnSync gives an error both when the run never started and when it
+// stopped the run for passing maxBuffer (ENOBUFS). The second did run: what it
+// printed by then is saved.
+function spawnError(prefix, r, file, save) {
+  if (r.error.code === 'ENOBUFS') return {status: 'FAIL', detail: `${prefix}stopped: its output passed the output buffer (ENOBUFS)${save(file, r.stdout, r.stderr)}`, lines: []};
+  return {status: 'FAIL', detail: `${prefix}did not run: ${r.error.message}`, lines: []};
 }
 
 // The release check's own node --test run, in the repo.
 export function localResult(r, save) {
-  if (r.error) return {status: 'FAIL', detail: `did not run: ${r.error.message}`, lines: []};
-  return testResult('', r, `node-test-${process.platform}.tap`, save);
+  const file = `node-test-${process.platform}.tap`;
+  if (r.error) return spawnError('', r, file, save);
+  return testResult('', r, file, save);
 }
 
 // The script WSL runs: it copies the working tree's files into a new folder on
@@ -184,7 +236,7 @@ export const LINUX_SCRIPT = [
 // the script's own "no node in WSL", a skip.
 export function wslResult(r, save) {
   const clean = (s) => (s || '').replace(/\0/g, '').replace(/\r/g, '');
-  if (r.error) return {status: 'FAIL', detail: `wsl did not run: ${r.error.message}`, lines: []};
+  if (r.error) return spawnError('wsl ', r, 'node-test-wsl.tap', save);
   if (r.status === 127) return {status: 'SKIPPED', detail: 'no node in WSL', lines: []};
   const stderr = clean(r.stderr);
   const version = stderr.match(/^node (v\S+)/m)?.[1] ?? 'node ?';
