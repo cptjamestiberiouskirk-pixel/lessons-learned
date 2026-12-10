@@ -20,6 +20,27 @@ A good entry: its rule says what to do next time, and someone who wasn't in the 
 
 A rule that a test or a hook can check is better checked than written again. When you add or promote a lesson, write that test or hook where one is possible, and name it in Enforced by, so a lookup shows it. A lesson is closed only with a test or hook there that checks its whole rule: `--check` reports a closed lesson whose Enforced by says hand. `node dev/lessons.mjs --review` proposes lessons to promote together and to close, and changes nothing.
 
+## 2026-12-10: The Write tool wrote a unicode escape as its character, in a PR description and a scratch script
+- What went wrong: on PR 53, after the entry below, I wrote the PR description with the Write tool, and its escape for U+2028 came out as the raw character, which GitHub showed as a line break. Review round 2 found it (R2-5). A scratch script I wrote the same way had its escapes for two dashes turned into the dashes; a non-ASCII scan found that. The entry below was also marked promoted with no step changed.
+- Why: the escape is likely turned into its character in the tool call's text, before a shell or the file sees it: it happened with the Write tool, which runs no shell. I had taken the heredoc for the cause, and marked that lesson promoted without writing its step.
+- Rule going forward: never type a unicode escape (a backslash, `u` and hex digits) in a tool call's text, in any tool; build its backslash with `String.fromCharCode(92)` in a script and scan the file for non-ASCII characters after. A lesson is marked promoted in the same change that writes its step.
+- Evidence: review round 2 (R2-5) in PR 53's description; this entry's commit, which also adds the step.
+- Status: promoted to PLAYBOOK "Editing files"
+
+## 2026-12-10: Seven rules of the TAP reader had no case that failed without them
+- What went wrong: on PR 53 I reported 31 mutants of `dev/tap.mjs`, each caught. Review round 2 made one mutant per rule, and 7 passed every test: the escape rules for parent names, for the lines before a crash and for quoted values, the todo check on the escaped title, the WSL output's cleanup, the WSL script's cleanup and the file check's indent.
+- Why: I made mutants for the rules I had just written, not for every rule the reader holds, and counted those as the whole.
+- Rule going forward: before saying a parser's rules are each pinned, list every rule in the code (each replace, check and branch) and run one mutant for each, as "Parsing untrusted text" step 3 says.
+- Evidence: commit d2eba4d's message (20 mutants, one per rule, 0 survived), and review round 2 in PR 53's description.
+- Status: promoted to PLAYBOOK "Parsing untrusted text"
+
+## 2026-12-10: The release check's crashed-file rule was built from three TAP runs, and a fourth order broke it
+- What went wrong: on PR 53 I read where Node's TAP puts a crashed test file's output from three runs, and wrote that a passing test ends the lines before it. Review round 2 ran a file that logs, passes a test and then exits. Its lines came before its passing test, so the report dropped them and showed the next file's line instead.
+- Why: none of my three runs had a file that passed a test of its own before it crashed, and I took the order I saw for the rule.
+- Rule going forward: before a parser rule rests on the order in which another program writes its output, run a probe for each shape that could change that order (here: a file whose own tests pass before it fails, slow and fast tests, logs before and during tests), and write a test from each shape's real output.
+- Evidence: commit d2eba4d, `tests/tap.test.mjs`, search "a crashed file that passed a test first"
+- Status: open
+
 ## 2026-12-10: A test's U+2028 escape was written into the file as the raw character
 - What went wrong: on PR 53's branch I appended tests to `tests/tap.test.mjs` with a quoted heredoc in the Bash tool, on Linux. One string held an escape for U+2028, and the file got the raw character instead. The test still passed. The non-ASCII scan after the edit found it, and a byte-level script put the escape back before the commit.
 - Why: I wrote text with backslashes through a heredoc, against PLAYBOOK "Editing files" step 1, as its lessons came from Git Bash and this shell was Linux.
