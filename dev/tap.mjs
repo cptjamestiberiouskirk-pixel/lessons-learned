@@ -13,6 +13,15 @@
 // escape, and are capped by LIMITS. A test file's own output comes as "#"
 // lines too, so a line printed by the next file can follow a failing test's
 // lines and be shown with them.
+//
+// It also holds the parts of dev/release-check.mjs that run and record a
+// node --test run, so tests/tap.test.mjs can reach them: the saver for a
+// failed run's output, the record of the local run and of the WSL run, and
+// the script WSL runs.
+
+import {mkdtempSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 
 export const LIMITS = {tests: 3, error: 3, diagnostics: 4, width: 200};
 
@@ -120,4 +129,64 @@ export function tapRecord(stdout, status, stderr = '', limits = LIMITS) {
   const n = (k) => counts[k] ?? '?';
   const ok = status === 0 && counts.fail === 0;
   return {status: ok ? 'PASS' : 'FAIL', detail: `${n('pass')} pass, ${n('fail')} fail, ${n('skipped')} skipped`, lines: failureLines(failing, limits)};
+}
+
+// A saver for failed runs' output: each goes into one new folder in `base`
+// (the OS temp folder), made when the first is saved. The file is new: wx
+// fails on a name that is already there. It returns the text the check's line
+// ends with.
+export function runSaver(base = tmpdir()) {
+  let folder;
+  return (file, tap) => {
+    try {
+      folder ??= mkdtempSync(join(base, 'release-check-'));
+      const path = join(folder, file);
+      writeFileSync(path, tap, {flag: 'wx'});
+      return `; TAP in ${path}`;
+    } catch (e) {
+      return `; TAP not saved: ${e.code || e.message}`;
+    }
+  };
+}
+
+// A node --test run as the release check records it: its counts, and for a
+// failure, what each failing test printed. `r` is spawnSync's result, `file`
+// the name its output is saved under, and `save` a runSaver.
+export function testResult(prefix, r, file, save) {
+  const t = tapRecord(r.stdout, r.status, r.stderr);
+  return {status: t.status, detail: `${prefix}${t.detail}${t.status === 'PASS' ? '' : save(file, r.stdout)}`, lines: t.lines};
+}
+
+// The release check's own node --test run, in the repo.
+export function localResult(r, save) {
+  if (r.error) return {status: 'FAIL', detail: `did not run: ${r.error.message}`, lines: []};
+  return testResult('', r, `node-test-${process.platform}.tap`, save);
+}
+
+// The script WSL runs: it copies the working tree's files into a new folder on
+// WSL's own file system and runs node --test there. The file list comes on
+// stdin, one name per NUL. Nothing from the repo is put into the script's
+// text: the folder is its first argument. Only the TAP goes to stdout; the
+// script's own lines go to stderr.
+export const LINUX_SCRIPT = [
+  'set -e',
+  'D=$(mktemp -d)',
+  'trap \'rm -rf "$D"\' EXIT',
+  'cd "$1"',
+  'tar -cf - --null -T - | tar -xf - -C "$D"',
+  'cd "$D"',
+  'command -v node >/dev/null || { echo "no node in WSL" >&2; exit 127; }',
+  'echo "node $(node --version)" >&2',
+  'node --test --test-reporter=tap',
+].join('\n');
+
+// The WSL run of LINUX_SCRIPT as the release check records it. Exit 127 is
+// the script's own "no node in WSL", a skip.
+export function wslResult(r, save) {
+  const clean = (s) => (s || '').replace(/\0/g, '').replace(/\r/g, '');
+  if (r.error) return {status: 'FAIL', detail: `wsl did not run: ${r.error.message}`, lines: []};
+  if (r.status === 127) return {status: 'SKIPPED', detail: 'no node in WSL', lines: []};
+  const stderr = clean(r.stderr);
+  const version = stderr.match(/^node (v\S+)/m)?.[1] ?? 'node ?';
+  return testResult(`WSL, ${version}: `, {stdout: clean(r.stdout), stderr, status: r.status}, 'node-test-wsl.tap', save);
 }
