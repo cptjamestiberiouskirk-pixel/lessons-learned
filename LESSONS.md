@@ -20,6 +20,13 @@ A good entry: its rule says what to do next time, and someone who wasn't in the 
 
 A rule that a test or a hook can check is better checked than written again. When you add or promote a lesson, write that test or hook where one is possible, and name it in Enforced by, so a lookup shows it. A lesson is closed only with a test or hook there that checks its whole rule: `--check` reports a closed lesson whose Enforced by says hand. `node dev/lessons.mjs --review` proposes lessons to promote together and to close, and changes nothing.
 
+## 2026-12-10: A test's U+2028 escape was written into the file as the raw character
+- What went wrong: on PR 53's branch I appended tests to `tests/tap.test.mjs` with a quoted heredoc in the Bash tool, on Linux. One string held an escape for U+2028, and the file got the raw character instead. The test still passed. The non-ASCII scan after the edit found it, and a byte-level script put the escape back before the commit.
+- Why: I wrote text with backslashes through a heredoc, against PLAYBOOK "Editing files" step 1, as its lessons came from Git Bash and this shell was Linux.
+- Rule going forward: text that holds a backslash goes into a file through the Edit or Write tool on every system, Linux included, and the file is scanned for non-ASCII characters after the edit.
+- Evidence: commit 1052131, and this session's scan of `tests/tap.test.mjs` before it.
+- Status: promoted to PLAYBOOK "Editing files"
+
 ## 2026-12-02: A wait for a PR bot's answer stopped at once on items older than the request
 - What went wrong: on PR 44 (Q143) my scratch PowerShell wait for Codex's answer to "@codex review" (posted 02:32:26Z) reported FOUND two seconds after it started, on a +1 from 02:08:45Z and a comment from 02:05:29Z. It printed them as `12/03/2026 02:08:45`: pwsh's `ConvertFrom-Json` had made the dates DateTime values, and `[datetimeoffset]::Parse` of that text read them as local time (EST), five hours late. A second version would also have stopped on Codex's in-progress `eyes` reaction.
 - Why: I parsed the API's timestamps in pwsh instead of comparing the strings GitHub sends, and I filtered on the bot's name without reading which reactions it uses for "started" and "done".
