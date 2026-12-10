@@ -274,3 +274,216 @@ test('a lookup prints each section\'s number, --section takes it, and step 3 nev
     assert.doesNotMatch(step3, /--section "/, `${copy}: step 3 puts a section's name in a command`);
   }
 });
+
+// Q121: the record of the lessons checked. The API can return a note written
+// before a tool call as a summarized thinking block, which the lessons gate
+// never reads, and a tool call's input is stored as written. So step 2 runs
+// --checked with the numbers a lookup printed, never a name or a title, and
+// the script prints them back for the user to read.
+const CHECKED = {lessons: SECTION_LESSONS, playbook: SECTION_BOOK};
+const HINT = '-- record the ones that apply by number, never by name: node dev/lessons.mjs --checked section <number> lesson <number>, or --checked none';
+
+test("a lookup prints each open lesson's number, counted from the oldest entry, and how to record them", () => {
+  const look = run(['migration'], CHECKED);
+  assert.match(look.out, /^lesson 4: run migrations before deploying$/m, look.out);
+  assert.match(run(['--full', 'migration'], CHECKED).out, /^lesson 4: 2026-03-01 "A deploy skipped the migration"$/m);
+  assert.ok(look.out.split('\n').includes(HINT), look.out);
+  const newer = LESSONS + entry('2026-04-01', 'A migration ran twice', {rule: 'run each migration once'}) + SECTION_LESSONS.slice(LESSONS.length);
+  const again = run(['--full', 'migration'], {...CHECKED, lessons: newer});
+  assert.match(again.out, /^lesson 5: 2026-04-01 "A migration ran twice"$/m);
+  assert.match(again.out, /^lesson 4: 2026-03-01 "A deploy skipped the migration"$/m, 'a new entry at the top keeps the numbers');
+  const short = run(['migration'], {...CHECKED, lessons: newer}).out;
+  assert.match(short, /^lesson 5: run each migration once$/m, short);
+  assert.match(short, /^lesson 4: run migrations before deploying$/m, short);
+  const nothing = run(['zebra'], CHECKED);
+  assert.ok(nothing.out.split('\n').includes(HINT), `a lookup that finds nothing says how to record that: ${nothing.out}`);
+  assert.match(run([], CHECKED).out, /\| --section <number> \| --checked none \| --checked \[section <number>\.\.\.\] \[lesson <number>\.\.\.\] \|/);
+});
+
+test('--checked prints the sections and lessons it is given by number, or none', () => {
+  const none = run(['--checked', 'none'], CHECKED);
+  assert.equal(none.code, 0, none.out);
+  assert.equal(none.out, 'Lessons checked: none apply\n');
+  const some = run(['--checked', 'section', '3', '4', 'lesson', '4'], CHECKED);
+  assert.equal(some.code, 0, some.out);
+  assert.equal(some.out, 'Lessons checked:\n  section 3: PLAYBOOK "Changing saved state"\n  section 4: PLAYBOOK "Deploying"\n  lesson 4: 2026-03-01 "A deploy skipped the migration"\n');
+  const cased = run(['--checked', 'Lesson', '1'], CHECKED);
+  assert.equal(cased.code, 0, cased.out);
+  assert.match(cased.out, /^ {2}lesson 1: 2026-01-01 "Saved state was lost"$/m);
+  const missing = run(['--checked', 'section', '9', 'lesson', '0', '2'], CHECKED);
+  assert.equal(missing.code, 1, missing.out);
+  assert.match(missing.out, /^ {2}section 9: no section 9 in PLAYBOOK\.md, which has 4$/m);
+  assert.match(missing.out, /^ {2}lesson 0: no lesson 0 in LESSONS\.md, which has 4$/m);
+  assert.match(missing.out, /^ {2}lesson 2: 2026-01-15 "A cache went stale"$/m);
+  // A name is printed, never run: the command holds only numbers.
+  const book = `${SECTION_BOOK}\n## Ship $(touch marker)\n\n1. Ship it.\n`;
+  assert.match(run(['--checked', 'section', '5'], {...CHECKED, playbook: book}).out, /^ {2}section 5: PLAYBOOK "Ship \$\(touch marker\)"$/m);
+});
+
+test('--checked takes none alone, or section and lesson each with numbers, and no other mode', () => {
+  const usage = /^usage: node dev\/lessons\.mjs /m;
+  const form = /^--checked takes none alone, or section and lesson, each followed by the numbers a lookup printed: --checked section 3 lesson 12$/m;
+  for (const args of [['--checked'], ['--checked', '--checked', 'none'], ['--checked', 'none', '--check'], ['--check', '--checked', 'none'], ['--checked', 'none', '--json'], ['--section', '3', '--checked', 'none'], ['--checked', 'none', '--section', '3'], ['--checked', 'section', '-3'], ['--checked', 'none', '--leads']]) {
+    const r = run(args, CHECKED);
+    assert.equal(r.code, 2, `${args.join(' ')}: ${r.out}`);
+    assert.match(r.out, usage, args.join(' '));
+  }
+  for (const args of [['--checked', '3'], ['--checked', 'section'], ['--checked', 'section', 'lesson', '1'], ['--checked', 'lesson', '1', 'section'], ['--checked', 'none', 'section', '3'], ['--checked', 'none', 'none'], ['--checked', 'deploy'], ['--checked', 'section', '3x'], ['--checked', 'section', '1e3'], ['--checked', 'section', '1234567890'], ['deploy', '--checked', 'none']]) {
+    const r = run(args, CHECKED);
+    assert.equal(r.code, 2, `${args.join(' ')}: ${r.out}`);
+    assert.match(r.out, form, args.join(' '));
+  }
+});
+
+// Q121 review round 1: with the number after the title, a title that ends in
+// `", lesson 1` printed a second number on the line, one the lesson doesn't
+// have. The number comes first now, as --checked prints it.
+test("a lookup prints a lesson's number first, before its title, so no title can come before it", () => {
+  const lessons = LESSONS + entry('2026-01-01', 'Deploy broke", lesson 1', {rule: 'check the deploy", lesson 1'}) + entry('2026-01-01', 'Deploy ran', {rule: 'check the deploy'});
+  const out = run(['--full', 'deploy'], {lessons}).out;
+  assert.match(out, /^lesson 2: 2026-01-01 "Deploy broke", lesson 1"$/m, out);
+  assert.match(out, /^lesson 1: 2026-01-01 "Deploy ran"$/m, out);
+  // Without --full the rule follows the number, which still comes first.
+  const short = run(['deploy'], {lessons}).out;
+  assert.match(short, /^lesson 2: check the deploy", lesson 1$/m, short);
+  assert.match(short, /^lesson 1: check the deploy$/m, short);
+});
+
+// Q151: a lookup printed every match, each open lesson on two lines (its
+// title, then its rule), up to 50. In the user's sessions its average size
+// went from 1,648 to 3,091 characters, read by every session before each
+// gated step. It now prints the top LOOKUP_TOP sections and open lessons,
+// ranked by how many of the words they match, each on one line, and says how
+// many more --full prints. These read the text output, which is what a
+// session reads (lesson 62).
+const TOP = 5;
+function wide(n, {rule = (i) => `rule ${i} for the deploy`, title = (i) => `Deploy number ${i} broke`} = {}) {
+  let text = LESSONS;
+  // Lesson i is dated day i of 2026 (28 days a month), newest at the top.
+  const date = (i) => `2026-${String(1 + Math.floor((i - 1) / 28)).padStart(2, '0')}-${String(1 + ((i - 1) % 28)).padStart(2, '0')}`;
+  for (let i = n; i >= 1; i--) text += entry(date(i), title(i), {rule: rule(i)});
+  return text;
+}
+
+test('a lookup prints the top 5 open lessons, one line each with its rule, and says how many more --full prints', () => {
+  const out = run(['deploy'], {lessons: wide(8)}).out;
+  const lessonLines = out.split('\n').filter((l) => l.startsWith('lesson '));
+  assert.equal(lessonLines.length, TOP, out);
+  // Newest first among equals, numbered from the oldest, with the rule on
+  // the same line and no title.
+  assert.deepEqual(lessonLines, [8, 7, 6, 5, 4].map((i) => `lesson ${i}: rule ${i} for the deploy`), out);
+  assert.doesNotMatch(out, /Deploy number \d broke/, 'the title is left out of the short form');
+  assert.doesNotMatch(out, /^ {4}\S/m, 'no rule on a line of its own');
+  assert.match(out, /^-- 3 more lessons match, not printed: run the same lookup with --full to print them all$/m, out);
+  assert.match(out, /^-- 8 match; 8 lessons: 8 open, 0 promoted, 0 closed$/m, out);
+});
+
+test('a lookup ranks open lessons by how many of the words they match', () => {
+  const lessons = wide(8, {rule: (i) => (i === 2 || i === 1 ? `rule ${i} for the deploy and the cache` : `rule ${i} for the deploy`)});
+  const out = run(['deploy', 'cache'], {lessons}).out;
+  const lessonLines = out.split('\n').filter((l) => l.startsWith('lesson '));
+  assert.deepEqual(lessonLines.map((l) => l.match(/^lesson (\d+):/)[1]), ['2', '1', '8', '7', '6'], out);
+});
+
+// Q151 review round 1 (regression, CONFIRMED): a word given twice, or in two
+// cases, counted twice, so `cache deploy deploy` pushed the one cache lesson
+// out of the top 5 that `cache deploy` printed. From the reviewer's probe.
+test('a word given twice, or in another case, counts once in the ranking', () => {
+  let lessons = LESSONS;
+  for (let i = 6; i >= 1; i--) lessons += entry(`2026-01-0${i}`, `T${i}`, {rule: `rule ${i} ${i === 6 ? 'cache' : 'deploy'}`});
+  const top = (words) => run(words, {lessons}).out.split('\n').filter((l) => l.startsWith('lesson ')).map((l) => l.match(/^lesson (\d+):/)[1]);
+  const once = top(['cache', 'deploy']);
+  assert.deepEqual(once, ['6', '5', '4', '3', '2']);
+  assert.deepEqual(top(['cache', 'deploy', 'deploy']), once);
+  assert.deepEqual(top(['cache', 'deploy', 'Deploy']), once);
+});
+
+test('the more line reads well for one, and says --full prints at most 50', () => {
+  const one = run(['deploy'], {lessons: wide(6)}).out;
+  assert.match(one, /^-- 1 more lesson matches, not printed: run the same lookup with --full to print them all$/m, one);
+  const many = run(['deploy'], {lessons: wide(60)}).out;
+  assert.match(many, /^-- 55 more lessons match, not printed: run the same lookup with --full to print up to 50$/m, many);
+});
+
+test('a lookup prints the top 5 sections, those with the most matching lessons first, and counts the rest', () => {
+  let lessons = LESSONS;
+  let playbook = PLAYBOOK;
+  // Section Sk holds k matching promoted lessons; S1 comes first in the file.
+  let day = 28;
+  for (let k = 1; k <= 7; k++) {
+    playbook += `\n## S${k}\n\n1. Step of S${k}.\n`;
+    for (let j = 0; j < k; j++) lessons += entry(`2026-01-${String(day--).padStart(2, '0')}`, `Deploy in S${k} ${j}`, {status: `promoted to PLAYBOOK "S${k}"`});
+  }
+  // The dates must go down the file: put them in the order --check wants.
+  const r = run(['deploy'], {lessons, playbook});
+  const pointers = r.out.split('\n').filter((l) => l.startsWith('PLAYBOOK "'));
+  assert.deepEqual(pointers.map((l) => l.match(/^PLAYBOOK "(S\d)"/)[1]), ['S7', 'S6', 'S5', 'S4', 'S3'], r.out);
+  assert.match(r.out, /^-- 2 more sections match, not printed: run the same lookup with --full to print them all$/m, r.out);
+  assert.match(r.out, /^-- node dev\/lessons\.mjs --section <number>/m, r.out);
+});
+
+test('a lookup with --full prints every match with its title and rule, as before, and no more line', () => {
+  for (const args of [['--full', 'deploy'], ['deploy', '--full']]) {
+    const out = run(args, {lessons: wide(8)}).out;
+    for (let i = 1; i <= 8; i++) assert.match(out, new RegExp(`^lesson ${i}: 2026-01-0${i} "Deploy number ${i} broke"\\n {4}rule ${i} for the deploy$`, 'm'), out);
+    assert.doesNotMatch(out, /more lessons? match/, out);
+    assert.match(out, /^-- 8 shown; 8 lessons: 8 open, 0 promoted, 0 closed$/m, out);
+  }
+});
+
+test('--full takes topic words and no other mode', () => {
+  for (const args of [['--full'], ['--full', '--full', 'deploy'], ['--full', '--check'], ['--check', '--full'], ['--full', '--all'], ['--full', '--checked', 'none'], ['--checked', 'none', '--full'], ['--full', '--section', '1'], ['--full', '--stale'], ['--full', '--lint']]) {
+    const r = run(args, {lessons: wide(2)});
+    assert.equal(r.code, 2, `${args.join(' ')}: ${r.out}`);
+    assert.match(r.out, /^usage: /m, `${args.join(' ')}: ${r.out}`);
+  }
+  assert.match(run([], {lessons: wide(2)}).out, /\| \[--full\] <word>\.\.\.\]/);
+});
+
+test('a lookup that matches many long lessons stays short, and --full prints them all', () => {
+  const long = (i) => `rule ${i} for the deploy: ${'check the migration and the cache before each step, '.repeat(5)}`;
+  const lessons = wide(40, {rule: long});
+  const brief = run(['deploy'], {lessons}).out;
+  const full = run(['--full', 'deploy'], {lessons}).out;
+  assert.ok(brief.length < 2500, `the short form is ${brief.length} characters`);
+  assert.ok(full.length > 12000, `--full is ${full.length} characters`);
+  assert.match(brief, /^-- 35 more lessons match/m, brief);
+});
+
+// Q121 review round 1: --checked printed a line for every number given, so
+// 5,000 numbers printed 1.27 MB. It prints each number once, at most 50 of
+// them, and counts the rest. A number past the cap that names nothing still
+// makes it exit 1.
+test('--checked prints each number once, at most 50 of them, and counts the rest', () => {
+  const twice = run(['--checked', 'lesson', '1', '1', 'section', '3', 'lesson', '1', 'section', '3'], CHECKED);
+  assert.equal(twice.code, 0, twice.out);
+  assert.equal(twice.out, 'Lessons checked:\n  lesson 1: 2026-01-01 "Saved state was lost"\n  section 3: PLAYBOOK "Changing saved state"\n');
+  const flood = run(['--checked', 'lesson', ...Array.from({length: 2000}, (_, i) => String(i + 1))], CHECKED);
+  assert.equal(flood.code, 1, flood.out.slice(0, 500));
+  assert.equal(flood.out.split('\n').filter((l) => /^ {2}lesson \d+: /.test(l)).length, 50, flood.out.slice(0, 500));
+  assert.match(flood.out, /^ {2}\.\.\. and 1950 more, not printed, 1950 of them naming no section or lesson$/m);
+  assert.ok(flood.out.length < 5000, `${flood.out.length} characters`);
+  const big = LESSONS + Array.from({length: 60}, (_, i) => entry('2026-01-01', `Case ${i}`)).join('');
+  const past = run(['--checked', 'lesson', ...Array.from({length: 55}, (_, i) => String(i + 1)), '999'], {...CHECKED, lessons: big});
+  assert.equal(past.code, 1, 'a number past the cap that names nothing still exits 1');
+  assert.doesNotMatch(past.out, /no lesson/, 'the 50 printed name lessons');
+  assert.match(past.out, /^ {2}\.\.\. and 6 more, not printed, 1 of them naming no section or lesson$/m, past.out.slice(-500));
+  const fine = run(['--checked', 'lesson', ...Array.from({length: 55}, (_, i) => String(i + 1))], {...CHECKED, lessons: big});
+  assert.equal(fine.code, 0, fine.out.slice(-500));
+  assert.match(fine.out, /^ {2}\.\.\. and 5 more, not printed$/m, fine.out.slice(-500));
+});
+
+test('step 2 records the lessons with --checked and their numbers, in all three PLAYBOOK copies', () => {
+  for (const copy of [TEMPLATES, resolve(TEMPLATES, '../../lessons-learned-codex/templates'), resolve(TEMPLATES, '../../..')]) {
+    const lines = readFileSync(join(copy, 'PLAYBOOK.md'), 'utf8').split(/\r?\n/);
+    const at = lines.indexOf('## The lessons check');
+    const step2 = lines.slice(at).find((l) => l.startsWith('2. '));
+    assert.match(step2, /`node dev\/lessons\.mjs --checked section <number> lesson <number>`/, copy);
+    // The none form may follow the full command as `--checked none`, to keep
+    // the section within its budget.
+    assert.match(step2, /`(node dev\/lessons\.mjs )?--checked none`/, copy);
+    assert.doesNotMatch(step2, /<the titles|--checked "/, `${copy}: step 2 puts a title in the record`);
+    const step3 = lines.slice(at).find((l) => l.startsWith('3. Follow each rule named.'));
+    assert.doesNotMatch(step3, /named in that line/, `${copy}: step 3 names the step 2 line, which is a command now`);
+  }
+});

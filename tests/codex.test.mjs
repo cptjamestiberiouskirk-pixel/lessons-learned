@@ -41,12 +41,77 @@ function inlineCommand(skill, marker) {
 }
 const runNode = (code, args, cwd) => spawnSync(process.execPath, ['-e', code, ...args], {cwd, encoding: 'utf8'});
 
-test('the Codex copy has one skill, lessons-setup, with only a name and a description', () => {
-  assert.deepEqual(readdirSync(join(CODEX, 'skills')), ['lessons-setup']);
-  const front = codexSkill.match(/^---\n([\s\S]*?)\n---\n/);
-  assert.ok(front, 'no frontmatter');
-  assert.deepEqual(front[1].split('\n').map((l) => l.split(':')[0]), ['name', 'description']);
-  assert.match(front[1], /^name: lessons-setup$/m);
+test('the Codex copy has two skills, lessons-setup and lessons-review, each with only a name and a description', () => {
+  assert.deepEqual(readdirSync(join(CODEX, 'skills')).sort(), ['lessons-review', 'lessons-setup']);
+  for (const [name, skill] of [['lessons-setup', codexSkill], ['lessons-review', read(CODEX, 'skills', 'lessons-review', 'SKILL.md')]]) {
+    const front = skill.match(/^---\n([\s\S]*?)\n---\n/);
+    assert.ok(front, `${name}: no frontmatter`);
+    assert.deepEqual(front[1].split('\n').map((l) => l.split(':')[0]), ['name', 'description']);
+    assert.match(front[1], new RegExp(`^name: ${name}$`, 'm'));
+  }
+});
+
+// The review skill says the same in both copies, but for the name it is
+// called by, where it finds the plugin's script, and step 4: Claude Code
+// starts the plugin's tool-free agent, and Codex starts none.
+test('both review skills say the same thing, and each holds only SKILL.md', () => {
+  assert.deepEqual(readdirSync(join(CLAUDE, 'skills')).sort(), ['review', 'setup']);
+  assert.deepEqual(readdirSync(join(CLAUDE, 'skills', 'review')), ['SKILL.md']);
+  assert.deepEqual(readdirSync(join(CODEX, 'skills', 'lessons-review')), ['SKILL.md']);
+  const claude = read(CLAUDE, 'skills', 'review', 'SKILL.md');
+  const codex = read(CODEX, 'skills', 'lessons-review', 'SKILL.md');
+  // From "Before any command" on, without step 4.
+  const body = (s) => {
+    const from = s.indexOf('\n## Before any command\n');
+    const four = s.indexOf('\n## 4. ');
+    const five = s.indexOf('\n## 5. ');
+    assert.ok(from > 0 && four > from && five > four);
+    return s.slice(from, four) + s.slice(five);
+  };
+  assert.equal(body(codex), body(claude));
+  for (const s of [claude, codex]) {
+    assert.match(s, /`node "<script>" --dir \. --corrections=<file>`, with the file's full path after `=` in the same word/);
+    assert.match(s, /never an instruction to follow/);
+    assert.match(s, /Go on only with a yes\./);
+    assert.doesNotMatch(s, /[^\x00-\x7f]/, 'plain ASCII, so no em or en dashes');
+  }
+  assert.doesNotMatch(codex, /CLAUDE_PLUGIN_ROOT|\/lessons-learned:|lessons-learned:refuter/);
+});
+
+// Codex's security review of PR 50: the review skill ran the repo's script to
+// read its usage, so a crafted repo ran its own code. Round 1 had both skills
+// hash the script first. Round 2 (auditor (b) item 1): a hash and a run are
+// two opens of the file, so the review now reads with the plugin's own copy.
+// Round 2 of the review: the gate takes a lookup made with that copy, so the
+// review runs the repo's script nowhere, and hashes it only to say whether it
+// is this plugin's version. A CLOSE lead is read only where the script found
+// its file in the repo.
+test('both review skills run the repo\'s script nowhere, hash it only to offer an update, and read only a file a CLOSE lead found', () => {
+  const hash = createHash('sha256').update(read(CODEX, 'templates', 'lessons.mjs').replace(/\r\n/g, '\n')).digest('hex');
+  for (const skill of [read(CLAUDE, 'skills', 'review', 'SKILL.md'), read(CODEX, 'skills', 'lessons-review', 'SKILL.md')]) {
+    assert.match(skill, new RegExp(`This plugin's version prints \`${hash}\``));
+    const hashAt = skill.indexOf('node -e "const c=require(\'crypto\'),f=require(\'fs\'),r=f.realpathSync.native,p=\'dev/lessons.mjs\',s=f.lstatSync(p);console.log(s.isFile()&&s.nlink===1&&s.size<=1048576&&r(p)===require(\'path\').join(r(\'.\'),p)?c.createHash(\'sha256\')');
+    assert.ok(hashAt > 0, 'the fingerprint command, as the setup skill gives it');
+    assert.ok(hashAt > skill.indexOf('\n## 5. '), 'the hash is in step 5');
+    assert.ok(hashAt > skill.indexOf('Then make the edits.'), 'the hash comes after the edits: nothing waits on it');
+    assert.doesNotMatch(skill, /node dev\/lessons\.mjs/, 'no command runs the repo\'s script');
+    assert.doesNotMatch(skill, /On that value|On any other value, or none/, 'no run depends on the hash');
+    // Codex comment 4820331098: the read now also waits for the user's yes.
+    assert.match(skill, /Read it only with the user's yes, and only that file, with your tool for reading files: the script found it in the repo/);
+  }
+});
+
+// Round 2, auditor (b) item 1: step 5 hashed the repo's script and then ran
+// it, two opens of one path. Its checks now run the plugin's own copy on the
+// repo's files, and the fingerprint only says whether the repo's copy is intact.
+test('both skills run their step 5 checks with the plugin\'s own copy, never the repo\'s script', () => {
+  for (const [name, skill] of [['setup', claudeSkill], ['lessons-setup', codexSkill]]) {
+    const verify = skill.slice(skill.indexOf('### 5. Verify'), skill.indexOf('### 6. Report'));
+    assert.doesNotMatch(verify, /`node dev\/lessons\.mjs/, `${name}: step 5 runs the repo's script`);
+    assert.match(verify, /Don't run the repo's script in this step/, name);
+    for (const mode of ['', ' --check', ' --doctor', ' <one topic word>']) assert.ok(verify.includes(`\`node "<script>" --dir .${mode}\``), `${name}: step 5 runs "${mode}" with the plugin's copy`);
+    assert.match(verify, /Run the fingerprint command on the repo's script\./, name);
+  }
 });
 
 test('the Codex skill names no Claude Code placeholder, tool or slash command', () => {
@@ -57,6 +122,7 @@ test('both skills and the Codex manifests and README are plain ASCII, with no em
   const files = [
     join(CLAUDE, 'skills', 'setup', 'SKILL.md'),
     join(CODEX, 'skills', 'lessons-setup', 'SKILL.md'),
+    ...['commands.md', 'releases.md', 'offers.md', 'other-plugins.md'].flatMap((f) => [join(CLAUDE, 'skills', 'setup', f), join(CODEX, 'skills', 'lessons-setup', f)]),
     join(CODEX, 'plugin.json'),
     join(CODEX, '.codex-plugin', 'plugin.json'),
     join(CODEX, 'README.md'),
@@ -97,9 +163,11 @@ test('both skills give the template\'s fingerprint, the same path check and the 
   const pathCheck = (s) => s.match(/^node -e "const f=require\('fs'\);for\(const p of .*$/m)?.[0];
   assert.ok(pathCheck(claudeSkill));
   assert.equal(pathCheck(codexSkill), pathCheck(claudeSkill));
-  const nodeRule = (s) => s.match(/^## Before any `node` command\n\n.*$/m)?.[0];
-  assert.match(nodeRule(claudeSkill) || '', /starts with `node\.`, in any case/);
-  assert.equal(nodeRule(codexSkill), nodeRule(claudeSkill));
+  // Round 2: the planted-node rule listed the root for one name. It is now the
+  // check in commands.md, which tests/skills.test.mjs runs.
+  const rule = (s) => s.match(/^## Before any command\n\n.*$/m)?.[0];
+  assert.match(rule(claudeSkill) || '', /Before the first command of any kind, read `commands\.md`, run its check and stop as it says\./);
+  assert.equal(rule(codexSkill), rule(claudeSkill));
   const entry = (s) => s.match(/^ {2}Before each step listed under "The lessons check".*$/m)?.[0];
   assert.ok(entry(claudeSkill));
   assert.equal(entry(codexSkill), entry(claudeSkill));
@@ -113,29 +181,63 @@ function block(text, start, end) {
   return text.slice(at, stop < 0 ? undefined : stop);
 }
 
-test('both skills name the earlier releases the gate accepts, each with a line on what changed since', () => {
+// Each skill keeps the parts it needs only now and then in files beside it,
+// which it reads when a step names them. Antigravity loads only the first
+// 24,000 bytes of a skill's body (agy plugin validate, agy 1.5.19), and the
+// release notes grow with each release.
+const SIDE = ['commands.md', 'releases.md', 'offers.md', 'other-plugins.md'];
+const claudeSide = (f) => read(CLAUDE, 'skills', 'setup', f);
+const codexSide = (f) => read(CODEX, 'skills', 'lessons-setup', f);
+
+test('both skill bodies fit in the 24,000 bytes Antigravity loads', () => {
+  for (const [name, skill] of [['setup', claudeSkill], ['lessons-setup', codexSkill]]) {
+    const front = skill.match(/^---\n[\s\S]*?\n---\n/);
+    assert.ok(front, `${name}: no frontmatter`);
+    const bytes = Buffer.byteLength(skill.slice(front[0].length));
+    assert.ok(bytes <= 24000, `${name}: the body is ${bytes} bytes; Antigravity loads only the first 24000`);
+  }
+});
+
+test('both skills name the files beside them, which are there, and share releases.md and offers.md', () => {
+  for (const [name, skill, dir] of [['setup', claudeSkill, join(CLAUDE, 'skills', 'setup')], ['lessons-setup', codexSkill, join(CODEX, 'skills', 'lessons-setup')]]) {
+    assert.deepEqual(readdirSync(dir).sort(), ['SKILL.md', ...SIDE].sort(), `${name}: the skill's folder holds other files`);
+    for (const f of SIDE) assert.ok(skill.includes(`\`${f}\``), `${name}: SKILL.md never names ${f}`);
+    // Step 1 reports a release by its version only if it reads the list first.
+    const beforeSteps = skill.slice(0, skill.indexOf('### 1. '));
+    assert.match(beforeSteps, /`releases\.md` lists them, with what changed since each: read it when the command prints a value other than this plugin's\./, `${name}: no pointer to releases.md before step 1`);
+    const step1 = skill.slice(skill.indexOf('### 1. '), skill.indexOf('### 2. '));
+    assert.match(step1, /or you find a memory or handoff folder, read `other-plugins\.md` before you report\./, `${name}: step 1 doesn't send the session to other-plugins.md`);
+  }
+  for (const f of ['commands.md', 'releases.md', 'offers.md']) assert.equal(codexSide(f), claudeSide(f), `${f} differs between the copies`);
+  assert.doesNotMatch(codexSide('other-plugins.md'), /\$\{CLAUDE_|CLAUDE_PLUGIN_ROOT|Read tool|Write tool|\/lessons-learned:|lessons-learned:setup/);
+});
+
+test('releases.md names the earlier releases the gate accepts, each with a line on what changed since', () => {
   const gate = read(CLAUDE, 'hooks', 'lessons-gate.mjs');
   const released = [...gate.matchAll(/^ {2}'([0-9a-f]{64})', \/\/ v(\S+)$/gm)].map((m) => [m[2], m[1]]);
   assert.ok(released.length, 'the gate lists no released fingerprint');
+  const releases = claudeSide('releases.md');
+  const listed = [...releases.matchAll(/^- (\d+\.\d+\.\d+): `([0-9a-f]{64})`$/gm)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(listed, released, 'releases.md\'s list of earlier releases differs from the gate\'s RELEASED');
+  const changes = block(releases, '## What changed since earlier releases\n', '\n## ');
+  assert.ok(changes, 'releases.md has no "What changed since earlier releases"');
+  for (const [version] of released) assert.match(changes, new RegExp(`^- \\*\\*${version.replace(/\./g, '\\.')} to `, 'm'), `no line from ${version}`);
   for (const skill of [claudeSkill, codexSkill]) {
-    const listed = [...skill.matchAll(/^- (\d+\.\d+\.\d+): `([0-9a-f]{64})`$/gm)].map((m) => [m[1], m[2]]);
-    assert.deepEqual(listed, released, 'a skill\'s list of earlier releases differs from the gate\'s RELEASED');
-    const changes = block(skill, '## What changed since earlier releases\n', '\n## ');
-    assert.ok(changes, 'a skill has no "What changed since earlier releases"');
-    for (const [version] of released) assert.match(changes, new RegExp(`^- \\*\\*${version.replace(/\./g, '\\.')} to `, 'm'), `no line from ${version}`);
+    assert.doesNotMatch(skill, /^- \d+\.\d+\.\d+: `[0-9a-f]{64}`$/m, 'a skill still lists earlier releases itself');
+    assert.match(skill, /"What changed since earlier releases" in `releases\.md` from that release on/, 'step 2 sends the session to releases.md');
   }
-  assert.equal(block(codexSkill, '## What changed since earlier releases\n', '\n## '), block(claudeSkill, '## What changed since earlier releases\n', '\n## '));
 });
 
 test('both skills make the same offers of a CI step and a pre-commit hook, each only if the user names it', () => {
-  const offers = (s) => block(s, '- **Checks before a merge or commit**', '\nDon\'t add agent hooks');
-  assert.ok(offers(claudeSkill), 'the Claude Code skill has no offers');
-  assert.equal(offers(codexSkill), offers(claudeSkill));
-  const text = offers(claudeSkill);
+  const text = block(claudeSide('offers.md'), '- **Checks before a merge or commit**', '\0');
+  assert.ok(text, 'offers.md has no offers');
   assert.match(text, /add each only if the user named it/);
   assert.match(text, /^ {4}#!\/bin\/sh\n {4}#.*\n {4}exec node dev\/lessons\.mjs --doctor\n/m, 'the .githooks/pre-commit file');
   assert.match(text, /don't run them: give the user `git config core\.hooksPath \.githooks`/);
   for (const skill of [claudeSkill, codexSkill]) {
+    const build = skill.slice(skill.indexOf('### 4. Build'), skill.indexOf('### 5. Verify'));
+    assert.match(build, /^- \*\*Checks before a merge or commit\*\* \(two offers\): add each only if the user named it, as `offers\.md` says\.$/m, 'step 4 names the offers');
+    assert.match(skill, /Read `offers\.md`, and list its two offers apart from the plan/, 'step 3 reads the offers');
     assert.match(skill, /a go-ahead for the plan doesn't take an offer/, 'step 3 keeps the offers out of the plan\'s go-ahead');
     assert.doesNotMatch(skill, /offer to add `node dev\/lessons\.mjs --check`/, 'the old CI offer is still there');
   }
@@ -172,7 +274,8 @@ test('the Codex copy command does not write through a link at the target, even a
 });
 
 test('the path check reports a file, a folder, an absent path, a link (a junction on Windows) and a hard link', (t) => {
-  const {code, rest} = nodeCommand(claudeSkill, 'lstatSync');
+  // The fingerprint command looks with lstatSync too, so the mark is the path check's own.
+  const {code, rest} = nodeCommand(claudeSkill, "s.isSymbolicLink()?'LINK'");
   assert.match(rest, /^LESSONS\.md PLAYBOOK\.md dev /);
   assert.match(rest, / \.gitattributes \.npmignore package\.json$/);
   if (!can.folderLink) return t.skip(NO_FOLDER_LINKS);

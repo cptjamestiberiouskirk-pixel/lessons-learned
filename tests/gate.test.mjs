@@ -7,28 +7,32 @@ import assert from 'node:assert/strict';
 import {spawn, spawnSync} from './child.mjs';
 import {execFileSync} from 'node:child_process';
 import {createHash, randomBytes} from 'node:crypto';
-import {appendFileSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {appendFileSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
-import {can, NO_HARD_LINKS} from './links.mjs';
+import {can, NO_HARD_LINKS, REFUSED} from './links.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PLUGIN = join(ROOT, 'plugins/lessons-learned');
 const GATE = process.env.LESSONS_GATE_SCRIPT || join(PLUGIN, 'hooks/lessons-gate.mjs');
+// The hook file a test starts: GATE, unless a test sets another path to it.
+let gateAt = GATE;
 const TEMPLATE = readFileSync(join(PLUGIN, 'templates/lessons.mjs'), 'utf8');
 const PLAYBOOK = readFileSync(join(PLUGIN, 'templates/PLAYBOOK.md'), 'utf8');
 const OFF = ' To turn this check off: LESSONS_GATE=off (see the lessons-learned README).';
-const REASON_LOOKUP = "Lessons check (PLAYBOOK.md, 'The lessons check'): run `node dev/lessons.mjs <2-4 topic words>` from the repo's top folder and let it finish. Then, just before the call, write a short `Lessons checked:` line alone as your reply's text (a line in thinking or a quoted mention doesn't count), and retry. A new turn (any new message to you but a background task's notice) uses both up, and so does any command with a `git commit` or `git push` in it, even one that fails or never reaches it. If this deny comes back, do both again as above. If it still comes back, check that the lookup finished before the call started and ran from the repo's top folder, with any `cd` there giving the path as its first argument (not a variable or `$(...)`), and that your reply's text starts with exactly `Lessons checked:`." + OFF;
-const REASON_LINE = "Lessons check (PLAYBOOK.md, 'The lessons check'): just before the call, write a short `Lessons checked:` line naming the lessons that apply, alone as your reply's text (a line in thinking or a quoted mention doesn't count), and retry. A new turn (any new message to you but a background task's notice) uses the line up, and so does any command with a `git commit` or `git push` in it, even one that fails or never reaches it. If this deny comes back, write the line again as above, starting it with exactly `Lessons checked:`." + OFF;
-// The reasons of 0.4.0, and the out-of-time reason main had from Q82
-// (735b245) until Q93. No release holds that one, but copies installed from
-// the marketplace in that time do. The gate knows each by its text before
-// OFF, so a result holding only that text counts too. A call an older copy
-// denied never ran.
+const REASON_LOOKUP = "Lessons check (PLAYBOOK.md, 'The lessons check'): run `node dev/lessons.mjs <2-4 topic words>` from the repo's top folder and let it finish. Then, from the same folder, record the lessons that apply by the numbers it printed: `node dev/lessons.mjs --checked section <number> lesson <number>`, or `node dev/lessons.mjs --checked none`. Where its output doesn't name `--checked` (an older dev/lessons.mjs, which doesn't know the record), also write a short `Lessons checked:` line naming the lessons that apply, as your reply's text, and run the record as `node dev/lessons.mjs --checked line`. That script prints its usage for it, but the gate reads the record's command, not its output, so the record counts. Then retry. A new turn (any new message to you but a background task's notice) uses both up, and so does any command with a `git commit` or `git push` in it, even one that fails or never reaches it. If this deny comes back, do both again as above. If it still comes back, check that both finished before the call started and ran from the repo's top folder, with any `cd` there giving the path as its first argument (not a variable or `$(...)`)." + OFF;
+const REASON_LINE = "Lessons check (PLAYBOOK.md, 'The lessons check'): write a short `Lessons checked:` line naming the lessons that apply, as your reply's text, and retry. A line in thinking or a quoted mention doesn't count. Here a `node dev/lessons.mjs --checked` record doesn't count either: the call is in a repo other than the session's, or that repo's dev/lessons.mjs isn't this plugin's. A new turn (any new message to you but a background task's notice) uses the line up, and so does any command with a `git commit` or `git push` in it, even one that fails or never reaches it. If this deny comes back, write the line again, starting it with exactly `Lessons checked:`." + OFF;
+// The reasons of 0.4.0, the out-of-time reason main had from Q82 (735b245)
+// until Q93, and the two main had from Q87 (209db04) until Q121. No release
+// holds the last three, but copies installed from the marketplace in that
+// time do. The gate knows each by its text before OFF, so a result holding
+// only that text counts too. A call an older copy denied never ran.
 const OLD_LOOKUP = "Lessons check (PLAYBOOK.md, 'The lessons check'): run `node dev/lessons.mjs <2-4 topic words>`, write a visible `Lessons checked:` line, then retry.";
 const OLD_LINE = "Lessons check (PLAYBOOK.md, 'The lessons check'): write a visible `Lessons checked:` line naming the lessons that apply, then retry.";
 const OLD_LATE = "Lessons check (PLAYBOOK.md, 'The lessons check'): this turn holds more commands than the gate can read in time, so it denies the call rather than let it through unread. Retry it in the next turn.";
+const Q87_LOOKUP = "Lessons check (PLAYBOOK.md, 'The lessons check'): run `node dev/lessons.mjs <2-4 topic words>` from the repo's top folder and let it finish. Then, just before the call, write a short `Lessons checked:` line alone as your reply's text (a line in thinking or a quoted mention doesn't count), and retry. A new turn (any new message to you but a background task's notice) uses both up, and so does any command with a `git commit` or `git push` in it, even one that fails or never reaches it. If this deny comes back, do both again as above. If it still comes back, check that the lookup finished before the call started and ran from the repo's top folder, with any `cd` there giving the path as its first argument (not a variable or `$(...)`), and that your reply's text starts with exactly `Lessons checked:`.";
+const Q87_LINE = "Lessons check (PLAYBOOK.md, 'The lessons check'): just before the call, write a short `Lessons checked:` line naming the lessons that apply, alone as your reply's text (a line in thinking or a quoted mention doesn't count), and retry. A new turn (any new message to you but a background task's notice) uses the line up, and so does any command with a `git commit` or `git push` in it, even one that fails or never reaches it. If this deny comes back, write the line again as above, starting it with exactly `Lessons checked:`.";
 const OLD_REASONS = [
   ['0.4.0, the lookup', OLD_LOOKUP + OFF],
   ['0.4.0, the line', OLD_LINE + OFF],
@@ -37,11 +41,16 @@ const OLD_REASONS = [
   ['main before Q93, out of time', OLD_LATE + OFF],
   ['main before Q93, out of time before OFF', OLD_LATE],
   ['main before Q93, out of time, with the hook error prefix', `PreToolUse:Bash hook error: ${OLD_LATE}${OFF}`],
+  ['main before Q121, the lookup', Q87_LOOKUP + OFF],
+  ['main before Q121, the line', Q87_LINE + OFF],
+  ['main before Q121, the lookup before OFF', Q87_LOOKUP],
+  ['main before Q121, the line, with the hook error prefix', `PreToolUse:Edit hook error: ${Q87_LINE}${OFF}`],
 ];
 const REASON_LATE = "Lessons check (PLAYBOOK.md, 'The lessons check'): the gate ran out of time before it could read this turn up to the call, so it denies the call rather than let it through unread. Retry it in the next turn. If this deny keeps coming back, tell the user that the gate runs out of time in this session." + OFF;
 const REASON_UNSEEN = "Lessons check (PLAYBOOK.md, 'The lessons check'): the gate didn't find this call in the session's transcript in time, so it denies the call rather than let it through unread. Retry it as the only call in your next reply. If this deny keeps coming back, tell the user that the gate can't find calls in this session's transcript." + OFF;
 const LINE = 'Lessons checked: none apply';
 const LOOKUP = 'node dev/lessons.mjs hook test';
+const RECORD = 'node dev/lessons.mjs --checked none';
 const WIN = process.platform === 'win32';
 // A path as Git Bash would take it in a command: forward slashes.
 const fwd = (p) => p.replace(/\\/g, '/');
@@ -128,6 +137,10 @@ class Transcript {
   lookup(id = `toolu_look${this.n}`) {
     return this.call(id, 'Bash', {command: LOOKUP, description: 'Look up lessons'}, '-- 0 shown; 0 lessons');
   }
+  // The record of the lessons checked, as "The lessons check" step 2 runs it.
+  record(command = RECORD, {id = `toolu_rec${this.n}`, tool = 'Bash'} = {}) {
+    return this.call(id, tool, {command, description: 'Record the lessons checked'}, 'Lessons checked: none apply');
+  }
   compact() {
     return this.push(this.base('user', {promptId: this.promptId, isCompactSummary: true, isVisibleInTranscriptOnly: true, turnPosition: {promptIndex: this.prompts, turnIndex: this.prompts}, turnOrigin: 'human', message: {role: 'user', content: 'This session is being continued from a previous conversation.'}}));
   }
@@ -149,11 +162,16 @@ class Transcript {
   }
 }
 
+// The tests run the gate with the 4 s wait for the current call's record it
+// had before this change (LESSONS_GATE_WAIT_MS), so a call never written is
+// denied in 4 s, not 30. A test of the full wait leaves it out (FULL_WAIT).
+const WAIT = {LESSONS_GATE_WAIT_MS: '4000'};
+const FULL_WAIT = {LESSONS_GATE_WAIT_MS: ''};
 function gate(payload, env = {}, args = []) {
-  const e = {...process.env, ...env};
+  const e = {...process.env, ...WAIT, ...env};
   if (!('LESSONS_GATE' in env)) delete e.LESSONS_GATE;
   const started = performance.now();
-  const r = spawnSync(process.execPath, [...args, GATE], {input: JSON.stringify(payload), encoding: 'utf8', env: e});
+  const r = spawnSync(process.execPath, [...args, gateAt], {input: JSON.stringify(payload), encoding: 'utf8', env: e});
   const ms = performance.now() - started;
   const out = r.stdout.trim();
   let reason = null;
@@ -208,15 +226,219 @@ test('a line written in the same message as the edit passes', () => {
   assert.equal(edit(root, (t) => t.lookup(), {before: [LINE]}).deny, false);
 });
 
-test('a lookup with only --check, --stale, --all or --section is not a lookup', () => {
+// Q121: the API can return the text written before a tool call as a
+// summarized thinking block, which the gate never reads (Q115). A tool call's
+// input is stored as written, so a `node dev/lessons.mjs --checked` call of
+// the session repo's own script counts as the line.
+test('a --checked record with a lookup passes in place of the line, and is never a lookup', () => {
   const root = makeRepo();
-  for (const cmd of ['node dev/lessons.mjs --check', 'node dev/lessons.mjs --stale', 'node dev/lessons.mjs --all', 'node dev/lessons.mjs --dir x --check 2>&1', 'node dev/lessons.mjs --section "The lessons check"', 'node dev/lessons.mjs --section Committing', 'node dev/lessons.mjs --dir . --section Committing']) {
+  assert.equal(edit(root, (t) => t.lookup().record()).deny, false, 'a lookup, then the record');
+  assert.equal(edit(root, (t) => t.record().lookup()).deny, false, 'the record, then a lookup');
+  assert.equal(command(root, 'git commit -m x', (t) => t.lookup().record()).deny, false, 'before a commit');
+  assert.equal(edit(root, (t) => t.record()).reason, REASON_LOOKUP, 'a record with no lookup');
+  assert.equal(edit(root, (t) => t.newMessage().text(LINE).record()).reason, REASON_LOOKUP, 'a record is not a lookup');
+  assert.equal(edit(root, (t) => t.lookup().newMessage().thinking(LINE)).reason, REASON_LOOKUP, 'the line in thinking still does not count');
+  // The gate reads the command, not its output: a release before --checked
+  // answers it with its usage and exit 2, and Claude Code marks that an error.
+  const usage = (t) => t.lookup().newMessage().use('toolu_u', 'Bash', {command: RECORD}).result('toolu_u', 'Exit code 2\nusage: node dev/lessons.mjs [--dir <folder>] [--check]', true);
+  assert.equal(edit(root, usage).deny, false, 'a record an older script answers with its usage');
+  const task = (t) => t.prompt('<task-notification>\n<task-id>b1</task-id>\n</task-notification>', {origin: 'task_notification'});
+  assert.equal(edit(root, (t) => task(t.lookup().record())).deny, false, 'a record before a task notification still counts');
+});
+
+test('a record counts in each form a lookup does, and not as an echo, without a value or of another script', () => {
+  const root = makeRepo();
+  const other = makeRepo({check: false});
+  const evil = join(scratch(), 'lessons.mjs');
+  writeFileSync(evil, TEMPLATE);
+  const counts = ['node dev/lessons.mjs --checked section 3 lesson 12', 'node dev/lessons.mjs --dir . --checked none', `cd "${root}" && node dev/lessons.mjs --checked none`, 'node ./dev/lessons.mjs --checked lesson 1 2>&1', 'node dev/lessons.mjs --section 3 --checked none', 'node dev/lessons.mjs deploy --checked none'];
+  for (const cmd of counts) {
+    for (const tool of ['Bash', 'PowerShell']) assert.equal(edit(root, (t) => t.lookup().record(cmd, {tool})).deny, false, `${tool}: ${cmd}`);
+  }
+  const not = ['node dev/lessons.mjs --checked', 'node dev/lessons.mjs --checked --dir .', 'echo node dev/lessons.mjs --checked none', `cd "${other}" && node dev/lessons.mjs --checked none`, `node "${evil}" --checked none`, 'echo dev/lessons.mjs --checked none'];
+  for (const cmd of not) assert.equal(edit(root, (t) => t.lookup().record(cmd)).reason, REASON_LOOKUP, cmd);
+});
+
+test('a commit uses up the record, the order inside a command counts, and a refused record does not count', () => {
+  const root = makeRepo();
+  const commit = 'git commit -m x';
+  assert.equal(command(root, commit, (t) => t.lookup().record().call('toolu_c1', 'Bash', {command: commit})).reason, REASON_LOOKUP, 'an earlier commit used the record up');
+  assert.equal(command(root, `${RECORD} && ${commit}`, (t) => t.lookup()).deny, false, 'a record before the commit in the current command');
+  assert.equal(command(root, `${commit} && ${RECORD}`, (t) => t.lookup()).reason, REASON_LOOKUP, 'a record after the commit in the current command');
+  assert.equal(edit(root, (t) => t.lookup().call('toolu_c', 'Bash', {command: `${RECORD} && ${commit}`})).reason, REASON_LOOKUP, 'the commit after the record used it up');
+  assert.equal(edit(root, (t) => t.call('toolu_c', 'Bash', {command: `${commit} && ${RECORD}`}).lookup()).deny, false, 'the record after the commit stands');
+  const refused = (t) => t.lookup().newMessage().use('toolu_r', 'Bash', {command: RECORD}).result('toolu_r', 'PreToolUse:Bash hook error: another hook said no', true, {toolDenialKind: 'permission-rule'});
+  assert.equal(edit(root, refused).reason, REASON_LOOKUP, 'a record refused by a hook never ran');
+});
+
+test('where the gate asks only for the line, a record does not count', () => {
+  const other = makeRepo({script: 'other'});
+  assert.equal(edit(other, (t) => t.lookup().record()).reason, REASON_LINE, "the repo's script is not this plugin's");
+  assert.equal(edit(other, (t) => t.newMessage().text(LINE)).deny, false);
+  const gated = makeRepo();
+  const plain = makeRepo({check: false});
+  assert.equal(edit(plain, (t) => t.lookup().record(), {file: join(gated, 'x.txt')}).reason, REASON_LINE, 'the edit is outside the session repo');
+});
+
+// Random arguments after `node dev/lessons.mjs`: with a lookup before it, the
+// call is a record when it holds --checked and a word that is not the value
+// of --dir or --section; with the line before it, it is a lookup when it holds
+// such a word and no --checked. One transcript per case, so the cases are few.
+test('property: a lessons.mjs call is a record or a lookup by its --checked and its words', (ctx) => {
+  const root = makeRepo();
+  const pieces = [['--checked'], ['none'], ['section'], ['lesson'], ['3'], ['deploy'], ['--dir', '.'], ['--section', '3'], ['--check'], ['--json'], ['-x'], ['--leads'], ['--full']];
+  const {seed, byte} = seeded(ctx);
+  for (let i = 0; i < 10; i++) {
+    const args = [];
+    const n = byte() % 6;
+    for (let k = 0; k < n; k++) args.push(...pieces[byte() % pieces.length]);
+    let checked = false;
+    let word = false;
+    for (let j = 0; j < args.length; j++) {
+      if (args[j] === '--dir' || args[j] === '--section') j++;
+      else if (args[j] === '--checked') checked = true;
+      else if (!args[j].startsWith('-')) word = true;
+    }
+    const cmd = `node dev/lessons.mjs ${args.join(' ')}`.trimEnd();
+    const why = `${cmd}, GATE_SEED=${seed}`;
+    assert.equal(edit(root, (t) => t.lookup().record(cmd)).deny, !(checked && word), `as a record: ${why}`);
+    assert.equal(edit(root, (t) => t.newMessage().text(LINE).record(cmd)).deny, !(!checked && word), `as a lookup: ${why}`);
+  }
+});
+
+// --corrections takes its file after "=", in the same word, so the gate never
+// reads the file as a topic word, even a path with spaces in quotes. A call
+// with --review or --corrections is never a lookup, also when a word comes
+// with it, such as a file given after a space: the script prints its usage.
+test('a lookup with only --check, --stale, --all, --section, --review, --corrections or --recent is not a lookup', () => {
+  const root = makeRepo();
+  for (const cmd of ['node dev/lessons.mjs --check', 'node dev/lessons.mjs --stale', 'node dev/lessons.mjs --all', 'node dev/lessons.mjs --dir x --check 2>&1', 'node dev/lessons.mjs --section "The lessons check"', 'node dev/lessons.mjs --section Committing', 'node dev/lessons.mjs --dir . --section Committing',
+    'node dev/lessons.mjs --review', 'node dev/lessons.mjs --dir . --review', 'node dev/lessons.mjs --corrections=t.jsonl', 'node dev/lessons.mjs --corrections="C:/Users/a b/t.jsonl"', "node dev/lessons.mjs '--corrections=/home/a b/t.jsonl'",
+    'node dev/lessons.mjs --corrections t.jsonl', 'node dev/lessons.mjs --corrections "C:/Users/a b/t.jsonl"', 'node dev/lessons.mjs --corrections=C:/Users/a b/t.jsonl', 'node dev/lessons.mjs --corrections= t.jsonl', 'node dev/lessons.mjs --review deploy', 'node dev/lessons.mjs deploy --review', 'node dev/lessons.mjs --review=x cache',
+    // --recent takes its count after "=": with a word, the script prints its usage.
+    'node dev/lessons.mjs --recent 3', 'node dev/lessons.mjs --recent deploy', 'node dev/lessons.mjs --dir . --recent 3', 'node dev/lessons.mjs deploy --recent=2']) {
     const r = edit(root, (t) => t.newMessage().text(LINE).call('toolu_l', 'Bash', {command: cmd}));
     assert.equal(r.deny, true, cmd);
   }
+  const ps = edit(root, (t) => t.newMessage().text(LINE).call('toolu_l', 'PowerShell', {command: 'node dev/lessons.mjs --corrections C:\\t.jsonl'}));
+  assert.equal(ps.deny, true, 'PowerShell --corrections C:\\t.jsonl');
   for (const cmd of [`cd "${root}" && node dev/lessons.mjs commit test`, `node "${join(root, 'dev', 'lessons.mjs')}" hook`, 'node ./dev/lessons.mjs --dir . skill']) {
     const r = edit(root, (t) => t.newMessage().text(LINE).call('toolu_l', 'PowerShell', {command: cmd}));
     assert.equal(r.deny, false, cmd);
+  }
+});
+
+// The setup and review skills run Node by the full path their check found
+// (Codex's round 2 on PR 50), so the gate must read such a command as it reads
+// `node`: by the program's name, in sh and after PowerShell's `&`.
+test('a lookup and a record run by Node\'s full path count, in sh and in PowerShell', () => {
+  const root = makeRepo();
+  const forms = [['Bash', '"/c/Program Files/nodejs/node"'], ['Bash', '"C:/Program Files/nodejs/node.exe"'], ['Bash', '/usr/local/bin/node'], ['PowerShell', '& "C:\\Program Files\\nodejs\\node.exe"'], ['PowerShell', '& "/usr/bin/node"']];
+  for (const [tool, node] of forms) {
+    const look = edit(root, (t) => t.newMessage().text(LINE).call('toolu_l', tool, {command: `${node} dev/lessons.mjs deploy`}));
+    assert.equal(look.deny, false, `a lookup: ${tool}: ${node}`);
+    const rec = edit(root, (t) => t.newMessage().call('toolu_l', tool, {command: `${node} dev/lessons.mjs deploy`}).record(`${node} dev/lessons.mjs --checked none`, {tool}));
+    assert.equal(rec.deny, false, `a lookup and a record: ${tool}: ${node}`);
+  }
+});
+
+// PR 50, Codex round 2: the skills run the plugin's own templates/lessons.mjs
+// on the repo, never the repo's dev/lessons.mjs, so the gate counts that too:
+// the template beside the hook, named by the hook's own path, with one --dir
+// that is the session's repo root. Anything else counts as nothing.
+test("a lookup and a record with the plugin's own template and --dir at the repo root count", () => {
+  const root = makeRepo();
+  const own = fwd(join(dirname(GATE), '..', 'templates', 'lessons.mjs'));
+  mkdirSync(join(root, 'sub'));
+  for (const tool of ['Bash', 'PowerShell']) {
+    const call = tool === 'Bash' ? 'node' : '& node';
+    for (const look of [`${call} "${own}" --dir . deploy`, `${call} "${own}" --dir "${fwd(root)}" deploy`, `${call} "${own}" deploy hook --dir .`, `cd sub; ${call} "${own}" --dir .. deploy`]) {
+      assert.equal(edit(root, (t) => t.newMessage().text(LINE).call('toolu_l', tool, {command: look})).deny, false, `a lookup: ${tool}: ${look}`);
+    }
+    const both = edit(root, (t) => t.newMessage().call('toolu_l', tool, {command: `${call} "${own}" --dir . deploy`}).record(`${call} "${own}" --dir . --checked none`, {tool}));
+    assert.equal(both.deny, false, `a lookup and a record: ${tool}`);
+  }
+});
+
+test("the plugin's template counts as nothing with no --dir, another --dir, two of them, or under another path", (t) => {
+  const root = makeRepo();
+  const other = makeRepo();
+  const own = fwd(join(dirname(GATE), '..', 'templates', 'lessons.mjs'));
+  // A copy in the repo under the plugin's own folder names, and one beside it.
+  const alike = join(root, 'plugins', 'lessons-learned', 'templates');
+  mkdirSync(alike, {recursive: true});
+  writeFileSync(join(alike, 'lessons.mjs'), TEMPLATE);
+  const not = [
+    ['no --dir', `node "${own}" deploy`],
+    ['--dir at another repo', `node "${own}" --dir "${fwd(other)}" deploy`],
+    ['--dir above the repo', `node "${own}" --dir .. deploy`],
+    ['--dir below the repo', `node "${own}" --dir plugins deploy`],
+    ['two --dir', `node "${own}" --dir . --dir "${fwd(other)}" deploy`],
+    ['two --dir, the repo last', `node "${own}" --dir "${fwd(other)}" --dir . deploy`],
+    ['--dir from a variable', `node "${own}" --dir $D deploy`],
+    ['--dir with no value', `node "${own}" deploy --dir`],
+    ['--dir=', `node "${own}" --dir=. deploy`],
+    ['run from another folder', `cd "${fwd(other)}" && node "${own}" --dir . deploy`],
+    ['a copy in the repo', 'node plugins/lessons-learned/templates/lessons.mjs --dir . deploy'],
+    ['the template from a variable', 'node "$T/templates/lessons.mjs" --dir . deploy'],
+  ];
+  if (can.folderLink) {
+    symlinkSync(join(dirname(GATE), '..', 'templates'), join(root, 'linked'), 'junction');
+    not.push(['a folder link to the templates in the repo', 'node linked/lessons.mjs --dir . deploy']);
+  }
+  let fileLink = true;
+  try {
+    mkdirSync(join(root, 'soft'));
+    symlinkSync(join(dirname(GATE), '..', 'templates', 'lessons.mjs'), join(root, 'soft', 'lessons.mjs'), 'file');
+    not.push(['a link to the template in the repo', 'node soft/lessons.mjs --dir . deploy']);
+  } catch (e) {
+    if (!REFUSED.includes(e.code)) throw e;
+    fileLink = false;
+  }
+  for (const [why, cmd] of not) {
+    assert.equal(edit(root, (t) => t.newMessage().text(LINE).call('toolu_l', 'Bash', {command: cmd})).reason, REASON_LOOKUP, `as a lookup: ${why}`);
+    const rec = cmd.replace(/ deploy/, ' --checked none');
+    assert.equal(edit(root, (t) => t.lookup().record(rec)).reason, REASON_LOOKUP, `as a record: ${why}`);
+  }
+  // In a repo whose own script is not a known one, the gate asks for the line
+  // only, and a record with the template is not that line.
+  const changed = makeRepo({script: 'changed'});
+  assert.equal(edit(changed, (t) => t.newMessage().call('toolu_l', 'Bash', {command: `node "${own}" --dir . deploy`}).record(`node "${own}" --dir . --checked none`)).reason, REASON_LINE, 'a changed repo script');
+  t.diagnostic(`links staged: folder ${can.folderLink}, file ${fileLink}`);
+});
+
+// The hook started through a folder link (an install folder that is a link):
+// the template counts by the path the hook was started with, and by its real
+// path, and by no other link to it.
+test("the plugin's template counts by the path the hook was started with", (t) => {
+  if (!can.folderLink) return t.skip('no folder link can be made here');
+  const root = makeRepo();
+  const at = scratch();
+  symlinkSync(join(dirname(GATE), '..'), join(at, 'install'), 'junction');
+  symlinkSync(join(dirname(GATE), '..'), join(at, 'second'), 'junction');
+  const real = fwd(realpathSync.native(join(dirname(GATE), '..', 'templates', 'lessons.mjs')));
+  gateAt = join(at, 'install', 'hooks', 'lessons-gate.mjs');
+  try {
+    const run = (path) => edit(root, (x) => x.newMessage().text(LINE).call('toolu_l', 'Bash', {command: `node "${path}" --dir . deploy`}));
+    assert.equal(run(`${fwd(at)}/install/templates/lessons.mjs`).deny, false, 'the path the hook was started with');
+    assert.equal(run(real).deny, false, 'the real path');
+    assert.equal(run(`${fwd(at)}/second/templates/lessons.mjs`).reason, REASON_LOOKUP, 'another link to the plugin');
+  } finally {
+    gateAt = GATE;
+  }
+});
+
+// Q151: a lookup prints the top matches unless it has --full. The gate reads
+// the command, not its output, so a lookup with --full counts as one, and
+// --full takes no value: alone, or with only a record's words, it is no
+// lookup.
+test('a lookup with --full counts, and --full alone or in a record is no lookup', () => {
+  const root = makeRepo();
+  for (const cmd of ['node dev/lessons.mjs --full hook test', 'node dev/lessons.mjs hook --full', 'node dev/lessons.mjs --dir . --full skill']) {
+    for (const tool of ['Bash', 'PowerShell']) assert.equal(edit(root, (t) => t.newMessage().text(LINE).call('toolu_l', tool, {command: cmd})).deny, false, `${tool}: ${cmd}`);
+  }
+  for (const cmd of ['node dev/lessons.mjs --full', 'node dev/lessons.mjs --dir . --full', 'node dev/lessons.mjs --full --checked none']) {
+    assert.equal(edit(root, (t) => t.newMessage().text(LINE).call('toolu_l', 'Bash', {command: cmd})).reason, REASON_LOOKUP, cmd);
   }
 });
 
@@ -1117,18 +1339,32 @@ test('a call the gate denied for lack of time never ran', () => {
   assert.equal(edit(root, denied).deny, false);
 });
 
-// Claude Code ends the hook at hooks.json's timeout, and so may Codex. The
-// deadline leaves 3 seconds of it for Node's start (behind a shell, in Codex)
-// and for the last piece of work before the gate looks at the clock.
+// Claude Code ends the hook at hooks.json's timeout, and so may Codex. Each
+// tool's deadline (DEADLINE in Claude Code, CODEX_DEADLINE in Codex) leaves 3
+// seconds of its timeout for Node's start (behind a shell, in Codex) and for
+// the last piece of work before the gate looks at the clock.
 test('the gate\'s deadline is well inside the timeout hooks.json gives it, in both copies', () => {
-  const m = /^const DEADLINE = (\d+);/m.exec(readFileSync(GATE, 'utf8'));
-  assert.ok(m, 'const DEADLINE = <ms>; in the gate');
-  for (const dir of [PLUGIN, join(ROOT, 'plugins/lessons-learned-codex')]) {
+  const src = readFileSync(GATE, 'utf8');
+  for (const [dir, name] of [[PLUGIN, 'DEADLINE'], [join(ROOT, 'plugins/lessons-learned-codex'), 'CODEX_DEADLINE']]) {
+    const m = new RegExp(`^const ${name} = (\\d+);`, 'm').exec(src);
+    assert.ok(m, `const ${name} = <ms>; in the gate`);
     const hooks = JSON.parse(readFileSync(join(dir, 'hooks/hooks.json'), 'utf8'));
     const gates = hooks.hooks.PreToolUse.flatMap((x) => x.hooks);
     assert.ok(gates.length > 0, dir);
-    for (const h of gates) assert.ok(h.timeout * 1000 - Number(m[1]) >= 3000, `${dir}: timeout ${h.timeout} s, deadline ${m[1]} ms`);
+    for (const h of gates) assert.ok(h.timeout * 1000 - Number(m[1]) >= 3000, `${dir}: timeout ${h.timeout} s, ${name} ${m[1]} ms`);
   }
+});
+
+// The wait for the current call ends 30 s after Node's start, which leaves
+// 2 s before the deadline to read the turn. Checked in the source, as a
+// budget in milliseconds is measured, not asserted. Fails on review round
+// 1's mutant, POLL_UNTIL at 5800, which passed every test then.
+test('the wait for the current call ends at least 2 s before the gate\'s deadline', () => {
+  const src = readFileSync(GATE, 'utf8');
+  const until = /^const POLL_UNTIL = (\d+);/m.exec(src);
+  const deadline = /^const DEADLINE = (\d+);/m.exec(src);
+  assert.ok(until && deadline, 'const POLL_UNTIL = <ms>; and const DEADLINE = <ms>; in the gate');
+  assert.ok(Number(deadline[1]) - Number(until[1]) >= 2000, `POLL_UNTIL ${until[1]} ms, DEADLINE ${deadline[1]} ms`);
 });
 
 // bash on Linux reads a CR inside a word as part of it, so `a<CR>b` is one
@@ -1795,8 +2031,9 @@ test('a fingerprint mismatch drops the lookup and changes the reason; line endin
 });
 
 // Each release's script, from its tag. A clone without the tags (CI checks out
-// one commit) has none, and the tests that need them skip.
-const RELEASES = ['v0.2.0', 'v0.2.1', 'v0.3.0', 'v0.3.1', 'v0.4.0'];
+// one commit) has none, and the tests that need them skip. A release is listed
+// in the PR that makes it, before its tag exists, and is skipped until then.
+const RELEASES = ['v0.2.0', 'v0.2.1', 'v0.3.0', 'v0.3.1', 'v0.4.0', 'v0.5.0', 'v0.6.0', 'v0.7.0'];
 // The release tags in this clone (vX.Y.Z), or none where git can't list them.
 function releaseTags() {
   try {
@@ -1814,13 +2051,23 @@ function releaseScript(tag) {
   }
 }
 
-test('a repo with an earlier release\'s script still needs a lookup', (t) => {
+test('a repo with an earlier release\'s script still needs a lookup, and its record counts', (t) => {
   const found = RELEASES.map((tag) => [tag, releaseScript(tag)]).filter(([, text]) => text !== null);
   if (!found.length) return t.skip('no release tags in this clone');
   for (const [tag, text] of found) {
     const root = makeRepo({script: {text}});
     assert.equal(edit(root, (s) => s.newMessage().text(LINE)).reason, REASON_LOOKUP, `${tag}: a line alone`);
     assert.equal(edit(root, ready).deny, false, `${tag}: a lookup and a line`);
+    // Where the lookup doesn't name --checked, as before v0.5.0, REASON_LOOKUP
+    // asks for the record as `--checked line`. The releases before v0.5.0
+    // answer it with their usage and exit 2, and v0.5.0 and later with an error
+    // about its argument and exit 2. The line may be lost to a thinking block. The record
+    // still counts.
+    const old = spawnSync(process.execPath, ['dev/lessons.mjs', '--checked', 'line'], {cwd: root, encoding: 'utf8'});
+    assert.equal(old.status, 2, `${tag}: answers --checked line with exit 2`);
+    const call = (s) => s.newMessage().thinking(LINE).use('toolu_old', 'Bash', {command: 'node dev/lessons.mjs --checked line'}).result('toolu_old', `Exit code 2\n${old.stdout}${old.stderr}`, true);
+    assert.equal(edit(root, (s) => call(s.lookup())).deny, false, `${tag}: a lookup and the record, the line only in thinking`);
+    assert.equal(edit(root, call).reason, REASON_LOOKUP, `${tag}: the record with no lookup`);
   }
 });
 
@@ -2086,11 +2333,15 @@ test('a turn start for another prompt_id fails open, and without prompt_id an ol
 // Runs the hook with a preload that reports, on stderr, when the hook first
 // reads the transcript, so the test can act after that read whatever Node's
 // start cost, and, as the hook exits, how long it ran after that read, timed
-// inside the hook so the exit itself isn't counted. With GATE_CLOCK_STEP in
+// inside the hook so the exit itself isn't counted, and the hook's clock
+// (performance.now, ms after Node's start) then. With GATE_CLOCK_STEP in
 // extra, the wall clock (Date.now) steps that many ms at that first read, as
-// a time sync can step it. Returns {done, looked, waited}: looked resolves at
-// that first read, or with null if the hook exits without one; waited() is
-// the time the hook reported, or null.
+// a time sync can step it. With GATE_SLOW_START, the preload spins that many
+// ms before the hook runs, as a slow start of Node would take them. Returns
+// {done, looked, waited, ended, reads}: looked resolves at that first read, or with
+// null if the hook exits without one; waited() is the time the hook reported,
+// or null; ended() is the hook's clock at its exit, or null; reads() is the
+// number of reads of the transcript, or null.
 function watched(p, extra = {}) {
   const dir = scratch();
   const preload = join(dir, 'signal.mjs');
@@ -2108,13 +2359,16 @@ function watched(p, extra = {}) {
       'const now = Date.now;',
       'Date.now = () => now.call(Date) + (told === null ? 0 : step);',
       'fs.openSync = function (p, ...rest) { const f = open.call(this, p, ...rest); if (String(p) === want) fd = f; return f; };',
-      "fs.readSync = function (f, ...rest) { const n = read.call(this, f, ...rest); if (f === fd && told === null) { told = performance.now(); process.stderr.write('looked\\n'); } return n; };",
-      "process.on('exit', () => { if (told !== null) process.stderr.write(`waited ${performance.now() - told}\\n`); });",
+      'let reads = 0;',
+      "fs.readSync = function (f, ...rest) { const n = read.call(this, f, ...rest); if (f === fd) reads++; if (f === fd && told === null) { told = performance.now(); process.stderr.write('looked\\n'); } return n; };",
+      "process.on('exit', () => { const end = performance.now(); if (told !== null) process.stderr.write(`waited ${end - told}\\n`); process.stderr.write(`reads ${reads}\\n`); process.stderr.write(`ended ${end}\\n`); });",
       'syncBuiltinESMExports();',
+      'const slow = Number(process.env.GATE_SLOW_START || 0);',
+      'while (performance.now() < slow);',
       '',
     ].join('\n'),
   );
-  const env = {...process.env, ...extra, GATE_TRANSCRIPT: p.transcript_path};
+  const env = {...process.env, ...WAIT, ...extra, GATE_TRANSCRIPT: p.transcript_path};
   delete env.LESSONS_GATE;
   const {child, done} = spawn(process.execPath, ['--import', pathToFileURL(preload).href, GATE], {env});
   let err = '';
@@ -2130,7 +2384,15 @@ function watched(p, extra = {}) {
     const m = /waited ([\d.]+)/.exec(err);
     return m ? Number(m[1]) : null;
   };
-  return {done, looked, waited};
+  const ended = () => {
+    const m = /ended ([\d.]+)/.exec(err);
+    return m ? Number(m[1]) : null;
+  };
+  const reads = () => {
+    const m = /reads (\d+)/.exec(err);
+    return m ? Number(m[1]) : null;
+  };
+  return {done, looked, waited, ended, reads};
 }
 
 const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -2145,8 +2407,13 @@ function lateCall(t, root, id, input) {
 }
 
 // Claude Code can write the current call's record after its hook starts: in
-// Q92's tests, up to 5.9 s after the record's own time. The hook waits 1.3 s
-// for it (before this change it waited 300 ms, then let the call through).
+// Q92's tests, up to 5.9 s after the record's own time, for the first of two
+// calls in a message. The hook waits for it until 4 s after Node's start. In
+// Q93 it waited 1.3 s from the wait's start, then denied the call as not
+// found, and before Q93 it waited 300 ms, then let the call through. The
+// 2,600 ms case fails on Q93's hook (e025017), and the slow start on a hook
+// whose 4 s run from the wait's start, which runs past the deadline. The
+// gate now waits 30 s; this test runs it with the 4 s wait (WAIT).
 test('the hook waits for the current call to reach the transcript, then judges it, and denies a call that never comes', {timeout: 120_000}, async () => {
   const root = makeRepo();
   const t = new Transcript(root).prompt();
@@ -2164,12 +2431,27 @@ test('the hook waits for the current call to reach the transcript, then judges i
   await pause(700);
   appendFileSync(path, lateCall(t, root, 'toolu_later', input));
   assert.equal(reasonOf((await two.done).stdout), REASON_LOOKUP, 'the call came 700 ms after the first look and was judged');
-  // Never written: denied, and only after the wait.
-  const three = watched(payload(t, path, 'Write', input, 'toolu_never', {cwd: root}));
-  assert.notEqual(await three.looked, null, 'the hook exited without reading the transcript');
-  assert.equal(reasonOf((await three.done).stdout), REASON_UNSEEN, 'a call never written is denied');
-  const waited = three.waited();
-  assert.ok(waited !== null && waited >= 1280, `denied ${Math.round(waited)} ms after its first look, before the 1.3 s wait was over`);
+  // Appended 2,600 ms after the first look: past Q93's 1.3 s wait, and about
+  // as far inside this one.
+  const latest = watched(payload(t, path, 'Write', input, 'toolu_latest', {cwd: root}));
+  assert.notEqual(await latest.looked, null, 'the hook exited without reading the transcript');
+  await pause(2600);
+  appendFileSync(path, lateCall(t, root, 'toolu_latest', input));
+  assert.equal(reasonOf((await latest.done).stdout), REASON_LOOKUP, 'the call came 2,600 ms after the first look and was judged');
+  // Never written: denied, and only once 4 s have passed since Node's start.
+  const never = watched(payload(t, path, 'Write', input, 'toolu_never', {cwd: root}));
+  assert.notEqual(await never.looked, null, 'the hook exited without reading the transcript');
+  assert.equal(reasonOf((await never.done).stdout), REASON_UNSEEN, 'a call never written is denied');
+  const ended = never.ended();
+  // How long past 4 s it ends is measured, not asserted (dev/release-state.md).
+  // The test of the 2 s before the deadline checks POLL_UNTIL in the source.
+  assert.ok(ended !== null && ended >= 4000, `denied ${Math.round(ended)} ms after Node's start, before the wait was over`);
+  // Never written, with 3 s of Node's start gone before the hook runs: the
+  // wait still ends 4 s after the start, so the deny is the one for a call
+  // not found, not the one for running out of time.
+  const slow = watched(payload(t, path, 'Write', input, 'toolu_never', {cwd: root}), {GATE_SLOW_START: '3000'});
+  assert.notEqual(await slow.looked, null, 'the hook exited without reading the transcript');
+  assert.equal(reasonOf((await slow.done).stdout), REASON_UNSEEN, 'after a slow start, a call never written is denied as not found');
 });
 
 // The wait is timed on performance.now, as the deadline is, so a step of the
@@ -2193,7 +2475,68 @@ test('a step of the wall clock during the wait for the current call neither ends
   assert.equal(reasonOf((await ahead.done).stdout), REASON_LOOKUP, 'the wall clock stepped a minute ahead, and the call that came 300 ms later was judged');
   const back = watched(payload(t, path, 'Write', input, 'toolu_back', {cwd: root}), {GATE_CLOCK_STEP: '-60000'});
   assert.notEqual(await back.looked, null, 'the hook exited without reading the transcript');
-  assert.equal(reasonOf((await back.done).stdout), REASON_UNSEEN, 'the wall clock stepped a minute back, and a call never written was denied as not found after the 1.3 s wait');
+  assert.equal(reasonOf((await back.done).stdout), REASON_UNSEEN, 'the wall clock stepped a minute back, and a call never written was denied as not found after the wait');
+});
+
+// Claude Code writes a call's record only once the whole message the call is
+// in has streamed, and it starts the call's hook before that: in probes of
+// 2.1.333 (dev/release-state.md, "The lessons gate's wait"), the first call
+// of a message that a long Write followed had no record for 8 s, and none in
+// 20 s with a longer Write. So the gate waits 30 s, inside a 32 s deadline.
+// Here the record comes 6 s after the hook's first look: judged. On main's
+// hook (1ab1620), which waits 4 s, it is denied as not found.
+test('a call whose record comes 6 s after the hook starts is judged, not denied as not found', {timeout: 60_000}, async () => {
+  const root = makeRepo();
+  const t = new Transcript(root).prompt();
+  t.lookup();
+  const path = t.write();
+  const input = {file_path: join(root, 'x.txt'), content: 'x'};
+  const one = watched(payload(t, path, 'Write', input, 'toolu_six', {cwd: root}), FULL_WAIT);
+  assert.notEqual(await one.looked, null, 'the hook exited without reading the transcript');
+  await pause(6000);
+  appendFileSync(path, lateCall(t, root, 'toolu_six', input));
+  assert.equal(reasonOf((await one.done).stdout), REASON_LOOKUP, 'the call came 6 s after the first look and was judged');
+});
+
+// Over a wait of up to 30 s, the gate reads the transcript only when its size
+// has changed, and once more at the last look. Here nothing is appended
+// during a 1.5 s wait: a gate that reads the last chunk at every look, as
+// main's (1ab1620) does every 15 ms for 4 s, reads it hundreds of times.
+test('the wait reads the transcript again only when its size changes, and at its last look', {timeout: 60_000}, async () => {
+  const root = makeRepo();
+  const t = new Transcript(root).prompt();
+  t.lookup();
+  const path = t.write();
+  const input = {file_path: join(root, 'x.txt'), content: 'x'};
+  const one = watched(payload(t, path, 'Write', input, 'toolu_still', {cwd: root}), {LESSONS_GATE_WAIT_MS: '1500'});
+  assert.equal(reasonOf((await one.done).stdout), REASON_UNSEEN, 'a call never written is denied');
+  const reads = one.reads();
+  assert.ok(reads !== null && reads < 20, `${reads} reads of the transcript`);
+});
+
+// A message's records land at once when it ends, so a call's record can come
+// with over 1 MB of later records (its message's later calls' results). The
+// look after the file grew reads all it gained, so the call is found then,
+// not at the wait's last look 30 s after Node's start. With the deadline at
+// 10 s, a gate that finds it only at the last look runs out of time first
+// and denies it as late, as this change's first version (the wait's looks
+// read only the last 1 MB) did.
+test('a call whose record comes with over 1 MB of later records is found at the next look, not the last', {timeout: 60_000}, async () => {
+  const root = makeRepo();
+  const t = new Transcript(root).prompt();
+  t.lookup();
+  const path = t.write();
+  const input = {file_path: join(root, 'x.txt'), content: 'x'};
+  const one = watched(payload(t, path, 'Write', input, 'toolu_bulk', {cwd: root}), {...FULL_WAIT, LESSONS_GATE_DEADLINE_MS: '10000'});
+  assert.notEqual(await one.looked, null, 'the hook exited without reading the transcript');
+  await pause(500);
+  const late = new Transcript(root);
+  late.n = t.n;
+  late.msg = 99;
+  late.use('toolu_bulk', 'Write', input);
+  for (let i = 0; i < 12; i++) late.result(`toolu_big${i}`, 'y'.repeat(100 * 1024));
+  appendFileSync(path, `${late.lines.join('\n')}\n`);
+  assert.equal(reasonOf((await one.done).stdout), REASON_LOOKUP, 'the call came with 1.2 MB after it and was judged');
 });
 
 test('a lowered deadline also ends the wait for the current call, which is then denied as late', {timeout: 60_000}, async () => {
@@ -2205,11 +2548,12 @@ test('a lowered deadline also ends the wait for the current call, which is then 
   const path = t.write();
   const input = {file_path: join(root, 'x.txt'), content: 'x'};
   // The deadline is 600 ms after Node's start. The call reaches the
-  // transcript 1,100 ms after the hook's first look: inside the 1.3 s wait,
-  // past the deadline. The gate is out of time then, so it denies the call
-  // as late, in this session's transcript and in another session's, where a
-  // call it can't find would pass. A hook whose wait ignores the deadline
-  // finds the call and lets it through.
+  // transcript 1,100 ms after the hook's first look: inside the wait, which
+  // runs until 4 s after Node's start, and past the deadline. The gate is
+  // out of time then, so it denies the call as late, in this session's
+  // transcript and in another session's, where a call it can't find would
+  // pass. A hook whose wait ignores the deadline finds the call and lets it
+  // through.
   for (const [session, where] of [['sess-1', "this session's transcript"], ['sess-2', "another session's transcript"]]) {
     const id = `toolu_slow_${session}`;
     const one = watched(payload(t, path, 'Write', input, id, {cwd: root, session_id: session}), {LESSONS_GATE_DEADLINE_MS: '600'});
@@ -2291,10 +2635,11 @@ test('a record that holds the call in a shape the gate does not read lets it thr
 // The look for this session's records checks the deadline too. A 33 MB
 // transcript of short lines that pass its quick text test and fail to parse
 // takes it seconds (3.5 s on the PC this was written on, and over 1.1 s on
-// each CI system at 134d106). With the deadline 1.8 s after Node's start,
-// the 1.3 s wait ends before it (about 1.36 s after the start here), and the
-// look stops there and denies. It fails on 1f68aba, which read all 32 MB and
-// let the call through.
+// each CI system at 134d106). With the deadline 4.5 s after Node's start,
+// the wait ends before it (its last look starts at 4 s and reads the 32 MB
+// window), and the look stops there and denies. It fails on 1f68aba, which
+// read all 32 MB and let the call through. With Q93's 1.3 s wait the
+// deadline was 1.8 s; at 1.8 s the wait itself now runs out of time first.
 test("the look for this session's records stops at the deadline", {timeout: 60_000}, () => {
   const root = makeRepo();
   const input = {file_path: join(root, 'x.txt'), content: 'x'};
@@ -2305,7 +2650,7 @@ test("the look for this session's records stops at the deadline", {timeout: 60_0
   writeFileSync(path, `${JSON.stringify({sessionId: 'sess-1', type: 'user', message: {role: 'user', content: 'x'}})}\n`);
   for (let n = 0; n < 33; n++) appendFileSync(path, block);
   const p = {session_id: 'sess-1', transcript_path: path, cwd: root, prompt_id: 'prompt-1', hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: input, tool_use_id: 'toolu_never'};
-  assert.equal(gate(p, {LESSONS_GATE_DEADLINE_MS: '1800'}).reason, REASON_LATE);
+  assert.equal(gate(p, {LESSONS_GATE_DEADLINE_MS: '4500'}).reason, REASON_LATE);
 });
 
 test('the hook imports only fs, path and crypto, and calls no write, spawn or network function', () => {
@@ -2355,6 +2700,96 @@ test('setup writes the line before it builds, and the setup e2e runs with this p
   assert.doesNotMatch(runSetup, /disableAllHooks/, 'run-setup.ps1 turns every hook off, the gate included');
 });
 
+// The gate asks for a lookup with an earlier release's script before an edit,
+// so setup removes a script it replaces before its first write: then the line
+// alone lets the write through, and setup never runs the old script.
+test('setup removes a script it replaces before its first write, and the gate then asks only for the line', (t) => {
+  for (const skill of ['plugins/lessons-learned/skills/setup/SKILL.md', 'plugins/lessons-learned-codex/skills/lessons-setup/SKILL.md']) {
+    const text = readFileSync(join(ROOT, skill), 'utf8');
+    const build = text.slice(text.indexOf('### 4. Build'), text.indexOf('### 5. Verify'));
+    const remove = build.indexOf("unlinkSync('dev/lessons.mjs')");
+    const copies = build.indexOf('Bring each template in');
+    assert.ok(remove >= 0 && copies >= 0, `${skill}: step 4 names the removal and the copies`);
+    assert.ok(remove < copies, `${skill}: step 4 removes a script it replaces before its first copy`);
+  }
+  const old = RELEASES.map(releaseScript).find((text) => text !== null);
+  if (old === undefined) return t.skip('no release tags in this clone');
+  const root = makeRepo({script: {text: old}});
+  assert.equal(edit(root, (s) => s.newMessage().text(LINE)).reason, REASON_LOOKUP, 'with the release\'s script, a line alone');
+  rmSync(join(root, 'dev/lessons.mjs'));
+  assert.equal(edit(root, (s) => s.newMessage().text(LINE)).deny, false, 'with it removed, a line alone');
+});
+
+// In an end-to-end run (2026-11-30) a session kept a 0.3.1 script, ran the
+// lookup and made its first edit before it wrote the line. The deny then led it
+// to run the old script twice more. With a kept script the line comes first.
+// PR 50, Codex round 2: the lookup is made with the plugin's own copy, so
+// setup runs no kept script at all.
+test('with an earlier release\'s script kept, setup writes the line before its lookup with the plugin\'s copy, and the two let the edit through', (t) => {
+  for (const skill of ['plugins/lessons-learned/skills/setup/SKILL.md', 'plugins/lessons-learned-codex/skills/lessons-setup/SKILL.md']) {
+    const text = readFileSync(join(ROOT, skill), 'utf8');
+    const build = text.slice(text.indexOf('### 4. Build'), text.indexOf('### 5. Verify'));
+    const line = build.indexOf('write the line `Lessons checked: ');
+    const run = build.indexOf('run that lookup once');
+    assert.ok(line >= 0 && run > line, `${skill}: step 4 names the line, then the lookup`);
+    assert.match(build.slice(line, run), /After writing the line, $/, `${skill}: step 4 runs that lookup after the line`);
+    assert.doesNotMatch(build, /`node dev\/lessons\.mjs /, `${skill}: step 4 runs the repo's script`);
+    assert.ok(build.includes('`node "<script>" --dir . setup`'), `${skill}: step 4 gives the lookup with the plugin's copy`);
+  }
+  const old = RELEASES.map(releaseScript).find((text) => text !== null);
+  if (old === undefined) return t.skip('no release tags in this clone');
+  const root = makeRepo({script: {text: old}});
+  const own = fwd(join(dirname(GATE), '..', 'templates', 'lessons.mjs'));
+  const look = {command: `node "${own}" --dir . setup`};
+  assert.equal(edit(root, (s) => s.call('toolu_l', 'Bash', look)).reason, REASON_LOOKUP, 'the lookup alone');
+  assert.equal(edit(root, (s) => s.newMessage().text(LINE).call('toolu_l', 'Bash', look)).deny, false, 'the line, then the lookup with the plugin\'s copy');
+  assert.equal(edit(root, (s) => s.newMessage().text(LINE).lookup()).deny, false, 'the line, then the lookup with the kept script, as before');
+});
+
+// Review round 1 of the hold (2026-11-30), from its gate probe: with a kept
+// earlier release's script and no lessons check in PLAYBOOK.md yet, the line
+// alone lets the write through that brings the check in, and from then on the
+// gate asks for a lookup with the old script. Step 4 also ran that lookup on the
+// fingerprint of step 1, which may be a turn old, and removed a replaced script
+// under a `dev` that the path check could show as a link.
+test('with an earlier release\'s script kept, setup runs its lookup once PLAYBOOK.md has the lessons check', (t) => {
+  for (const skill of ['plugins/lessons-learned/skills/setup/SKILL.md', 'plugins/lessons-learned-codex/skills/lessons-setup/SKILL.md']) {
+    const text = readFileSync(join(ROOT, skill), 'utf8');
+    const build = text.slice(text.indexOf('### 4. Build'), text.indexOf('### 5. Verify'));
+    const run = build.indexOf('run that lookup once');
+    assert.ok(run >= 0, `${skill}: step 4 names the lookup`);
+    assert.doesNotMatch(build, /If the user keeps an earlier release|fingerprint command again/, `${skill}: step 4 has no run that waits on a hash`);
+    assert.match(build.slice(run, run + 300), /right after the (write|copy or edit) that brings the check in/, `${skill}: step 4 runs that lookup once a write brings the lessons check in`);
+    assert.match(build, /shows `dev` as a `folder` and the script as a plain `file`/, `${skill}: step 4 removes a script only from a plain dev folder`);
+    // The first call the gate checks: any Write or Edit in Claude Code, an
+    // apply_patch in Codex (a copy through node is not gated there). The line
+    // and the removal come before Codex's first copy too.
+    const codex = skill.includes('codex');
+    const first = codex ? 'edit' : 'write';
+    const early = codex ? 'copy or edit' : 'write';
+    assert.ok(build.includes(`before the first ${early} of this step, write the line`), `${skill}: the line comes before the first ${early}`);
+    // The message quotes the whole phrase. "once" is also in the anchor of
+    // `run` above, so removing or replacing that word fails there first.
+    assert.ok(build.includes(`run that lookup once: before the first ${first}`), `${skill}: the lookup's timing follows its anchor`);
+    const timing = `once: before the first ${first} if \`PLAYBOOK.md\` already has the lessons check, or else right after the ${early} that brings the check in, before the next ${first}.`;
+    assert.ok(build.includes(timing), `${skill}: step 4 gives a kept script's lookup as "${timing}"`);
+    assert.ok(build.includes(`remove it before that first ${early}, once the path check`), `${skill}: a replaced script is removed before the first gated call`);
+    assert.ok(build.includes(`was removed before the first ${early}, as above`), `${skill}: the copy paragraph places the removal as above`);
+  }
+  const old = RELEASES.map(releaseScript).find((text) => text !== null);
+  if (old === undefined) return t.skip('no release tags in this clone');
+  for (const [name, playbook] of [['no PLAYBOOK.md yet', null], ['a PLAYBOOK.md without the check', '# Playbook\n\n## Other\n']]) {
+    const root = makeRepo({script: {text: old}, playbook: playbook ?? ''});
+    if (playbook === null) rmSync(join(root, 'PLAYBOOK.md'));
+    assert.equal(edit(root, () => {}).deny, false, `${name}: before the check is in, the gate asks for nothing`);
+    writeFileSync(join(root, 'PLAYBOOK.md'), PLAYBOOK);
+    assert.equal(edit(root, (s) => s.newMessage().text(LINE)).reason, REASON_LOOKUP, `${name}: once the check is in, a line alone`);
+    assert.equal(edit(root, (s) => s.newMessage().text(LINE).lookup()).deny, false, `${name}: once the check is in, the line, then the lookup`);
+    const own = fwd(join(dirname(GATE), '..', 'templates', 'lessons.mjs'));
+    assert.equal(edit(root, (s) => s.newMessage().text(LINE).call('toolu_l', 'Bash', {command: `node "${own}" --dir . setup`})).deny, false, `${name}: once the check is in, the line, then the lookup with the plugin's copy`);
+  }
+});
+
 // Random text around the line: any text, then the line on a line of its own,
 // passes; the same text with the line in quotes or backticks, or with no line,
 // is denied. One transcript per case, so this costs a process each, and the
@@ -2400,7 +2835,8 @@ const growth = (small, full, fixed) => {
 // hook that skips one id at a time (review round 3's nojump mutant, where
 // each id scans back to the window's start: 33 s at 100,000 ids, past
 // Claude Code's 10 s timeout). The counts, 5,000 and 20,000, keep that hook's
-// runs short: its full run took about 3.4 s on a Windows PC. The deadline
+// runs short: its full run took 5.3 to 5.6 s on a Windows PC, as the call is
+// found only by the last look, 4 s after Node's start. The deadline
 // doesn't cap it, as a look that finds the call doesn't look at the clock.
 test('time: a cut record at the start of the full window that names the call many times is skipped in linear time', {timeout: 180_000}, (t2) => {
   const root = makeRepo();
@@ -2448,10 +2884,15 @@ test('time: a long chain of cd is read in linear time', (t2) => {
 
 // Fails on review round 3's reviewed gate, which took off one joined
 // assignment ($a=$a=...) at a time, copying the rest of the word each time.
+// It failed the release check under WSL twice (Q94, and 0.7.0's, when another
+// session's check ran alongside), with its quarter only 40 to 80 ms past a
+// fixed cost of 110 to 160 ms. So the input is 4 times what it was: on the
+// 0.7.0 release branch a mutant with that one-at-a-time reading (scratch
+// t070/gate-slow.mjs) fails it, as PLAYBOOK "Writing a timing test" step 6 asks.
 test('time: joined PowerShell assignments are read in linear time', (t2) => {
   const root = makeRepo();
   const run = (n) => () => command(root, `${'$a='.repeat(n)}git commit -m x`, () => {}, {tool: 'PowerShell'}).ms;
-  const g = growth(run(20_000), run(80_000), run(1));
+  const g = growth(run(40_000), run(160_000), run(1));
   t2.diagnostic(g.shown);
   assert.ok(g.ratio < 8, g.shown);
 });
@@ -2590,7 +3031,11 @@ test('time: finding the line grows linearly with the text before a mention in ba
 // Every other call failed, so the records of calls that never ran are read
 // too. Fails on the judge-quadratic mutant (round 2's scratch
 // mutants-time.mjs), which works out the calls that never ran again for each
-// call.
+// call (rebuilt for Q5 as scratch gate-judgequad.mjs, which runs notRun for
+// each call: there the gate runs out of time and denies). The counts are
+// 4,000 and 16,000 since the WSL release check failed it twice at 2,000 and
+// 8,000, where the quarter run was 57 to 146 ms past the fixed cost in five
+// WSL runs (dev/release-state.md, RS-T-commitheavy-wsl).
 test('time: reading a commit-heavy turn grows linearly', (t2) => {
   const root = makeRepo();
   const run = (n) => () => {
@@ -2607,7 +3052,7 @@ test('time: reading a commit-heavy turn grows linearly', (t2) => {
     assert.equal(r.deny, false);
     return r.ms;
   };
-  const g = growth(run(2_000), run(8_000), run(1));
+  const g = growth(run(4_000), run(16_000), run(1));
   t2.diagnostic(g.shown);
   assert.ok(g.ratio < 8, g.shown);
 });

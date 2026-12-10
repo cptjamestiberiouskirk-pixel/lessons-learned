@@ -148,7 +148,7 @@ test('a lookup and --all print the rule with hidden characters spelled out', () 
 
 test('a printed line of exactly 2000 characters is whole, and one of 2001 is cut', () => {
   // A lookup prints the rule on a line of its own, indented by four spaces.
-  const at = (n) => run(withFiles({lessons: LESSONS + entry('Long', 'x'.repeat(n - 4))}), ['long']).out;
+  const at = (n) => run(withFiles({lessons: LESSONS + entry('Long', 'x'.repeat(n - 4))}), ['--full', 'long']).out;
   assert.doesNotMatch(at(2000), /\[cut:/);
   assert.match(at(2001), /\[cut: 1 more characters\]/);
 });
@@ -182,7 +182,9 @@ test('the templates and skills hold no single-backslash unicode escape', () => {
   assert.doesNotMatch('x' + BS + BS + 'u0000', escape);
   const plugins = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'plugins');
   const files = ['lessons-learned/templates/lessons.mjs', 'lessons-learned/templates/LESSONS.md', 'lessons-learned/templates/PLAYBOOK.md',
-    'lessons-learned/skills/setup/SKILL.md', 'lessons-learned-codex/skills/lessons-setup/SKILL.md'];
+    'lessons-learned/skills/setup/SKILL.md', 'lessons-learned-codex/skills/lessons-setup/SKILL.md',
+    'lessons-learned/skills/review/SKILL.md', 'lessons-learned-codex/skills/lessons-review/SKILL.md',
+    ...['commands.md', 'releases.md', 'offers.md', 'other-plugins.md'].flatMap((f) => [`lessons-learned/skills/setup/${f}`, `lessons-learned-codex/skills/lessons-setup/${f}`])];
   for (const f of files) {
     const lines = readFileSync(join(plugins, f), 'utf8').split('\n');
     lines.forEach((line, i) => assert.doesNotMatch(line, escape, `${f}:${i + 1}`));
@@ -222,8 +224,8 @@ test('a log of 80,000 entries is checked in linear time (the duplicate check is 
 
 test('a lookup and --all print 50 lessons, and name how many more there are past that', () => {
   const log = (n) => LESSONS + Array.from({length: n}, (_, i) => entry(`Flood ${i}`, 'a rule')).join('');
-  const printed = (out) => out.split('\n').filter((l) => /^2026-01-01 "Flood/.test(l) || /^\[open\] 2026-01-01 "Flood/.test(l)).length;
-  for (const args of [['flood'], ['--all']]) {
+  const printed = (out) => out.split('\n').filter((l) => /^lesson \d+: 2026-01-01 "Flood/.test(l) || /^\[open\] 2026-01-01 "Flood/.test(l)).length;
+  for (const args of [['--full', 'flood'], ['--all']]) {
     const fifty = run(withFiles({lessons: log(50)}), args).out;
     assert.equal(printed(fifty), 50, fifty);
     assert.doesNotMatch(fifty, /more.*not printed/);
@@ -365,7 +367,7 @@ test('a dev folder that is a link to another project still reads this repo\'s fi
 
 test('a line cut at 2000 characters never splits an emoji', () => {
   const emoji = ch(0x1f600);
-  const out = run(withFiles({lessons: LESSONS + entry('Smile', 'x'.repeat(1995) + emoji + 'yy')}), ['smile']).out;
+  const out = run(withFiles({lessons: LESSONS + entry('Smile', 'x'.repeat(1995) + emoji + 'yy')}), ['--full', 'smile']).out;
   assert.ok(out.includes('x'.repeat(1995) + emoji + ' [cut: 2 more characters]'), out);
 });
 test('characters with ordinary uses (ZWNJ, direction marks, soft hyphen) pass --check, and are spelled out when printed', () => {
@@ -399,7 +401,7 @@ test('a lookup prints the playbook pointers first, so 51 open lessons never push
   const playbook = PLAYBOOK + '\n## Flood steps\n\nFrom: 2026-01-02 "Flood promoted"\n\n1. A step.\n';
   const dir = withFiles({lessons, playbook});
   assert.equal(run(dir, ['--check']).code, 0, run(dir, ['--check']).out);
-  const out = run(dir, ['flood']).out;
+  const out = run(dir, ['--full', 'flood']).out;
   assert.match(out, /PLAYBOOK "Flood steps": follow its steps \(1 matching lesson\)/, out);
   assert.match(out, /\.\.\. and 2 more, not printed/, out);
 });
@@ -429,7 +431,7 @@ test('emoji and script sequences pass: a flag with its selector and joiner, a ke
   const dir = withFiles({lessons: LESSONS + entry(`Sequences ${flag} ${keycap} ${conjunct}`)});
   const r = run(dir, ['--check']);
   assert.equal(r.code, 0, r.out);
-  const lookup = run(dir, ['sequences']).out;
+  const lookup = run(dir, ['--full', 'sequences']).out;
   assert.ok(lookup.includes(flag) && lookup.includes(keycap) && lookup.includes(conjunct), lookup);
 });
 
@@ -558,7 +560,7 @@ test('465,000 bad From: names are counted, not each made into a message (it runs
 
 test('a cut inside an emoji sequence spells out the joiner it leaves at the end', () => {
   const family = [0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467].map(ch).join('');
-  const out = run(withFiles({lessons: LESSONS + entry('Family', 'x'.repeat(1994) + family)}), ['family']).out;
+  const out = run(withFiles({lessons: LESSONS + entry('Family', 'x'.repeat(1994) + family)}), ['--full', 'family']).out;
   assert.ok(out.includes('x'.repeat(1994) + ch(0x1f468) + '<U+200D> [cut: 3 more characters]'), out);
   assertNoHidden(out);
   assert.ok(!out.includes(ch(0x200d) + ' '), 'a joiner was printed raw before a space');
@@ -623,7 +625,7 @@ test('an ordinary character before a tab is not hidden (the tab is not spelled o
 test('a spelled-out character that does not fit at the cut is left out whole, and the cut counts characters', () => {
   // The rule's line is printed after four spaces: 1998 characters, then a
   // zero-width space spelled out as <U+200B> would take it to 2006.
-  const r = run(withFiles({lessons: LESSONS + entry('Cutword', 'a'.repeat(1994) + ch(0x200b) + ch(0x200b) + 'b')}), ['cutword']);
+  const r = run(withFiles({lessons: LESSONS + entry('Cutword', 'a'.repeat(1994) + ch(0x200b) + ch(0x200b) + 'b')}), ['--full', 'cutword']);
   const line = r.out.split('\n').find((l) => l.startsWith('    a'));
   assert.equal(line, `    ${'a'.repeat(1994)} [cut: 3 more characters]`);
 });

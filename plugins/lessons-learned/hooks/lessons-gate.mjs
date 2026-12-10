@@ -2,10 +2,13 @@
 // lessons-gate.mjs from the lessons-learned plugin: a PreToolUse hook for
 // Claude Code and for Codex (the same file in both copies). In a repo whose
 // PLAYBOOK.md has "## The lessons check", it denies an edit, a git commit or a
-// git push until the session has written a visible "Lessons checked:" line in
-// this turn, after its last commit or push to that repo, and, where the
-// session's own repo has this plugin's dev/lessons.mjs, has run a lookup with
-// it.
+// git push until, in this turn and after its last commit or push to that repo,
+// the session has run a lookup and recorded the lessons checked, both with its
+// own repo's dev/lessons.mjs where that is this plugin's script or an earlier
+// release's (0.2.0 to 0.7.0), or with the templates/lessons.mjs beside this
+// hook and `--dir` at that repo's top folder. Elsewhere it asks for a visible "Lessons
+// checked:" line in the reply's text, which counts as the record in the
+// session's own repo too.
 //
 // A nudge, not a security boundary: shell writes and other tools get past it.
 // It reads the target repo's PLAYBOOK.md, its dev/lessons.mjs (for the hash)
@@ -14,7 +17,7 @@
 // error lets the call through, and so does anything it doesn't recognise,
 // except running out of time (past DEADLINE, at its next look at the clock,
 // it stops reading and denies) and, in Claude Code, a current call it can't
-// find within POLL_FOR in a transcript that holds this session's records,
+// find by POLL_UNTIL in a transcript that holds this session's records,
 // which it denies too.
 // LESSONS_GATE=off in its environment turns it off.
 
@@ -24,63 +27,97 @@ import {createHash} from 'node:crypto';
 
 // The fingerprint of this release's templates/lessons.mjs, as the setup skill
 // computes it (sha256 of the text with CRLF made LF). A test keeps it equal.
-const FINGERPRINT = '24884e95499ad2e54735c16fb81bc027508ab69776cf854d8aa4c00cfd59b90f';
+const FINGERPRINT = '5dad9a7f0e5c2814339ada4ad10d913d809091f964e0197f724f5e813e63df20';
 // The fingerprints of the released scripts, from each release tag's
 // templates/lessons.mjs. Each takes `node dev/lessons.mjs <word>...` as a
-// lookup, so a repo set up by an older release still needs one. Any other
-// script is a mismatch: it may not be a lookup at all.
+// lookup, so a repo set up by an older release still needs one. Those
+// before v0.5.0 don't know --checked and print their usage for it, but the
+// gate reads the command, not its output, so the record counts there too.
+// Any other script is a mismatch: it may not be a lookup at all.
 const RELEASED = new Set([
   'e6b41bf9d1ddda284178590e08a7abcdf6c5b0d7877f05b2b7290f3dc9ffa130', // v0.2.0
   'ec55848c3c07540568dd52be8e0a2cba47408f153490ae7976b9cd591333e455', // v0.2.1
   'ae8257c08a861066ec1bc5c4eca66b88e4a3e44ba68bde7c17111964041a1622', // v0.3.0
   '86d3cd28d4d1cbb16eeb04e21fc9bbe542cc86ac1326c03d84deb09f8e5d04ea', // v0.3.1
   '909da94a2c53a0b0e46aa7d34e4d3e483bb080d4a822a37a94248400cf39881a', // v0.4.0
+  'e6fbdd657db38749bc55b6d7eb040dcbdaf1ad54c3fda6f6b48ea83516cf8218', // v0.5.0
+  '4758a1a84d78768004a0b761ebaac0a655b14b9635d1ef9831c3807845e9437f', // v0.6.0
+  '3a7362216445a6065578a6bd63309e9800947add857b3136210ab9cf713966a3', // v0.7.0
 ]);
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
 const CHUNK = 1024 * 1024; // bytes of transcript read at a time
 const MAX_WINDOW = 32 * 1024 * 1024; // bytes of transcript read back at most
 const POLL_EVERY = 15; // ms between looks for the current call
-// ms to wait for the current call to be on disk. Claude Code can write its
-// record after the hook starts (in one test 5.9 s after the record's own
-// time), so a call still not there, in a transcript that holds this
-// session's records (ownTranscript), is denied with REASON_UNSEEN.
-const POLL_FOR = 1300;
+// ms after Node's start until which the gate waits, in Claude Code, for the
+// current call's record to be on disk. Claude Code starts a call (its hooks,
+// then the tool) as soon as the call has streamed, but writes the records of
+// its message, the call's among them, only once the whole message has
+// streamed. So a call that more of its message follows (more calls, a long
+// Write, more text) has no record until the model is done with that. In
+// probes of Claude Code 2.1.333 (dev/release-state.md), a call's record
+// landed when its message ended, while the call's hook still ran, and before
+// the hook started when nothing followed the call. A 4 s wait denied such
+// calls in live sessions. The model goes on streaming while the hook waits,
+// so the wait costs little: the message has to end before the next turn
+// anyway. The wait is timed from Node's start, as DEADLINE is, not from its
+// own start: its last look starts once POLL_UNTIL has passed, however long
+// Node took to start, and leaves about 2 s before DEADLINE to read the turn.
+// A hook that reaches the wait later (a slow start of Node, or slow work
+// before the wait) looks only once, and has less than 2 s left.
+// LESSONS_GATE_WAIT_MS can lower it (the tests do), never raise it, and a
+// lowered LESSONS_GATE_DEADLINE_MS ends it sooner (inTime). A call still not
+// there, in a transcript that holds this session's records (ownTranscript),
+// is denied with REASON_UNSEEN.
+const POLL_UNTIL = 30000;
 const MAX_FILE = 1024 * 1024; // bytes of PLAYBOOK.md or dev/lessons.mjs read
 const MAX_PATH = 4096; // characters of a path looked at; a longer one passes
 const MAX_PARTS = 512; // names in a path looked at; a deeper one passes
 const MAX_DEPTH = 4; // shells inside shells (bash -c "pwsh -c ...") read
 // ms after Node's start past which the gate denies the call at its next look
 // at the clock (inTime); until that look its reading goes on. Claude Code
-// and Codex end a hook at its timeout (10 s in each hooks.json) and then run
-// the call, so a gate still reading then would let it through unread.
-// LESSONS_GATE_DEADLINE_MS can lower it (the tests do), never raise it.
-const DEADLINE = 6000;
+// and Codex end a hook at its timeout and then run the call, so a gate still
+// reading then would let it through unread. In Claude Code the deadline is
+// DEADLINE, 2 s past the wait, inside the 40 s timeout its hooks.json gives
+// the gate. In Codex, which writes the call before it starts the hook and so
+// has no wait, it is CODEX_DEADLINE, inside the 10 s its hooks.json gives.
+// LESSONS_GATE_DEADLINE_MS can lower either (the tests do), never raise it.
+const DEADLINE = 32000;
+const CODEX_DEADLINE = 6000;
 const HEADING = '## The lessons check';
 // Fixed text, so nothing from the repo reaches the agent through the hook.
 const DENY_MARK = 'Lessons check (PLAYBOOK.md';
 const OFF = ' To turn this check off: LESSONS_GATE=off (see the lessons-learned README).';
-const REASON_LOOKUP = `${DENY_MARK}, 'The lessons check'): run \`node dev/lessons.mjs <2-4 topic words>\` from the repo's top folder and let it finish. Then, just before the call, write a short \`Lessons checked:\` line alone as your reply's text (a line in thinking or a quoted mention doesn't count), and retry. A new turn (any new message to you but a background task's notice) uses both up, and so does any command with a \`git commit\` or \`git push\` in it, even one that fails or never reaches it. If this deny comes back, do both again as above. If it still comes back, check that the lookup finished before the call started and ran from the repo's top folder, with any \`cd\` there giving the path as its first argument (not a variable or \`$(...)\`), and that your reply's text starts with exactly \`Lessons checked:\`.${OFF}`;
-const REASON_LINE = `${DENY_MARK}, 'The lessons check'): just before the call, write a short \`Lessons checked:\` line naming the lessons that apply, alone as your reply's text (a line in thinking or a quoted mention doesn't count), and retry. A new turn (any new message to you but a background task's notice) uses the line up, and so does any command with a \`git commit\` or \`git push\` in it, even one that fails or never reaches it. If this deny comes back, write the line again as above, starting it with exactly \`Lessons checked:\`.${OFF}`;
+const REASON_LOOKUP = `${DENY_MARK}, 'The lessons check'): run \`node dev/lessons.mjs <2-4 topic words>\` from the repo's top folder and let it finish. Then, from the same folder, record the lessons that apply by the numbers it printed: \`node dev/lessons.mjs --checked section <number> lesson <number>\`, or \`node dev/lessons.mjs --checked none\`. Where its output doesn't name \`--checked\` (an older dev/lessons.mjs, which doesn't know the record), also write a short \`Lessons checked:\` line naming the lessons that apply, as your reply's text, and run the record as \`node dev/lessons.mjs --checked line\`. That script prints its usage for it, but the gate reads the record's command, not its output, so the record counts. Then retry. A new turn (any new message to you but a background task's notice) uses both up, and so does any command with a \`git commit\` or \`git push\` in it, even one that fails or never reaches it. If this deny comes back, do both again as above. If it still comes back, check that both finished before the call started and ran from the repo's top folder, with any \`cd\` there giving the path as its first argument (not a variable or \`$(...)\`).${OFF}`;
+const REASON_LINE = `${DENY_MARK}, 'The lessons check'): write a short \`Lessons checked:\` line naming the lessons that apply, as your reply's text, and retry. A line in thinking or a quoted mention doesn't count. Here a \`node dev/lessons.mjs --checked\` record doesn't count either: the call is in a repo other than the session's, or that repo's dev/lessons.mjs isn't this plugin's. A new turn (any new message to you but a background task's notice) uses the line up, and so does any command with a \`git commit\` or \`git push\` in it, even one that fails or never reaches it. If this deny comes back, write the line again, starting it with exactly \`Lessons checked:\`.${OFF}`;
 const REASON_LATE = `${DENY_MARK}, 'The lessons check'): the gate ran out of time before it could read this turn up to the call, so it denies the call rather than let it through unread. Retry it in the next turn. If this deny keeps coming back, tell the user that the gate runs out of time in this session.${OFF}`;
 const REASON_UNSEEN = `${DENY_MARK}, 'The lessons check'): the gate didn't find this call in the session's transcript in time, so it denies the call rather than let it through unread. Retry it as the only call in your next reply. If this deny keeps coming back, tell the user that the gate can't find calls in this session's transcript.${OFF}`;
 // Earlier wording of the reasons, so a call denied by an older copy is known:
-// 0.4.0's two texts, and the out-of-time text main had from Q82 until Q93
-// (no release holds it, but copies installed from the marketplace then do),
-// each without OFF. Each such reason is one of them followed by OFF, so
-// matching by includes finds it.
+// 0.4.0's two texts, the out-of-time text main had from Q82 until Q93, and
+// the two texts main had from Q87 (209db04) until Q121 (no release holds
+// those three, but copies installed from the marketplace then do), each
+// without OFF. Each such reason is one of them followed by OFF, so matching
+// by includes finds it.
 const OLD_REASONS = [
   `${DENY_MARK}, 'The lessons check'): run \`node dev/lessons.mjs <2-4 topic words>\`, write a visible \`Lessons checked:\` line, then retry.`,
   `${DENY_MARK}, 'The lessons check'): write a visible \`Lessons checked:\` line naming the lessons that apply, then retry.`,
   `${DENY_MARK}, 'The lessons check'): this turn holds more commands than the gate can read in time, so it denies the call rather than let it through unread. Retry it in the next turn.`,
+  `${DENY_MARK}, 'The lessons check'): run \`node dev/lessons.mjs <2-4 topic words>\` from the repo's top folder and let it finish. Then, just before the call, write a short \`Lessons checked:\` line alone as your reply's text (a line in thinking or a quoted mention doesn't count), and retry. A new turn (any new message to you but a background task's notice) uses both up, and so does any command with a \`git commit\` or \`git push\` in it, even one that fails or never reaches it. If this deny comes back, do both again as above. If it still comes back, check that the lookup finished before the call started and ran from the repo's top folder, with any \`cd\` there giving the path as its first argument (not a variable or \`$(...)\`), and that your reply's text starts with exactly \`Lessons checked:\`.`,
+  `${DENY_MARK}, 'The lessons check'): just before the call, write a short \`Lessons checked:\` line naming the lessons that apply, alone as your reply's text (a line in thinking or a quoted mention doesn't count), and retry. A new turn (any new message to you but a background task's notice) uses the line up, and so does any command with a \`git commit\` or \`git push\` in it, even one that fails or never reaches it. If this deny comes back, write the line again as above, starting it with exactly \`Lessons checked:\`.`,
 ];
 const LS = String.fromCharCode(0x2028);
 const PS = String.fromCharCode(0x2029);
-const LIMIT = (() => {
-  const v = process.env.LESSONS_GATE_DEADLINE_MS;
+// A limit in ms from the environment variable `name`, which can lower `max`,
+// never raise it: a value that isn't a number, below 0 or past `max` is `max`.
+const lowered = (name, max) => {
+  const v = process.env[name];
   const ms = v ? Number(v) : NaN;
-  return Number.isFinite(ms) && ms >= 0 && ms < DEADLINE ? ms : DEADLINE;
-})();
+  return Number.isFinite(ms) && ms >= 0 && ms < max ? ms : max;
+};
+const WAIT_UNTIL = lowered('LESSONS_GATE_WAIT_MS', POLL_UNTIL);
+// The deadline in force. It is Codex's, the lower one, until main() knows
+// the call is Claude Code's.
+let LIMIT = lowered('LESSONS_GATE_DEADLINE_MS', CODEX_DEADLINE);
 const LATE = new Error('out of time');
 // Called as the gate reads commands, as it waits for the call's record in
 // Claude Code's transcript, and as it looks there for the session's records;
@@ -206,6 +243,32 @@ function readInRepo(root, parts, max) {
 function isInRepo(real, root, parts) {
   const base = withSep(root);
   return real.startsWith(base) && foldAscii(real.slice(base.length)) === foldAscii(join(...parts));
+}
+
+// The templates/lessons.mjs beside this hook: its real path, and each path it
+// may be named by in a command. Those are the real path and, where the hook
+// was started through a link (an install folder that is one), the path it was
+// started with. No other path counts, so no link to the template does.
+let own;
+function ownTemplate() {
+  if (own !== undefined) return own;
+  own = null;
+  try {
+    // This file's own path. Node 20.11 and later give it; before that, on
+    // Linux and macOS, it comes from the file URL with no host. Elsewhere
+    // there is none, and the plugin's copy counts as nothing.
+    const url = import.meta.url;
+    const self = import.meta.filename ?? (process.platform !== 'win32' && typeof url === 'string' && url.startsWith('file:///') ? decodeURIComponent(new URL(url).pathname) : '');
+    if (typeof self !== 'string' || !self) return own;
+    const beside = (hook) => resolve(dirname(hook), '..', 'templates', 'lessons.mjs');
+    const real = realOf(beside(self));
+    if (real === null) return own;
+    const names = new Set([foldAscii(real)]);
+    const started = process.argv[1];
+    if (typeof started === 'string' && started && !unc(started) && !tooLong(started) && realOf(started) === realOf(self)) names.add(foldAscii(beside(resolve(started))));
+    own = {real, names};
+  } catch {}
+  return own;
 }
 
 function hasCheck(root) {
@@ -1443,13 +1506,30 @@ function walk(command, dialect, cwd, out = [], depth = 0, legacy = false, split 
     if (name === 'node') {
       const at = args.findIndex((a) => !a.text.startsWith('-'));
       if (at < 0 || program(args[at].text) !== 'lessons.mjs') continue;
-      let topic = false;
+      let word = false;
+      let checked = false;
+      let mode = false;
+      // Each --dir with its value: the repo the script reads.
+      const dirs = [];
       for (let j = at + 1; j < args.length; j++) {
         // A section name is not a topic word: --section prints no open lesson.
-        if (args[j].text === '--dir' || args[j].text === '--section') j++;
-        else if (!args[j].text.startsWith('-')) topic = true;
+        if (args[j].text === '--dir') dirs.push(args[++j]);
+        else if (args[j].text === '--section') j++;
+        else if (args[j].text === '--checked') checked = true;
+        // --review, --corrections and --recent print no lesson for a word: a
+        // word with them, such as a file or a count given after a space, gets
+        // the usage line.
+        else if (/^--(?:review|corrections|recent)(?:=|$)/.test(args[j].text)) mode = true;
+        else if (!args[j].text.startsWith('-')) word = true;
       }
-      if (topic) out.push({kind: 'lookup', script: args[at].dyn ? null : move(here, args[at])});
+      // With --checked the words name the lessons checked: a record of them,
+      // which counts as the line, and never a lookup.
+      // `dir` is the one --dir's folder, or null with none, with more than
+      // one, or with one that can't be told.
+      if (word && !mode) {
+        const one = dirs.length === 1 && dirs[0] !== undefined && !dirs[0].dyn && dirs[0].text !== '' && dirs[0].text !== '-' ? move(here, dirs[0]) : null;
+        out.push({kind: checked ? 'record' : 'lookup', script: args[at].dyn ? null : move(here, args[at]), dir: one});
+      }
     }
   }
   return out;
@@ -1527,8 +1607,10 @@ const blocks = (r) => (r.message && Array.isArray(r.message.content) ? r.message
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 // Waits until the transcript holds the assistant record of the current call,
-// and returns where that record's line ends; null if it isn't there within
-// POLL_FOR. Each look reads the file's last chunk, and the last look reads the
+// and returns where that record's line ends; null if it isn't there by
+// WAIT_UNTIL. The first look reads the file's last chunk, a later one reads
+// nothing if the file hasn't grown, else what it gained and a chunk more, and
+// the last look reads the
 // whole window, for a record that over a chunk of later records follows (the
 // large results of earlier calls of the same message). What comes after the
 // record is not read. A record cut at the start of the window read (a large
@@ -1547,13 +1629,29 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const UNREAD = -1;
 async function waitForCall(fd, id) {
   const needle = Buffer.from(JSON.stringify(id));
-  // Timed as the deadline is: a step of the wall clock (Date.now) would end
-  // the wait early, or make it run on to the deadline.
-  const start = performance.now();
+  // The file's size at the last look that read it. A look that finds the
+  // same size reads nothing, as nothing was added since (Claude Code only
+  // appends): over a wait of many seconds, reading the last chunk every
+  // POLL_EVERY ms would cost more than the rest of the gate's work. The last
+  // look reads the whole window, whatever the size.
+  let seen = -1;
+  // On the deadline's clock, from Node's start: a step of the wall clock
+  // (Date.now) would end the wait early, or make it run on to the deadline.
   for (;;) {
-    const last = performance.now() - start >= POLL_FOR;
+    const last = performance.now() >= WAIT_UNTIL;
     const size = Number(fstatSync(fd).size);
-    let win = last ? MAX_WINDOW : CHUNK;
+    if (size === seen && !last) {
+      inTime();
+      await sleep(POLL_EVERY);
+      continue;
+    }
+    // A look after the file grew reads all it gained, and a chunk more: a
+    // message's records land at once when it ends, so a call's record may
+    // come with over a chunk of later records (its message's later calls and
+    // their results), and is then found at once, not at the last look.
+    const gained = seen < 0 ? 0 : Math.max(0, size - seen);
+    seen = size;
+    let win = last ? MAX_WINDOW : Math.min(MAX_WINDOW, CHUNK + gained);
     let odd = false;
     for (;;) {
       const from = Math.max(0, size - win);
@@ -1784,16 +1882,19 @@ function judge(records, id, ctx) {
 }
 
 // The verdict, built up in the turn's order: text that may hold the line, and
-// the commits, pushes and lookups of each call that ran. A commit or push to a
-// gated repo uses up the line and the lookup. Last, the current call: a
-// lookup before its first such commit or push counts.
+// the commits, pushes, lookups and records of each call that ran. A record
+// run with the session repo's own script counts as the line. A commit or push
+// to a gated repo uses up the line and the lookup. Last, the current call: a
+// lookup or record before its first such commit or push counts.
 function verdict(ctx) {
   let line = false;
   let lookup = false;
   const apply = (events, stopAtGated) => {
     for (const e of events) {
       if (e.kind === 'lookup') {
-        if (ctx.isScript(e.script)) lookup = true;
+        if (ctx.isScript(e.script, e.dir)) lookup = true;
+      } else if (e.kind === 'record') {
+        if (ctx.isScript(e.script, e.dir)) line = true;
       } else if (ctx.gated(e.dir)) {
         if (stopAtGated) return;
         line = false;
@@ -1995,6 +2096,8 @@ async function main() {
   if (typeof tp !== 'string' || !isAbsolute(tp) || unc(tp)) return;
   const turnId = typeof p.turn_id === 'string' && p.turn_id !== '' ? p.turn_id : null;
   const codex = turnId !== null && rolloutAt(tp);
+  // Claude Code's deadline leaves room for the wait for the call's record.
+  if (!codex) LIMIT = lowered('LESSONS_GATE_DEADLINE_MS', DEADLINE);
   const roots = new Set();
   // The current call's commands, read as this hook reads them, the legacy
   // way, and each split way that reads them otherwise (see "Reading a
@@ -2094,10 +2197,17 @@ async function main() {
       const root = gatedRoot(dir);
       return root !== null && roots.has(root);
     },
-    isScript: (script) => {
+    // The repo's own dev/lessons.mjs, whatever its --dir; or this plugin's
+    // own template, named by one of its own paths, with one --dir that is
+    // the session's repo root.
+    isScript: (script, dir) => {
       if (!needLookup || !script) return false;
       const real = realOf(script);
-      return real !== null && isInRepo(real, home, ['dev', 'lessons.mjs']);
+      if (real === null) return false;
+      if (isInRepo(real, home, ['dev', 'lessons.mjs'])) return true;
+      const mine = ownTemplate();
+      if (mine === null || real !== mine.real || !mine.names.has(foldAscii(script))) return false;
+      return typeof dir === 'string' && realOf(dir) === home;
     },
   };
   // The turn is judged with each reading, and passes only if all pass.
