@@ -95,7 +95,7 @@ Run it before you report a change as done, and before a commit. A claim that som
 1. A regex that must match a whole line of untrusted text uses the `s` flag, or `[^]` in place of `.`, so that `.` also matches U+2028 and U+2029.
 2. A new parsing rule gets a property test with random text, not only example tests.
 3. A test case written for one rule of a parser is run against a mutant that removes only that rule, and the case must fail on it. The case's input must not be decided by another rule too.
-4. Before a parser relies on the sequence in which another tool prints, run that tool once for each kind of input that could reorder what it prints, and turn each run's captured output into a test.
+4. Before a parser relies on the sequence in which another tool prints, run that tool once for each kind of input that could reorder what it prints, and turn each run's captured output into a test. Include output that comes after an entry it seems to belong before, such as a passing test's `t.diagnostic` lines or what a test file prints once its tests have ended.
 
 ## Walking a path in the repo
 
@@ -123,7 +123,7 @@ Run it before you report a change as done, and before a commit. A claim that som
 
 ## Reading a failed release check
 
-1. When the release check reports `node --test` as failed, read the lines under that check before anything else. They name up to 3 failing tests, with the first lines of each one's error and its `#` lines. A test file that crashed is shown with its own last error line and the lines after it, from the file and line Node names above a syntax error, or else with its last `#` lines. If it printed nothing of its own, the lines shown can be an earlier file's, so read the TAP file before blaming one file. The check's own line names a file that holds the run's full TAP, in a new folder inside the OS temp folder, and a second file for its stderr when it printed any. Search the TAP file for `not ok` when more tests failed than are shown. If the report names no test and no file, run `node --test --test-reporter=tap > $env:TEMP/tap.txt` in the repo root, so no stray file is left in the repo. Search that file the same way. If a rerun passes, run `node dev/release-check.mjs` again. A second failure is a test to name and fix, not noise.
+1. When the release check reports `node --test` as failed, read the lines under that check before anything else. They name up to 3 failing tests, with the first lines of each one's error and its `#` lines. A test file that crashed is shown with its last `#` line that is not part of an error's stack or fields. A file that exits prints its reason there. The lines shown can start at an error line up to 3 lines above it, or at the file and line Node names above an error thrown at load, such as a syntax error. Otherwise they are the 3 lines before it. TAP doesn't say which file printed a `#` line, so any of them can be an earlier file's. Read the TAP file before blaming one file. The check's own line names a file that holds the run's full TAP, in a new folder inside the OS temp folder, and a second file for its stderr when it printed any. Search the TAP file for `not ok` when more tests failed than are shown. If the report names no test and no file, run `node --test --test-reporter=tap > $env:TEMP/tap.txt` in the repo root, so no stray file is left in the repo. Search that file the same way. If a rerun passes, run `node dev/release-check.mjs` again. A second failure is a test to name and fix, not noise.
 
 ## Before a billed run
 

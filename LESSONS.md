@@ -20,6 +20,13 @@ A good entry: its rule says what to do next time, and someone who wasn't in the 
 
 A rule that a test or a hook can check is better checked than written again. When you add or promote a lesson, write that test or hook where one is possible, and name it in Enforced by, so a lookup shows it. A lesson is closed only with a test or hook there that checks its whole rule: `--check` reports a closed lesson whose Enforced by says hand. `node dev/lessons.mjs --review` proposes lessons to promote together and to close, and changes nothing.
 
+## 2026-12-11: An Edit that moved one line of the WSL script dropped the line after it
+- What went wrong: fixing review finding R4-3 on PR 53, I moved the node check to the top of `LINUX_SCRIPT` in `dev/tap.mjs` with one Edit over the whole list. The new text left out the line that prints the node version. The test that the WSL script prints its version to stderr caught it.
+- Why: I retyped the list around the line I moved, and ran the tests before reading the diff.
+- Rule going forward: after an edit that moves a line, read `git diff` for that file and check it shows only that line moved, before running anything.
+- Evidence: `tests/tap.test.mjs`, search "the WSL script prints only TAP to stdout"
+- Status: open
+
 ## 2026-12-10: The Write tool wrote a unicode escape as its character, in a PR description and a scratch script
 - What went wrong: on PR 53, after the entry below, I wrote the PR description with the Write tool, and its escape for U+2028 came out as the raw character, which GitHub showed as a line break. Review round 2 found it (R2-5). A scratch script I wrote the same way had its escapes for two dashes turned into the dashes; a non-ASCII scan found that. The entry below was also marked promoted with no step changed.
 - Why: the escape is likely turned into its character in the tool call's text, before a shell or the file sees it: it happened with the Write tool, which runs no shell. I had taken the heredoc for the cause, and marked that lesson promoted without writing its step.
@@ -38,7 +45,7 @@ A rule that a test or a hook can check is better checked than written again. Whe
 - What went wrong: on PR 53 I read where Node's TAP puts a crashed test file's output from three runs, and wrote that a passing test ends the lines before it. Review round 2 ran a file that logs, passes a test and then exits. Its lines came before its passing test, so the report dropped them and showed the next file's line instead.
 - Why: none of my three runs had a file that passed a test of its own before it crashed, and I took the order I saw for the rule.
 - Rule going forward: before a parser rule rests on the order in which another program writes its output, run a probe for each shape that could change that order (here: a file whose own tests pass before it fails, slow and fast tests, logs before and during tests), and write a test from each shape's real output.
-- Evidence: commit d2eba4d, `tests/tap.test.mjs`, search "a crashed file that passed a test first". Seen again in review round 3 (R3-1 in PR 53's description): the fix for that order took an earlier file's error line as the crashed file's.
+- Evidence: commit d2eba4d, `tests/tap.test.mjs`, search "a crashed file that passed a test first". Seen again in review round 3 (R3-1 in PR 53's description): the fix for that order took an earlier file's error line as the crashed file's. Seen a third time in review round 4 (R4-1): a passing test's t.diagnostic lines, and what a file prints after its tests end, come after its entry and were taken as the next crashed file's.
 - Status: promoted to PLAYBOOK "Parsing untrusted text"
 
 ## 2026-12-10: A test's U+2028 escape was written into the file as the raw character
