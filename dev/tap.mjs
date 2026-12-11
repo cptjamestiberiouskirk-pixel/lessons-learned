@@ -12,10 +12,10 @@
 // print have each control, format and separator character written as an
 // escape, and are capped by LIMITS. A test file's own output comes as "#"
 // lines too, so a line printed by the next file can follow a failing test's
-// lines and be shown with them. A file that died of an uncaught error is shown
-// from that error's first line, or the location above it. A file that exited
-// is shown by its last lines, or from an error it logged with its stack. The
-// lines shown can be an earlier file's (readTap and failureLines say how).
+// lines and be shown with them. A file that crashed is shown with every line
+// of its last run of "#" lines, uncut, as the reason can be anywhere in it.
+// Those lines can start with an earlier file's (readTap and failureLines say
+// how).
 //
 // It also holds the parts of dev/release-check.mjs that run and record a
 // node --test run, so tests/tap.test.mjs can reach them: the saver for a
@@ -74,8 +74,8 @@ const untap = (s) => s.replace(/\\([\\#])/g, '$1');
 // none there because it passed a test first, the last run before that test.
 // `own` is where that run starts. The run can begin with an earlier file's
 // lines: a passing test's t.diagnostic lines come after its entry, and so
-// does what a file prints once its tests have ended (Node 22.23.5's TAP). So
-// failureLines shows the run from its end.
+// does what a file prints once its tests have ended (Node 22.23.5's TAP).
+// failureLines shows the whole run.
 export function readTap(text) {
   const lines = String(text).split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l));
   let counts = null;
@@ -163,21 +163,6 @@ export function printable(text, width = LIMITS.width) {
   return shown.length <= width ? shown.join('') : `${shown.slice(0, width - 3).join('')}...`;
 }
 
-// A line where Node prints an error: "SyntaxError: ...", "Error [CODE]: ...".
-const ERROR_LINE = /^(?:[A-Z][A-Za-z]*)?Error\b/s;
-// The line Node prints above an error thrown at load, or a SyntaxError, then
-// the source line and a caret: "file:///x/a.test.mjs:3", "/x/a.js:3" or
-// "C:\x\a.js:3".
-const LOCATION = /^(?:file:\/\/\/|\/|[A-Za-z]:\\).*:\d+$/s;
-// A line that goes on or closes an error printed above it: a line indented by
-// a space or tab (a stack frame, a field, the caret under a source line), a
-// closing brace or bracket, or the "Node.js vNN" line.
-const TRAILING = /^(?:[ \t]|[}\]]|Node\.js v\d)/;
-// The line Node ends an uncaught error with, as the file exits.
-const TRAILER = /^Node\.js v\d/;
-// The caret Node prints under the source line above an uncaught error.
-const CARET = /^[ \t]*\^+[ \t]*$/;
-
 function failureLines(failing, limits) {
   const out = [];
   for (const t of failing.slice(0, limits.tests)) {
@@ -185,65 +170,23 @@ function failureLines(failing, limits) {
     const error = t.error.filter((l) => l.trim() !== '');
     for (const l of error.slice(0, limits.error)) out.push(`  error: ${l}`);
     if (error.length > limits.error) out.push(`  error: (${error.length - limits.error} more lines)`);
-    // A test's own "#" lines from the first. A crashed file's are shown from
-    // where its run (from `own`) gives its reason. TAP doesn't say which file
-    // printed a line, so the lines shown can be an earlier file's. With n the
-    // number of "#" lines shown (4 by default), and k the run's last line that
-    // is not TRAILING:
-    // - A run that ends with "Node.js vNN" after the entry above is a file
-    //   that died of an uncaught error. It is shown from that error's first
-    //   line, the last error line above it, which Node prints below the caret
-    //   when it shows the source. So the search stops at a caret: above it,
-    //   an error line is an earlier file's. With none, as for a thrown
-    //   string, it is shown by the n lines that end at k.
-    // - Any other run after the entry above is a file that exited. A file
-    //   that logs an error with its stack and then exits is shown from the
-    //   last error line among k and the n - 1 lines above it. Otherwise it
-    //   is shown by its last n lines: its reason can be a logged object.
-    // - A run before a passing test can be all an earlier file's, so it is
-    //   shown by the n lines that end at k, with no error line looked for.
-    // - From an error line, it is shown from a location line among the n - 1
-    //   lines above it instead, if there is one. For a file that exited, that
-    //   line must be among the n lines that end at k, so k is still shown.
+    // A failing test's own "#" lines are shown from the first, up to
+    // `limits.diagnostics`, each cut to `limits.width`. A crashed file's are
+    // all shown, uncut, from where its run starts (`own`), so nothing it
+    // printed there is left out. TAP doesn't say which file printed a line,
+    // so the run can start with an earlier file's lines (readTap says when).
+    // The lines before the run are counted, and the full TAP is saved.
     const d = t.diagnostics;
-    const n = limits.diagnostics;
-    let from = 0;
     if (t.file) {
-      const end = d.length - 1;
-      let k = end;
-      while (k >= t.own && TRAILING.test(d[k])) k--;
-      const top = Math.max(t.own, k - n + 1);
-      const last = Math.max(t.own, d.length - n);
-      const uncaught = t.after && end >= t.own && TRAILER.test(d[end]);
-      from = k < t.own || (t.after && !uncaught) ? last : top;
-      let e = -1;
-      let bound = top;
-      if (uncaught) {
-        e = end - 1;
-        while (e >= t.own && !ERROR_LINE.test(d[e]) && !CARET.test(d[e])) e--;
-        if (e >= t.own && CARET.test(d[e])) e = -1;
-        bound = Math.max(t.own, e - n + 1);
-      } else if (t.after && k >= t.own) {
-        e = k;
-        while (e >= top && !ERROR_LINE.test(d[e])) e--;
-        if (e < top) e = -1;
-      }
-      if (e >= t.own) {
-        from = e;
-        for (let i = e - 1; i >= bound; i--) {
-          if (LOCATION.test(d[i])) {
-            from = i;
-            break;
-          }
-        }
-      }
+      if (t.own > 0) out.push(`  # (${t.own} earlier lines)`);
+      for (const l of d.slice(t.own)) out.push({whole: `  # ${l}`});
+      continue;
     }
-    if (from > 0) out.push(`  # (${from} earlier lines)`);
-    for (const l of d.slice(from, from + limits.diagnostics)) out.push(`  # ${l}`);
-    if (d.length - from > limits.diagnostics) out.push(`  # (${d.length - from - limits.diagnostics} more lines)`);
+    for (const l of d.slice(0, limits.diagnostics)) out.push(`  # ${l}`);
+    if (d.length > limits.diagnostics) out.push(`  # (${d.length - limits.diagnostics} more lines)`);
   }
   if (failing.length > limits.tests) out.push(`(${failing.length - limits.tests} more failing tests)`);
-  return out.map((l) => printable(l, limits.width));
+  return out.map((l) => (typeof l === 'string' ? printable(l, limits.width) : printable(l.whole, Infinity)));
 }
 
 // What the release check records for a run: PASS only when it exited 0 and
