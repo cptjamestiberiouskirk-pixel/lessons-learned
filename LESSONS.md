@@ -38,8 +38,8 @@ A rule that a test or a hook can check is better checked than written again. Whe
 - What went wrong: on PR 53 I read where Node's TAP puts a crashed test file's output from three runs, and wrote that a passing test ends the lines before it. Review round 2 ran a file that logs, passes a test and then exits. Its lines came before its passing test, so the report dropped them and showed the next file's line instead.
 - Why: none of my three runs had a file that passed a test of its own before it crashed, and I took the order I saw for the rule.
 - Rule going forward: before a parser rule rests on the order in which another program writes its output, run a probe for each shape that could change that order (here: a file whose own tests pass before it fails, slow and fast tests, logs before and during tests), and write a test from each shape's real output.
-- Evidence: commit d2eba4d, `tests/tap.test.mjs`, search "a crashed file that passed a test first"
-- Status: open
+- Evidence: commit d2eba4d, `tests/tap.test.mjs`, search "a crashed file that passed a test first". Seen again in review round 3 (R3-1 in PR 53's description): the fix for that order took an earlier file's error line as the crashed file's.
+- Status: promoted to PLAYBOOK "Parsing untrusted text"
 
 ## 2026-12-10: A test's U+2028 escape was written into the file as the raw character
 - What went wrong: on PR 53's branch I appended tests to `tests/tap.test.mjs` with a quoted heredoc in the Bash tool, on Linux. One string held an escape for U+2028, and the file got the raw character instead. The test still passed. The non-ASCII scan after the edit found it, and a byte-level script put the escape back before the commit.
