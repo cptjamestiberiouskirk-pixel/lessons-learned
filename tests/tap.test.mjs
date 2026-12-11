@@ -332,6 +332,86 @@ test('a stack frame or a word that only starts with "Error" is not an error line
   assert.deepEqual(lines('# ErrorHandler ready'), ['  # TypeError: x is not a function', '  # ErrorHandler ready']);
 });
 
+// Review finding R4-1. A passing test's t.diagnostic lines, and what a file
+// prints after its tests have ended, come after its entry, so they start the
+// next crashed file's run. That file is shown with its own last line, not
+// from the earlier file's error line. From Node 22.23.5's TAP, run at the
+// default concurrency: p logs "Error: ..." from a timer after p1 passed, or
+// calls t.diagnostic in p1, or logs an error with its stack from a timer;
+// then q logs and calls process.exit(2) in its test.
+const LATE_STACK = ['# Error: late error from p', '#     at Timeout._onTimeout (file:///x/a-p.test.mjs:2:51)', '#     at listOnTimeout (node:internal/timers:585:17)', '#     at process.processTimers (node:internal/timers:521:7)'];
+const Q_LINES = ['# q setup step 1', '# q setup step 2', '# q setup step 3', '# q setup step 4', '# q: config missing, giving up'];
+test('a crashed file is shown with its own last line after an earlier file\'s late output', () => {
+  const r = tapRecord(tap(
+    passing(1, 'p1'), '# Error: late log from p', Q_LINES, crashed(2, 'b-q.test.mjs', 2),
+    passing(3, 'p1'), '# Error ratio 1.02 at 2x input', Q_LINES, crashed(4, 'c-q.test.mjs', 2),
+    passing(5, 'p1'), LATE_STACK, '# q: giving up', crashed(6, 'd-q.test.mjs', 2),
+    summary(3, 3),
+  ), 1);
+  const shown = Q_LINES.slice(1).map((l) => `  ${l}`);
+  assert.deepEqual(r.lines, [
+    'not ok: b-q.test.mjs', '  error: test failed', '  # (2 earlier lines)', ...shown,
+    'not ok: c-q.test.mjs', '  error: test failed', '  # (2 earlier lines)', ...shown,
+    'not ok: d-q.test.mjs', '  error: test failed', '  # (1 earlier lines)', ...LATE_STACK.slice(1).map((l) => `  ${l}`), '  # q: giving up',
+  ]);
+});
+
+// The same rule for errors Node prints as a file ends, which close with
+// indented lines, a brace and "Node.js vNN": the last line before those is
+// shown, from an error line up to 3 lines above it. From Node 22.23.5's TAP:
+// a late log from p, then q throws at load; an assertion that fails at load;
+// a string thrown at load (paths and stacks cut).
+test('a crashed file\'s error at load is shown from its error line, past the lines that close it', () => {
+  const lines = (...run) => tapRecord(tap(run, crashed(1, 'c.test.mjs', 1), summary(0, 1)), 1).lines.slice(2);
+  const frame = '#     at ModuleJob.run (node:internal/modules/esm/module_job:343:25)';
+  assert.deepEqual(lines(passing(1, 'p1'), '# Error: late log from p', '# file:///x/b-q.test.mjs:2', "# throw new Error('q load boom');", '#       ^', '# Error: q load boom', '#     at file:///x/b-q.test.mjs:2:7', frame, '# Node.js v22.23.5'), [
+    '  # (1 earlier lines)', '  # file:///x/b-q.test.mjs:2', "  # throw new Error('q load boom');", '  #       ^', '  # Error: q load boom', '  # (3 more lines)',
+  ]);
+  const assertion = ['# node:internal/modules/run_main:123', '#     triggerUncaughtException(', '#     ^', '# AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:', '# 1 !== 2', '#     at file:///x/c.test.mjs:3:8', `${frame} {`, '#   generatedMessage: true,', "#   code: 'ERR_ASSERTION',", '# }', '# Node.js v22.23.5'];
+  assert.deepEqual(lines(...assertion), [
+    '  # (3 earlier lines)', '  # AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:', '  # 1 !== 2', '  #     at file:///x/c.test.mjs:3:8', `  ${frame} {`, '  # (4 more lines)',
+  ]);
+  const thrown = ['# node:internal/modules/run_main:123', '#     triggerUncaughtException(', '#     ^', '# a string', '# (Use `node --trace-uncaught ...` to show where the exception was thrown)', '# Node.js v22.23.5'];
+  assert.deepEqual(lines(...thrown), ['  # (1 earlier lines)', ...thrown.slice(1, 5).map((l) => `  ${l}`), '  # (1 more lines)']);
+});
+
+// A run before a passing test can be all an earlier file's, so an error line
+// in it is not where a crashed file's lines start: they are the 4 lines that
+// end at its last line.
+test('a crashed file\'s run before a passing test is not shown from an error line in it', () => {
+  const r = tapRecord(tap('# x log', '# Error: handled in x', '#     at x (/x/x.mjs:1:1)', passing(1, 'x1'), crashed(2, 'y.test.mjs', 1), summary(1, 1)), 1);
+  assert.deepEqual(r.lines, ['not ok: y.test.mjs', '  error: test failed', '  # x log', '  # Error: handled in x', '  #     at x (/x/x.mjs:1:1)']);
+});
+
+// With no line of its own that is not indented, a closing brace or bracket,
+// or "Node.js vNN", a crashed file's run is shown by its last lines.
+test('a crashed file whose own lines all go on an error is shown by its last lines', () => {
+  const frames = Array.from({length: LIMITS.diagnostics + 2}, (_, k) => `#     at f${k} (/x/f.mjs:${k}:1)`);
+  const r = tapRecord(tap(passing(1, 'a'), frames, crashed(2, 'f.test.mjs', 1), summary(1, 1)), 1);
+  assert.deepEqual(r.lines, ['not ok: f.test.mjs', '  error: test failed', '  # (2 earlier lines)', ...frames.slice(2).map((l) => `  ${l}`)]);
+});
+
+// Whatever a crashed file's run holds, its last line that is not indented, a
+// closing brace or bracket, or "Node.js vNN" is shown, and when the run is
+// not empty, no line from before the entry above it is.
+test('property: a crashed file\'s last line of its own is always shown, and nothing from before the entry above it', () => {
+  const kinds = [(i) => `Error: e${i}`, (i) => `TypeError: t${i}`, (i) => `q log ${i}`, (i) => `    at f${i} (/x/a.mjs:1:1)`, (i) => `  code: ${i}`, () => '}', () => ']', () => 'Node.js v22.23.5', (i) => `/x/a${i}.mjs:2`, (i) => `file:///x/b${i}.mjs:3`, (i) => `src line ${i}`];
+  const closing = /^(?:\s|[}\]]|Node\.js v\d)/;
+  const seed = 20261211;
+  const next = generator(seed);
+  const pick = (i) => kinds[Math.floor(next() * kinds.length)](i);
+  for (let n = 0; n < 2000; n++) {
+    const before = Array.from({length: Math.floor(next() * 6)}, (_, i) => `before ${pick(i)}`);
+    const run = Array.from({length: Math.floor(next() * 12)}, (_, i) => pick(i));
+    const r = tapRecord(tap(before.map((l) => `# ${l}`), passing(1, 'p1'), run.map((l) => `# ${l}`), crashed(2, 'q.test.mjs', 2), summary(1, 1)), 1);
+    const why = `seed ${seed}, case ${n}: ${JSON.stringify(run)}`;
+    const shown = r.lines.filter((l) => l.startsWith('  # ') && !/^ {2}# \(\d+ (?:earlier|more) lines\)$/.test(l));
+    if (run.length) assert.ok(shown.every((l) => !l.startsWith('  # before ')), why);
+    const own = run.filter((l) => !closing.test(l));
+    if (own.length) assert.ok(shown.includes(`  # ${own[own.length - 1]}`), why);
+  }
+});
+
 // The "#" lines between a failing test and the next file's "# Subtest:" line
 // can be either one's: TAP doesn't say. A crashed file gets them, and the
 // failing test before it keeps them. Taken from Node 22.23.5's TAP for a
@@ -615,4 +695,16 @@ test('the WSL script exits 127 with no node on its PATH, and that is a skip', {s
   const noTar = spawnSync('/bin/sh', ['-c', LINUX_SCRIPT, 'sh', scriptRepo()], {input: 'a.test.mjs\0', encoding: 'utf8', env: env(bin)});
   assert.equal(noTar.status, 127, noTar.stderr);
   assert.equal(wslResult(noTar, () => '').status, 'FAIL');
+});
+
+// Review finding R4-3: the script looks for node before it runs any tool, so
+// a tool's error never comes above "no node in WSL" and is never read as a
+// skip. With nothing on its PATH, not even mktemp, its only line is its own.
+test('the WSL script looks for node before it runs any tool', {skip: LINUX}, () => {
+  const bin = join(scratch(), 'bin');
+  mkdirSync(bin);
+  const r = spawnSync('/bin/sh', ['-c', LINUX_SCRIPT, 'sh', scriptRepo()], {input: 'a.test.mjs\0', encoding: 'utf8', env: env(bin)});
+  assert.equal(r.status, 127, r.stderr);
+  assert.equal(r.stderr, 'no node in WSL\n');
+  assert.deepEqual(wslResult(r, () => ''), {status: 'SKIPPED', detail: 'no node in WSL', lines: []});
 });
