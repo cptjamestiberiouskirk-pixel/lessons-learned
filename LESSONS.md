@@ -20,13 +20,21 @@ A good entry: its rule says what to do next time, and someone who wasn't in the 
 
 A rule that a test or a hook can check is better checked than written again. When you add or promote a lesson, write that test or hook where one is possible, and name it in Enforced by, so a lookup shows it. A lesson is closed only with a test or hook there that checks its whole rule: `--check` reports a closed lesson whose Enforced by says hand. `node dev/lessons.mjs --review` proposes lessons to promote together and to close, and changes nothing.
 
+## 2026-12-11: A property test passed while the reason it was about was dropped
+- What went wrong: on PR 53 the property test for crashed files checked that every shown line was capped and printable, and that a shown stack frame came with its error. The rule it covered dropped a crashed file's reason in five shapes the review found, and the test passed on each. Its "exited" branch passed even when only a stack frame was shown.
+- Why: I wrote the property from what the rule promised about a line's form, not from what the report is for, which is showing the reason. Its random input held no reason it could look for.
+- Rule going forward: a property test puts a marker in the part of its input the result is about and checks that the marker is in the result, as "Parsing untrusted text" step 6 says. Its kinds of input cover every kind the real output has, taken from the corpus.
+- Enforced by: test: tests/tap.test.mjs, property: a crashed file's whole run is shown in order, with its reason, and nothing from before the entry above it
+- Evidence: `tests/tap.test.mjs`, search "REASON-"
+- Status: promoted to PLAYBOOK "Parsing untrusted text"
+
 ## 2026-12-11: The fix for R4-1 cut off a long uncaught error and a logged object
 - What went wrong: fixing review finding R4-1 on PR 53 (commit 5e9d58f), I changed which `#` lines a crashed test file is shown with: its last line that is not indented, a closing brace or `Node.js vNN`, and the lines above it. The pre-push review found two outputs where that dropped the reason (R5C-1, R5C-2). A top-level `assert.deepEqual` whose diff ran past 4 lines lost its AssertionError line. A file that logged a multi-line object and then exited lost the object's fields. Its regex also took a line that starts with U+00A0 for an indented one (R5C-3).
 - Why: I probed the order in which lines arrive, as "Parsing untrusted text" step 4 says, but not the kinds of text a file can print last. I wrote the new rule from a logged error with a stack and a syntax error.
 - Rule going forward: before changing which lines a parser shows from another program's output, run a probe for each kind of output that can end it (here: an uncaught error with a long or multi-line message, a thrown string, an error with a cause, a logged object, a logged error, plain lines, an exit that prints nothing), and write a test from each probe's real output that fails on the old rule.
-- Enforced by: test: tests/tap.test.mjs, a file that died of an uncaught error is shown from its first line, past a long message
-- Evidence: `tests/tap.test.mjs`, search "a file that exited is shown by its last lines, past a logged object"
-- Status: open
+- Enforced by: test: tests/crash-corpus.test.mjs, every marker Node printed is in the report
+- Evidence: `tests/tap.test.mjs`, search "a file that exited is shown whole, a logged object or an odd space included". Seen again on 2026-12-11: the fix for R5C-1 and R5C-2 (commit dff8d9d) passed my 23 probes and its tests, and the next review found five more outputs whose reason it dropped, such as `console.error('setup failed:', err)` before an exit. Each fix chose lines by their look, from probes I picked by hand. The user chose to show a crashed file's whole run instead, and the reason is now checked on 1,102 real runs built from every combination of ending, reason and what comes before (`tests/crash-corpus.json`).
+- Status: promoted to PLAYBOOK "Parsing untrusted text"
 
 ## 2026-12-11: An Edit that moved one line of the WSL script dropped the line after it
 - What went wrong: fixing review finding R4-3 on PR 53, I moved the node check to the top of `LINUX_SCRIPT` in `dev/tap.mjs` with one Edit over the whole list. The new text left out the line that prints the node version. The test that the WSL script prints its version to stderr caught it.
