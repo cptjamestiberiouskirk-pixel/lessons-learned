@@ -20,6 +20,14 @@ A good entry: its rule says what to do next time, and someone who wasn't in the 
 
 A rule that a test or a hook can check is better checked than written again. When you add or promote a lesson, write that test or hook where one is possible, and name it in Enforced by, so a lookup shows it. A lesson is closed only with a test or hook there that checks its whole rule: `--check` reports a closed lesson whose Enforced by says hand. `node dev/lessons.mjs --review` proposes lessons to promote together and to close, and changes nothing.
 
+## 2026-12-11: The fix for R4-1 cut off a long uncaught error and a logged object
+- What went wrong: fixing review finding R4-1 on PR 53 (commit 5e9d58f), I changed which `#` lines a crashed test file is shown with: its last line that is not indented, a closing brace or `Node.js vNN`, and the lines above it. The pre-push review found two outputs where that dropped the reason (R5C-1, R5C-2). A top-level `assert.deepEqual` whose diff ran past 4 lines lost its AssertionError line. A file that logged a multi-line object and then exited lost the object's fields. Its regex also took a line that starts with U+00A0 for an indented one (R5C-3).
+- Why: I probed the order in which lines arrive, as "Parsing untrusted text" step 4 says, but not the kinds of text a file can print last. I wrote the new rule from a logged error with a stack and a syntax error.
+- Rule going forward: before changing which lines a parser shows from another program's output, run a probe for each kind of output that can end it (here: an uncaught error with a long or multi-line message, a thrown string, an error with a cause, a logged object, a logged error, plain lines, an exit that prints nothing), and write a test from each probe's real output that fails on the old rule.
+- Enforced by: test: tests/tap.test.mjs, a file that died of an uncaught error is shown from its first line, past a long message
+- Evidence: `tests/tap.test.mjs`, search "a file that exited is shown by its last lines, past a logged object"
+- Status: open
+
 ## 2026-12-11: An Edit that moved one line of the WSL script dropped the line after it
 - What went wrong: fixing review finding R4-3 on PR 53, I moved the node check to the top of `LINUX_SCRIPT` in `dev/tap.mjs` with one Edit over the whole list. The new text left out the line that prints the node version. The test that the WSL script prints its version to stderr caught it.
 - Why: I retyped the list around the line I moved, and ran the tests before reading the diff.
@@ -31,7 +39,7 @@ A rule that a test or a hook can check is better checked than written again. Whe
 - What went wrong: on PR 53, after the entry below, I wrote the PR description with the Write tool, and its escape for U+2028 came out as the raw character, which GitHub showed as a line break. Review round 2 found it (R2-5). A scratch script I wrote the same way had its escapes for two dashes turned into the dashes; a non-ASCII scan found that. The entry below was also marked promoted with no step changed.
 - Why: the escape is likely turned into its character in the tool call's text, before a shell or the file sees it: it happened with the Write tool, which runs no shell. I had taken the heredoc for the cause, and marked that lesson promoted without writing its step.
 - Rule going forward: never type a unicode escape (a backslash, `u` and hex digits) in a tool call's text, in any tool; build its backslash with `String.fromCharCode(92)` in a script and scan the file for non-ASCII characters after. A lesson is marked promoted in the same change that writes its step.
-- Evidence: review round 2 (R2-5) in PR 53's description; this entry's commit, which also adds the step.
+- Evidence: review round 2 (R2-5) in PR 53's description; this entry's commit, which also adds the step. Seen again on 2026-12-11: I typed the escape for U+00A0 with the Write tool in a scratch probe for PR 53, and rebuilt that string with `String.fromCharCode(160)` before it ran. The same day I typed two more in a read-only `grep` for dashes; the non-ASCII scan beside it covered that check.
 - Status: promoted to PLAYBOOK "Editing files"
 
 ## 2026-12-10: Seven rules of the TAP reader had no case that failed without them
