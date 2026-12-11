@@ -12,11 +12,10 @@
 // print have each control, format and separator character written as an
 // escape, and are capped by LIMITS. A test file's own output comes as "#"
 // lines too, so a line printed by the next file can follow a failing test's
-// lines and be shown with them. A file that crashed is shown with its last
-// line that is not part of an error's stack or fields, where it printed its
-// reason, and the lines above it: from an error line among them, or the
-// location above that, when there is one. Those lines can be an earlier
-// file's (readTap and failureLines say how).
+// lines and be shown with them. A file that died of an uncaught error is shown
+// from that error's first line, or the location above it. A file that exited
+// is shown by its last lines, or from an error it logged with its stack. The
+// lines shown can be an earlier file's (readTap and failureLines say how).
 //
 // It also holds the parts of dev/release-check.mjs that run and record a
 // node --test run, so tests/tap.test.mjs can reach them: the saver for a
@@ -170,10 +169,14 @@ const ERROR_LINE = /^(?:[A-Z][A-Za-z]*)?Error\b/s;
 // the source line and a caret: "file:///x/a.test.mjs:3", "/x/a.js:3" or
 // "C:\x\a.js:3".
 const LOCATION = /^(?:file:\/\/\/|\/|[A-Za-z]:\\).*:\d+$/s;
-// A line that goes on or closes an error printed above it: an indented line
-// (a stack frame, a field, the caret under a source line), a closing brace or
-// bracket, or the "Node.js vNN" line Node ends an uncaught error with.
-const TRAILING = /^(?:\s|[}\]]|Node\.js v\d)/s;
+// A line that goes on or closes an error printed above it: a line indented by
+// a space or tab (a stack frame, a field, the caret under a source line), a
+// closing brace or bracket, or the "Node.js vNN" line.
+const TRAILING = /^(?:[ \t]|[}\]]|Node\.js v\d)/;
+// The line Node ends an uncaught error with, as the file exits.
+const TRAILER = /^Node\.js v\d/;
+// The caret Node prints under the source line above an uncaught error.
+const CARET = /^[ \t]*\^+[ \t]*$/;
 
 function failureLines(failing, limits) {
   const out = [];
@@ -182,27 +185,52 @@ function failureLines(failing, limits) {
     const error = t.error.filter((l) => l.trim() !== '');
     for (const l of error.slice(0, limits.error)) out.push(`  error: ${l}`);
     if (error.length > limits.error) out.push(`  error: (${error.length - limits.error} more lines)`);
-    // A test's own "#" lines from the first. A crashed file's are shown so
-    // that the last line of its run (from `own`) that is not TRAILING is
-    // among them: a file that exits prints its reason last. TAP doesn't say
-    // which file printed a line, so the lines above it can be an earlier
-    // file's. They start at the last error line among that line and the 3
-    // above it, or at a location line above the error line among those 4.
-    // With no error line there, or when the run came before a passing test,
-    // which can be all an earlier file's, they are the 4 lines that end at it.
-    // A run with no such line is shown by its last lines.
+    // A test's own "#" lines from the first. A crashed file's are shown from
+    // where its run (from `own`) gives its reason. TAP doesn't say which file
+    // printed a line, so the lines shown can be an earlier file's. With n the
+    // number of "#" lines shown (4 by default), and k the run's last line that
+    // is not TRAILING:
+    // - A run that ends with "Node.js vNN" after the entry above is a file
+    //   that died of an uncaught error. It is shown from that error's first
+    //   line, the last error line above it, which Node prints below the caret
+    //   when it shows the source. So the search stops at a caret: above it,
+    //   an error line is an earlier file's. With none, as for a thrown
+    //   string, it is shown by the n lines that end at k.
+    // - Any other run after the entry above is a file that exited. A file
+    //   that logs an error with its stack and then exits is shown from the
+    //   last error line among k and the n - 1 lines above it. Otherwise it
+    //   is shown by its last n lines: its reason can be a logged object.
+    // - A run before a passing test can be all an earlier file's, so it is
+    //   shown by the n lines that end at k, with no error line looked for.
+    // - From an error line, it is shown from a location line among the n - 1
+    //   lines above it instead, if there is one. For a file that exited, that
+    //   line must be among the n lines that end at k, so k is still shown.
     const d = t.diagnostics;
+    const n = limits.diagnostics;
     let from = 0;
     if (t.file) {
-      let k = d.length - 1;
+      const end = d.length - 1;
+      let k = end;
       while (k >= t.own && TRAILING.test(d[k])) k--;
-      const top = Math.max(t.own, k - limits.diagnostics + 1);
-      from = k < t.own ? Math.max(t.own, d.length - limits.diagnostics) : top;
-      let e = t.after ? k : -1;
-      while (e >= top && !ERROR_LINE.test(d[e])) e--;
-      if (e >= top) {
+      const top = Math.max(t.own, k - n + 1);
+      const last = Math.max(t.own, d.length - n);
+      const uncaught = t.after && end >= t.own && TRAILER.test(d[end]);
+      from = k < t.own || (t.after && !uncaught) ? last : top;
+      let e = -1;
+      let bound = top;
+      if (uncaught) {
+        e = end - 1;
+        while (e >= t.own && !ERROR_LINE.test(d[e]) && !CARET.test(d[e])) e--;
+        if (e >= t.own && CARET.test(d[e])) e = -1;
+        bound = Math.max(t.own, e - n + 1);
+      } else if (t.after && k >= t.own) {
+        e = k;
+        while (e >= top && !ERROR_LINE.test(d[e])) e--;
+        if (e < top) e = -1;
+      }
+      if (e >= t.own) {
         from = e;
-        for (let i = e - 1; i >= top; i--) {
+        for (let i = e - 1; i >= bound; i--) {
           if (LOCATION.test(d[i])) {
             from = i;
             break;

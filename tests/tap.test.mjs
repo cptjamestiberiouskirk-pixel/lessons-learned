@@ -375,12 +375,49 @@ test('a crashed file\'s error at load is shown from its error line, past the lin
   assert.deepEqual(lines(...thrown), ['  # (1 earlier lines)', ...thrown.slice(1, 5).map((l) => `  ${l}`), '  # (1 more lines)']);
 });
 
+// Review finding R5C-1. An uncaught error's message can run over many lines
+// that are not indented, such as an assertion's diff. Its file is shown from
+// the error's first line, however far above "Node.js vNN" it is. The search
+// stops at the caret, so a string thrown at load is not shown from an earlier
+// file's error line. From Node 22.23.5's TAP: p logs a late error with its
+// stack, then q fails assert.deepEqual at load, throws an Error with a 3-line
+// message at load, or throws a string at load (paths and stacks cut).
+test('a file that died of an uncaught error is shown from its first line, past a long message', () => {
+  const lines = (...run) => tapRecord(tap(passing(1, 'p1'), LATE_STACK, run, crashed(2, 'b-q.test.mjs', 1), summary(1, 1)), 1).lines.slice(2);
+  const frame = '#     at file:///x/b-q.test.mjs:3:8';
+  const diff = ['# q setup', '# node:internal/modules/run_main:123', '#     triggerUncaughtException(', '#     ^', '# AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:', '# + actual - expected', '#   {', '#     a: 1,', '# +   b: 2,', '# -   b: 9,', '#     c: 3', '#   }', `${frame} {`, '#   generatedMessage: true,', '# }', '# Node.js v22.23.5'];
+  assert.deepEqual(lines(...diff), ['  # (8 earlier lines)', ...diff.slice(4, 8).map((l) => `  ${l}`), '  # (8 more lines)']);
+  const message = ['# q setup', '# file:///x/b-q.test.mjs:2', '# throw new Error(message);', '#       ^', '# Error: q line 1', '# q line 2', '# q line 3', frame, '# Node.js v22.23.5'];
+  assert.deepEqual(lines(...message), ['  # (5 earlier lines)', ...message.slice(1, 5).map((l) => `  ${l}`), '  # (4 more lines)']);
+  const thrown = ['# q setup', '# node:internal/modules/run_main:123', '#     triggerUncaughtException(', '#     ^', '# q a string', '# (Use `node --trace-uncaught ...` to show where the exception was thrown)', '# Node.js v22.23.5'];
+  assert.deepEqual(lines(...thrown), ['  # (6 earlier lines)', ...thrown.slice(2, 6).map((l) => `  ${l}`), '  # (1 more lines)']);
+});
+
+// Review findings R5C-2 and R5C-3. A file that exits with no error line among
+// its last lines is shown by its last 4, so a reason it logged as an object,
+// whose fields are indented, is shown. A line that starts with another space,
+// such as U+00A0, is not indented. From Node 22.23.5's TAP: q logs steps, then
+// an object with console.error, then calls process.exit; or q logs steps and
+// a reason that starts with U+00A0, then exits. The second is made up: q logs
+// an error with its stack before that reason.
+test('a file that exited is shown by its last lines, past a logged object or an odd space', () => {
+  const lines = (...run) => tapRecord(tap(passing(1, 'p1'), LATE_STACK, run, crashed(2, 'b-q.test.mjs', 3), summary(1, 1)), 1).lines.slice(2);
+  const object = ['# q step 1', '# q step 2', '# q step 3', '# {', "#   reason: 'config missing in /etc/q/config.json and nothing else to try',", "#   code: 'ENOCONFIG',", "#   tried: [ 'a', 'b' ]", '# }'];
+  assert.deepEqual(lines(...object), ['  # (8 earlier lines)', ...object.slice(4).map((l) => `  ${l}`)]);
+  const odd = ['# q step 1', '# Error: q failed', '#     at q (/x/q.mjs:1:1)', '#     at r (/x/q.mjs:2:1)', '#     at s (/x/q.mjs:3:1)', `# ${String.fromCharCode(160)}q: indented reason`];
+  assert.deepEqual(lines(...odd), ['  # (6 earlier lines)', ...odd.slice(2).map((l) => `  ${l}`)]);
+});
+
 // A run before a passing test can be all an earlier file's, so an error line
 // in it is not where a crashed file's lines start: they are the 4 lines that
 // end at its last line.
 test('a crashed file\'s run before a passing test is not shown from an error line in it', () => {
   const r = tapRecord(tap('# x log', '# Error: handled in x', '#     at x (/x/x.mjs:1:1)', passing(1, 'x1'), crashed(2, 'y.test.mjs', 1), summary(1, 1)), 1);
   assert.deepEqual(r.lines, ['not ok: y.test.mjs', '  error: test failed', '  # x log', '  # Error: handled in x', '  #     at x (/x/x.mjs:1:1)']);
+  // The same holds for a run that ends with "Node.js vNN".
+  const died = ['# x log', '# Error: handled in x', '#     at x (/x/x.mjs:1:1)', '# Node.js v22.23.5'];
+  const d = tapRecord(tap(...died, passing(1, 'x1'), crashed(2, 'y.test.mjs', 1), summary(1, 1)), 1);
+  assert.deepEqual(d.lines, ['not ok: y.test.mjs', '  error: test failed', ...died.map((l) => `  ${l}`)]);
 });
 
 // With no line of its own that is not indented, a closing brace or bracket,
@@ -391,24 +428,36 @@ test('a crashed file whose own lines all go on an error is shown by its last lin
   assert.deepEqual(r.lines, ['not ok: f.test.mjs', '  error: test failed', '  # (2 earlier lines)', ...frames.slice(2).map((l) => `  ${l}`)]);
 });
 
-// Whatever a crashed file's run holds, its last line that is not indented, a
-// closing brace or bracket, or "Node.js vNN" is shown, and when the run is
-// not empty, no line from before the entry above it is.
-test('property: a crashed file\'s last line of its own is always shown, and nothing from before the entry above it', () => {
-  const kinds = [(i) => `Error: e${i}`, (i) => `TypeError: t${i}`, (i) => `q log ${i}`, (i) => `    at f${i} (/x/a.mjs:1:1)`, (i) => `  code: ${i}`, () => '}', () => ']', () => 'Node.js v22.23.5', (i) => `/x/a${i}.mjs:2`, (i) => `file:///x/b${i}.mjs:3`, (i) => `src line ${i}`];
-  const closing = /^(?:\s|[}\]]|Node\.js v\d)/;
+// Whatever a crashed file's run after the entry above holds, no line from
+// before that entry is shown, and its reason is. For a run that ends with
+// "Node.js vNN", that is the last error line below the last caret, or with
+// none, its last line that is not indented, a closing brace or bracket, or
+// "Node.js vNN". For any other run, it is the run's last line, or that last
+// line that is not one of those with an error line shown above it.
+test('property: a crashed file\'s reason is always shown, and nothing from before the entry above it', () => {
+  const kinds = [(i) => `Error: e${i}`, (i) => `TypeError: t${i}`, (i) => `q log ${i}`, (i) => `    at f${i} (/x/a.mjs:1:1)`, (i) => `  code: ${i}`, () => '}', () => ']', () => 'Node.js v22.23.5', (i) => `/x/a${i}.mjs:2`, (i) => `file:///x/b${i}.mjs:3`, (i) => `src line ${i}`, () => '      ^', () => '    ^^^^', (i) => `${String.fromCharCode(160)}odd ${i}`, (i) => `q runs on Node.js v${i}`];
+  const closing = /^(?:[ \t]|[}\]]|Node\.js v\d)/;
+  const errorLine = /^(?:[A-Z][A-Za-z]*)?Error\b/;
   const seed = 20261211;
   const next = generator(seed);
   const pick = (i) => kinds[Math.floor(next() * kinds.length)](i);
   for (let n = 0; n < 2000; n++) {
     const before = Array.from({length: Math.floor(next() * 6)}, (_, i) => `before ${pick(i)}`);
     const run = Array.from({length: Math.floor(next() * 12)}, (_, i) => pick(i));
+    if (next() < 0.3) run.push('Node.js v22.23.5');
     const r = tapRecord(tap(before.map((l) => `# ${l}`), passing(1, 'p1'), run.map((l) => `# ${l}`), crashed(2, 'q.test.mjs', 2), summary(1, 1)), 1);
     const why = `seed ${seed}, case ${n}: ${JSON.stringify(run)}`;
     const shown = r.lines.filter((l) => l.startsWith('  # ') && !/^ {2}# \(\d+ (?:earlier|more) lines\)$/.test(l));
-    if (run.length) assert.ok(shown.every((l) => !l.startsWith('  # before ')), why);
+    const has = (l) => shown.includes(`  # ${l}`);
+    if (!run.length) continue;
+    assert.ok(shown.every((l) => !l.startsWith('  # before ')), why);
     const own = run.filter((l) => !closing.test(l));
-    if (own.length) assert.ok(shown.includes(`  # ${own[own.length - 1]}`), why);
+    const k = own[own.length - 1];
+    if (/^Node\.js v\d/.test(run[run.length - 1])) {
+      const below = run.slice(run.findLastIndex((l) => /^[ \t]*\^+[ \t]*$/.test(l)) + 1, -1).filter((l) => errorLine.test(l));
+      if (below.length) assert.ok(has(below[below.length - 1]), why);
+      else if (k !== undefined) assert.ok(has(k), why);
+    } else assert.ok(has(run[run.length - 1]) || (has(k) && shown.some((l) => errorLine.test(l.slice(4)))), why);
   }
 });
 
