@@ -12,9 +12,9 @@
 // print have each control, format and separator character written as an
 // escape, and are capped by LIMITS. A test file's own output comes as "#"
 // lines too, so a line printed by the next file can follow a failing test's
-// lines and be shown with them. A file that crashed is shown with the "#"
-// lines printed since the last crashed file, from its last error line or its
-// last lines, which hold its reason (readTap and failureLines say how).
+// lines and be shown with them. A file that crashed is shown from its own
+// last error line (and the location above it), or with its last lines, which
+// hold its reason (readTap and failureLines say how).
 //
 // It also holds the parts of dev/release-check.mjs that run and record a
 // node --test run, so tests/tap.test.mjs can reach them: the saver for a
@@ -28,6 +28,7 @@ import {join} from 'node:path';
 export const LIMITS = {tests: 3, error: 3, diagnostics: 4, width: 200};
 
 const PLAN = /^1\.\.\d+$/s;
+const OK = /^ok \d+ - /s;
 const COUNT = /^# (tests|suites|pass|fail|cancelled|skipped|todo) (\d+)$/s;
 const SUBTEST = /^((?: {4})*)# Subtest: (.*)$/s;
 const NOT_OK = /^((?: {4})*)not ok \d+ - (.*)$/s;
@@ -66,18 +67,31 @@ const untap = (s) => s.replace(/\\([\\#])/g, '$1');
 // which comes as top-level "#" lines before that entry: before the file's own
 // tests, or between them, but never after the entry, as the file has ended.
 // TAP doesn't say which file printed a "#" line, so a crashed file gets every
-// top-level "#" line since the last crashed file, and is marked `file`.
-// failureLines shows them from the last error line, or the last ones.
+// top-level "#" line since the last crashed file, and is marked `file`. A
+// file prints before all of its own entries, so its own lines are the last
+// run of "#" lines between two top-level entries: after the last entry before
+// its own (`after` is true), or, when there are none there because it passed
+// a test first, the last run before that test. `own` is where that run
+// starts. An earlier file's lines come before it. failureLines says how they
+// are shown.
 export function readTap(text) {
   const lines = String(text).split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l));
   let counts = null;
   const failing = [];
   const path = [];
-  // Top-level "#" lines since the last crashed file.
+  // Top-level "#" lines since the last crashed file; where the ones after the
+  // last top-level entry start, and where the last run before that started.
   let loose = [];
+  let last = 0;
+  let run = 0;
+  const entry = () => {
+    if (loose.length > last) run = last;
+    last = loose.length;
+  };
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (line.startsWith('# ') && !SUBTEST.test(line)) loose.push(untap(line.slice(2)));
+    if (OK.test(line)) entry();
     if (PLAN.test(line)) {
       counts = {};
       continue;
@@ -96,7 +110,7 @@ export function readTap(text) {
     m = NOT_OK.exec(line);
     if (!m) continue;
     const [, indent, title] = m;
-    const t = {name: [...path.slice(0, indent.length / 4), untap(title)].join(' > '), error: [], diagnostics: [], failureType: '', file: false};
+    const t = {name: [...path.slice(0, indent.length / 4), untap(title)].join(' > '), error: [], diagnostics: [], own: 0, after: false, failureType: '', file: false};
     let file = false;
     // Its YAML block: lines that start with its indent and two spaces.
     const inner = `${indent}  `;
@@ -116,8 +130,12 @@ export function readTap(text) {
     if (file) {
       t.file = true;
       t.diagnostics = loose;
+      t.after = loose.length > last;
+      t.own = t.after ? last : run;
       loose = [];
-    }
+      last = 0;
+      run = 0;
+    } else if (indent === '') entry();
     // Then its "#" lines, at its own indent, up to the next test's "# Subtest:".
     // The lines after a crashed file are the next file's, left to the loop.
     for (; !file && j < lines.length && lines[j].startsWith(`${indent}# `) && !SUBTEST.test(lines[j]); j++) {
@@ -145,6 +163,10 @@ export function printable(text, width = LIMITS.width) {
 
 // A line where Node prints an error: "SyntaxError: ...", "Error [CODE]: ...".
 const ERROR_LINE = /^(?:[A-Z][A-Za-z]*)?Error\b/s;
+// The line Node prints above an error thrown at load, or a SyntaxError, then
+// the source line and a caret: "file:///x/a.test.mjs:3", "/x/a.js:3" or
+// "C:\x\a.js:3".
+const LOCATION = /^(?:file:\/\/\/|\/|[A-Za-z]:\\).*:\d+$/s;
 
 function failureLines(failing, limits) {
   const out = [];
@@ -153,14 +175,26 @@ function failureLines(failing, limits) {
     const error = t.error.filter((l) => l.trim() !== '');
     for (const l of error.slice(0, limits.error)) out.push(`  error: ${l}`);
     if (error.length > limits.error) out.push(`  error: (${error.length - limits.error} more lines)`);
-    // A test's own "#" lines from the first. A crashed file's from its last
-    // error line, as an earlier file's lines can come first; with no error
-    // line, its last lines, as a file that exits prints its reason last.
+    // A test's own "#" lines from the first. A crashed file's from the last
+    // error line among its own lines, or from a location line up to 3 lines
+    // above that. Only lines after the last entry are surely its own: a run
+    // before a passing test can be an earlier file's when it printed nothing,
+    // so its error lines are not used. With no error line, its last lines, as
+    // a file that exits prints its reason last.
     const d = t.diagnostics;
     let from = 0;
     if (t.file) {
-      const e = d.findLastIndex((l) => ERROR_LINE.test(l));
-      from = e >= 0 ? e : Math.max(0, d.length - limits.diagnostics);
+      const e = t.after ? d.slice(t.own).findLastIndex((l) => ERROR_LINE.test(l)) : -1;
+      if (e >= 0) {
+        from = t.own + e;
+        const top = Math.max(t.own, from - 3);
+        for (let k = from - 1; k >= top; k--) {
+          if (LOCATION.test(d[k])) {
+            from = k;
+            break;
+          }
+        }
+      } else from = Math.max(t.own, d.length - limits.diagnostics);
     }
     if (from > 0) out.push(`  # (${from} earlier lines)`);
     for (const l of d.slice(from, from + limits.diagnostics)) out.push(`  # ${l}`);
@@ -252,14 +286,16 @@ export const LINUX_SCRIPT = [
 ].join('\n');
 
 // The WSL run of LINUX_SCRIPT as the release check records it. Exit 127 with
-// only the script's own "no node in WSL" on stderr is a skip. Any other 127,
-// such as a shell that can't find tar, is a failure. The output is read with
-// NUL and CR taken out, and saved as it came.
+// the script's own "no node in WSL" as the last line of stderr is a skip:
+// wsl.exe can print its own warnings to stderr before the script runs. Any
+// other 127, such as a shell that can't find tar, is a failure. The output is
+// read with NUL and CR taken out, and saved as it came.
 export function wslResult(r, save) {
   const clean = (s) => (s || '').replace(/\0/g, '').replace(/\r/g, '');
   if (r.error) return spawnError('wsl ', r, 'node-test-wsl.tap', save);
   const stderr = clean(r.stderr);
-  if (r.status === 127 && stderr.trim() === 'no node in WSL') return {status: 'SKIPPED', detail: 'no node in WSL', lines: []};
+  const last = stderr.split('\n').filter((l) => l.trim() !== '').pop();
+  if (r.status === 127 && last === 'no node in WSL') return {status: 'SKIPPED', detail: 'no node in WSL', lines: []};
   const version = printable(stderr.match(/^node (v\S+)/m)?.[1] ?? 'node ?', 40);
   return testResult(`WSL, ${version}: `, r, 'node-test-wsl.tap', save, {stdout: clean(r.stdout), stderr});
 }

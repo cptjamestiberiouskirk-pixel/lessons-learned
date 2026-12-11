@@ -188,7 +188,7 @@ function generator(seed) {
 // characters that break line handling. Whatever the text, the reader returns,
 // and what it prints stays within its caps and holds no control character.
 test('property: on random TAP-like text the lines stay capped and printable', () => {
-  const pieces = ['not ok 1 - ', 'ok 2 - ', '# Subtest: ', '# ', '# pass 3', '# fail 1', '  ---', '  ...', '  error: ', "'q'", '|-', '  ',
+  const pieces = ['not ok 1 - ', 'ok 2 - ', '# Subtest: ', '# ', '# pass 3', '# fail 1', '  ---', '  ...', '  error: ', "'q'", '|-', '  ', '# /x/a.mjs:2', 'file:///x:3',
     '    ', "  failureType: 'subtestsFailed'", ' # TODO', '  exitCode: 1', 'Error: ', '\\#', '\\\\', '\\x1b', '\\t', 'x', 'é', '\n', '\n', '\n', '\r', '\u2028', '\u2029', '\u0000', '\u001b', '\u0085', '\ud800', '\u200e'];
   const bad = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/u;
   const seed = 20261129;
@@ -245,8 +245,10 @@ const CRASH_TAP = tap(
 );
 
 // A crashed file's lines end at its entry: the lines after it are the next
-// file's. With an error line among them, they are shown from there.
-test('a crashed file is shown with the "#" lines printed before it, from its error line', () => {
+// file's. With an error line among them, they are shown from there, or from
+// the location line above it (review finding R3-2): a SyntaxError's stack
+// names only Node's own files.
+test('a crashed file is shown with the "#" lines printed before it, from its error line or the location above it', () => {
   const r = tapRecord(CRASH_TAP, 1);
   assert.deepEqual(r.lines, [
     'not ok: a-crash.test.mjs',
@@ -254,12 +256,80 @@ test('a crashed file is shown with the "#" lines printed before it, from its err
     '  # printed by crash file before its error',
     'not ok: b-syntax.test.mjs',
     '  error: test failed',
-    '  # (3 earlier lines)',
+    '  # file:///x/b-syntax.test.mjs:2',
+    '  # const = ;',
+    '  #       ^',
     "  # SyntaxError: Unexpected token '='",
-    '  #     at compileSourceTextModule (node:internal/modules/esm/utils:346:16)',
-    '  #     at #translate (node:internal/modules/esm/loader:559:20)',
-    '  # Node.js v22.23.5',
+    '  # (3 more lines)',
   ]);
+});
+
+// Review finding R3-2. The location line is the one Node prints for a CommonJS
+// file, on Linux and on Windows, too (Node 22.23.5's TAP for a .cjs file with
+// a syntax error). It is used up to 3 lines above the error line, and only
+// among the crashed file's own lines.
+test('a crashed file\'s error is shown from a location line up to 3 lines above it, among its own lines', () => {
+  const cjs = (where) => tapRecord(tap(`# ${where}`, '# const = ;', '#       ^', "# SyntaxError: Unexpected token '='", '#     at wrapSafe (node:internal/modules/cjs/loader:1713:18)', crashed(1, 's.test.cjs', 1), summary(0, 1)), 1).lines;
+  const shown = (where) => ['not ok: s.test.cjs', '  error: test failed', `  # ${where}`, '  # const = ;', '  #       ^', "  # SyntaxError: Unexpected token '='", '  # (1 more lines)'];
+  assert.deepEqual(cjs('/x/s.test.cjs:2'), shown('/x/s.test.cjs:2'));
+  assert.deepEqual(cjs('C:\\\\x\\\\s.test.cjs:2'), shown('C:\\x\\s.test.cjs:2'));
+  const far = tapRecord(tap('# /x/far.test.cjs:2', '# one', '# two', '# three', '# Error: far', crashed(1, 'far.test.cjs', 1), summary(0, 1)), 1);
+  assert.deepEqual(far.lines, ['not ok: far.test.cjs', '  error: test failed', '  # (4 earlier lines)', '  # Error: far']);
+  const before = tapRecord(tap('# /x/other.test.cjs:9', passing(1, 'o1'), '# Error: mine', crashed(2, 'mine.test.cjs', 1), summary(1, 1)), 1);
+  assert.deepEqual(before.lines, ['not ok: mine.test.cjs', '  error: test failed', '  # (1 earlier lines)', '  # Error: mine']);
+  const path = tapRecord(tap('# /x/not-a-location', '# Error: boom', crashed(1, 'p.test.cjs', 1), summary(0, 1)), 1);
+  assert.deepEqual(path.lines, ['not ok: p.test.cjs', '  error: test failed', '  # (1 earlier lines)', '  # Error: boom']);
+});
+
+// Review finding R3-1. A crashed file's own lines are the last run of "#"
+// lines between two top-level entries, as a file prints before its own
+// entries. An earlier file's error line before them is not its error. From
+// Node 22.23.5's TAP: x.test.mjs logs an Error in a passing test; b.test.mjs
+// logs and exits in a test; d.test.mjs logs, passes d1 and exits in d2; p
+// passes p1, then throws in a timer, which the runner reports after p1.
+const HANDLED = ['# Error: handled in x', '#     at TestContext.<anonymous> (file:///x/x.test.mjs:2:54)', '#     at Test.run (node:internal/test_runner/test:1047:25)'];
+test('a crashed file is not shown from an earlier file\'s error line', () => {
+  const r = tapRecord(tap(
+    HANDLED, passing(1, 'x logs a handled error'), '# b: config missing, giving up', crashed(2, 'b.test.mjs', 2),
+    HANDLED, passing(3, 'x logs a handled error'), '# d log 1', passing(4, 'd1'), crashed(5, 'd.test.mjs', 4),
+    HANDLED, passing(6, 'x logs a handled error'), passing(7, 'p1'), '# Error: A resource generated asynchronous activity after the test ended.', crashed(8, 'p.test.mjs', 1),
+    summary(5, 3),
+  ), 1, '', {...LIMITS, tests: 5});
+  assert.deepEqual(r.lines, [
+    'not ok: b.test.mjs', '  error: test failed', '  # (3 earlier lines)', '  # b: config missing, giving up',
+    'not ok: d.test.mjs', '  error: test failed', '  # (3 earlier lines)', '  # d log 1',
+    'not ok: p.test.mjs', '  error: test failed', '  # (3 earlier lines)', '  # Error: A resource generated asynchronous activity after the test ended.',
+  ]);
+});
+
+// The same rule after a failing test, which is an entry too; for files that
+// pass more than one test, or print nothing, before they exit; and for a file
+// after a crashed file, whose lines start again from none. A run before a
+// passing test can be an earlier file's, so it is shown by its last lines,
+// not from an error line in it.
+test('a crashed file\'s own lines are found after a failing test, after several passing ones, and after another crashed file', () => {
+  const r = tapRecord(tap(
+    '# Error: logged by f', failing(1, 'f', ["  error: 'boom'"]), '# g: giving up', crashed(2, 'g.test.mjs', 2),
+    '# x log', passing(3, 'x1'),
+    '# Error: handled in d', '#     at d (/x/d.mjs:1:1)', '#     at e (/x/d.mjs:2:1)', '#     at f (/x/d.mjs:3:1)', '# d: giving up', passing(4, 'd1'), passing(5, 'd2'), crashed(6, 'd.test.mjs', 4),
+    '# c log', '# Error: c failed', '#     at c (/x/c.mjs:1:1)', crashed(7, 'c.test.mjs', 1),
+    passing(8, 'e1'), crashed(9, 'e.test.mjs', 3),
+    summary(4, 5),
+  ), 1, '', {...LIMITS, tests: 5});
+  assert.deepEqual(r.lines, [
+    'not ok: f', '  error: boom', '  # g: giving up',
+    'not ok: g.test.mjs', '  error: test failed', '  # (1 earlier lines)', '  # g: giving up',
+    'not ok: d.test.mjs', '  error: test failed', '  # (2 earlier lines)', '  #     at d (/x/d.mjs:1:1)', '  #     at e (/x/d.mjs:2:1)', '  #     at f (/x/d.mjs:3:1)', '  # d: giving up',
+    'not ok: c.test.mjs', '  error: test failed', '  # (1 earlier lines)', '  # Error: c failed', '  #     at c (/x/c.mjs:1:1)',
+    'not ok: e.test.mjs', '  error: test failed',
+  ]);
+});
+
+// Review finding R3-4: an error line starts the line, and "Error" ends a word.
+test('a stack frame or a word that only starts with "Error" is not an error line', () => {
+  const lines = (...after) => tapRecord(tap('# TypeError: x is not a function', ...after, crashed(1, 'y.test.mjs', 1), summary(0, 1)), 1).lines.slice(2);
+  assert.deepEqual(lines('#     at new MyError (/x/y.mjs:1:1)'), ['  # TypeError: x is not a function', '  #     at new MyError (/x/y.mjs:1:1)']);
+  assert.deepEqual(lines('# ErrorHandler ready'), ['  # TypeError: x is not a function', '  # ErrorHandler ready']);
 });
 
 // The "#" lines between a failing test and the next file's "# Subtest:" line
@@ -489,6 +559,11 @@ test('the WSL run: other 127s fail, NULs are read past but saved, and the versio
   assert.deepEqual(saved, [['node-test-wsl.tap', out, `node v18.19.1${String.fromCharCode(27)}[31m\n`]]);
   const noTar = wslResult({status: 127, stdout: '', stderr: 'sh: 5: tar: not found\nsh: 5: tar: not found\n'}, () => '');
   assert.deepEqual(noTar, {status: 'FAIL', detail: 'WSL, node ?: no result: no "# pass N" line in its output (exit 127)', lines: ['sh: 5: tar: not found', 'sh: 5: tar: not found']});
+  // Review finding R3-3: wsl.exe can print its own warning first, in UTF-16.
+  // The script's line is the last one, and only then is it a skip.
+  const warned = wslResult({status: 127, stdout: '', stderr: 'w\0s\0l\0:\0 \0w\0a\0r\0n\0\r\0\n\0no node in WSL\n'}, () => '');
+  assert.deepEqual(warned, {status: 'SKIPPED', detail: 'no node in WSL', lines: []});
+  assert.equal(wslResult({status: 127, stdout: '', stderr: 'no node in WSL\nsh: 1: other: not found\n'}, () => '').status, 'FAIL');
   const killed = testResult('', {status: null, signal: 'SIGKILL', stdout: 'TAP version 13\n', stderr: ''}, 'run.tap', () => '');
   assert.equal(killed.detail, 'no result: no "# pass N" line in its output (no exit code, SIGKILL)');
 });
