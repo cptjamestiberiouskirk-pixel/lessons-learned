@@ -52,7 +52,7 @@ A rule that a test or a hook can check is better checked than written again. Whe
 - What went wrong: on `claude/q161-readme-ranges-bfaf10`, a task about one stale range in `README.md` turned up four. The two for a kept earlier script still ended at 0.4.0 at tags v0.6.0 and v0.7.0. My rewrite of the standing release step then left out the range on the README's line about the gate, which the docs reviewer found.
 - Why: the standing step in `dev/release-state.md` names the places to edit one by one, and named neither range for a kept script. I wrote my new list from the places I had just read or changed.
 - Rule going forward: before a release commit, and when editing a release step's list of places, search the README and what ships for the shape of a release range (`0.2.0 to`, with and without backticks) and for "moving up from", and read each hit against what it describes. Don't rely on a list of places.
-- Evidence: `dev/release-state.md`, search "RS-A-releasefingerprint"; `README.md`, search "moving up from 0.1.0"
+- Evidence: `dev/release-state.md`, search "RS-A-releasefingerprint"; `README.md`, search "any release from 0.2.0 to 0.7.0"
 - Status: open
 
 ## 2026-12-02: A change to the lookup's output was tested in one test file, and 29 tests in three others broke
