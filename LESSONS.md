@@ -2,7 +2,7 @@
 
 A dated log of what went wrong while working on the lessons-learned plugin, newest first. For development only: it sits outside `plugins/lessons-learned`, so an installed plugin never includes it. When to add, promote or close an entry: `PLAYBOOK.md`, "The lessons check".
 
-Budget: lessons 32000, section 1600
+Budget: lessons 40000, section 1600
 
 Format, checked by `node dev/lessons.mjs --check`. A field's text may go on over indented lines.
 
@@ -20,11 +20,115 @@ A good entry: its rule says what to do next time, and someone who wasn't in the 
 
 A rule that a test or a hook can check is better checked than written again. When you add or promote a lesson, write that test or hook where one is possible, and name it in Enforced by, so a lookup shows it. A lesson is closed only with a test or hook there that checks its whole rule: `--check` reports a closed lesson whose Enforced by says hand. `node dev/lessons.mjs --review` proposes lessons to promote together and to close, and changes nothing.
 
+## 2026-12-12: Six mutants lived, as no test reached what they broke
+- What went wrong: on PR 53 the full mutant run after the third review of round 4 found six mutants the tests passed on: a run output too long to read not named, an empty TAP saved for it, a file run again outside a process group, what it left not named, and two in printable's parts. The mutants had been written in that review, but no full run had ended: I stopped the first, and a restart of the machine stopped the second. One test reached the rerun only through localRerun's own default run, which the release check never uses, as localTestRun passes its own.
+- Why: I counted a mutant as covered when I wrote it, before a run had shown a test fail on it. And no test went through the path the release check takes for these parts.
+- Rule going forward: a mutant counts only once a full run has ended and shown a test failing on it. A test for a part of the release check goes through the call the check makes (localTestRun), not a helper's default. Where the corpus can't reach a part because Node cuts its input (Node 22.23.5 splits a file's output into lines of at most 65,536 characters and cuts a failing test's error at 10,000), a test with a real run reaches it, and says which limit.
+- Enforced by: test: tests/tap.test.mjs, a line longer than a part of printable is shown whole, and an emoji across a part's end is kept
+- Evidence: `tests/tap.test.mjs`, search "it splits a file's"
+- Status: open
+
+## 2026-12-12: A mutant lived because a fix moved the guard it broke
+- What went wrong: on PR 53 the full mutant run found one mutant the tests passed on: it took out the "--" before the file in the WSL rerun script. The test of a name that starts with "-" was run alone against it and passed. A fix earlier in the round had the script run the file's real path, which starts with "/", so the "--" could no longer change anything. The guard had moved to the "./" before the name given to realpath.
+- Why: the fix changed the line the mutant was written for, and I ran only the mutants of the new code, not the ones whose text the fix touched.
+- Rule going forward: after a fix changes a line a mutant changes, run that mutant before the full run. If it lives because the fix moved the guard, write the mutant against the new guard, and say in the list why the old one can't matter.
+- Enforced by: hand
+- Evidence: `dev/mutants.mjs`, search "script_no_dot_slash"
+- Status: open
+
+## 2026-12-12: The check's line left out Node's todo count
+- What went wrong: on PR 53, while adding the failing todo tests to the report, a probe on Node 22.23.5 showed that a run whose only test was a failing todo test read "0 pass, 0 fail, 0 skipped". Node had printed "# tests 1" and "# todo 1". The line hid that the run had a test at all.
+- Why: the line was written from the counts the earlier tests used, which always had "# todo 0", and no test compared the line with Node's own counts.
+- Rule going forward: a result's count line shows every test count the tool printed that is not 0, so the counts add up to its tests. A corpus test works the line out again from the tool's own count lines for every run and compares it.
+- Enforced by: test: tests/crash-corpus.test.mjs, each run's report is every failing entry whole, then every other "#" line, then the stderr
+- Evidence: `dev/tap.mjs`, search "const todoCount = counts.todo ?"
+- Status: open
+
+## 2026-12-12: The PLAYBOOK said where a logged line shows, with no run that showed it
+- What went wrong: on PR 53 the PLAYBOOK said a line a test logs comes before that test's own entry, so it shows under the failing test before it. The third fresh review of round 4 said this was not so. A probe on Node 22.23.5 showed that Node prints a logged line as soon as it arrives, and a test's entry only when the test ends. So a line can come before the entries of earlier tests too, and a line one file logged showed under a failing test of another file.
+- Why: I wrote the sentence from the order of one run, and ran no case with a slow test or a second file.
+- Rule going forward: before a doc says where a line of output shows, run a probe that changes what could change the order (a slow test, a second file, a crash after it) on the Node version the repo names. Write only what the probe showed.
+- Enforced by: hand
+- Evidence: `PLAYBOOK.md`, search "a line that one file logged as it loaded showed under a failing test of another file"
+- Status: open
+
+## 2026-12-12: A process a test file left running outlived the release check, and my first test of the fix hung
+- What went wrong: on PR 53 the third fresh review of round 4 found that a process a test file started and left running outlived the release check's run, and each file run again. spawnSync's time limit kills only the process it started. In my first test of the fix, the leftover `sleep` held the stdout pipe the run read, and spawnSync waited for it, so the test hung.
+- Why: the runs were started with spawnSync alone. My test let its leftover process share the run's pipe, which the release check's own runs don't do, as their output goes to files.
+- Rule going forward: a check that runs other code runs it in a process group of its own. Once the run ends, it names and stops every process left in that group. A test of this gives its leftover process no pipe of the run's, as the real runs write to files.
+- Enforced by: test: tests/tap.test.mjs, groupSpawnSync passes on how the command ended and stops every process it left running
+- Evidence: `dev/tap.mjs`, search "export function groupSpawnSync"
+- Status: open
+
+## 2026-12-12: Most saved mutants no longer matched the code, so they tested nothing
+- What went wrong: on PR 53 the mutants I ran in round 4 lived in a scratch script outside the repo, made from a copy of `dev/tap.mjs` at one point. After the third fresh review's fixes, most of their text was no longer in `dev/tap.mjs`, and nothing had checked it since they were made.
+- Why: the list sat outside the repo with no test, so it was checked only once, against code that kept changing.
+- Rule going forward: the mutants of a script live in the repo (`dev/mutants.mjs`). A fast test checks that each one's text is in the script exactly once. The runner runs the script unchanged before the mutants and again beside the last of them, so a test that fails under load is not counted as a catch.
+- Enforced by: test: tests/mutants.test.mjs, each mutant changes text that is in dev/tap.mjs exactly once
+- Evidence: `dev/mutants.mjs`, search "export function misplaced"
+- Status: open
+
+## 2026-12-12: The header rule passed every case I wrote, and failed 435 of 3000 generated runs
+- What went wrong: on PR 53 the third fresh review of round 4 found that a printed "# Subtest: X" line could be taken for Node's header of a later entry with the same title. Then a failing test showed under the wrong header, or a printed line was hidden. Each of my cases held one such line in one place. A property test that builds 3000 nested runs from a fixed seed found 435 that the old code got wrong.
+- Why: I wrote the cases from the layouts I pictured. No test built runs from every mix of nesting, repeated titles and printed look-alike lines, and checked them against a rule written apart from the code.
+- Rule going forward: a rule that pairs lines in a stream, such as a header with its entry, gets a property test. It builds random runs from a fixed seed, with repeated names and look-alike lines at every depth, and checks every pairing against an oracle written apart from the code. It must fail on the old code before the fix is trusted.
+- Enforced by: test: tests/tap.test.mjs, property: every marked "#" line is in a failed run's report, and the headers are those the rule names
+- Evidence: `tests/tap.test.mjs`, search "20261212"
+- Status: open
+
+## 2026-12-11: A new part of the report had no real run in the corpus, so two mutants of it lived
+- What went wrong: on PR 53 the report gained a section for "#" lines that no failing test or crashed file is shown with. Mutants that dropped a passing subtest's lines from it, or hid the lines after a failing parent or todo test, passed every test. No run in the corpus had a line in that section, and the unit test held only lines before those entries.
+- Why: I added the section's unit test from the lines I thought of, and counted 0 such lines in the corpus as a fact about Node rather than a gap in the cases.
+- Rule going forward: when a new part of a result is built, the corpus gets real cases for every way the input can reach it (here each kind of test that prints, before and after a crash), and a mutant of that part must fail a corpus test as well as a unit test. A count of 0 for a part is a gap to fill, not a result.
+- Enforced by: test: tests/crash-corpus.test.mjs, a line no failing test or file is shown with is in the other section, once
+- Evidence: `dev/crash-corpus.mjs`, search "const PRINTERS = {"
+- Status: open
+
+## 2026-12-11: A corpus rebuild dropped 256 saved runs, and no test saw it
+- What went wrong: on PR 53 the second fresh review of round 4 found that the corpus rebuild in commit ada2c90 had dropped 256 runs saved at 55d148b: runs of cases whose files I had changed, and of 4 cases no longer built. The rule was that a saved run is never removed, and the corpus test passed.
+- Why: the build matched saved runs to the cases it builds now, so a run of a changed or removed case had nowhere to go. The test counted the runs in the file as it was, and never compared it with the corpus in the repo's history.
+- Rule going forward: a file that must only grow has a test that checks every version of it in the repo's history is still in it, and the script that writes it stops before it writes one that lacks a saved entry. An entry that no longer fits is kept, marked as an earlier version, not dropped.
+- Enforced by: test: tests/crash-corpus.test.mjs, every run in every earlier version of the corpus is still in it
+- Evidence: `dev/crash-corpus.mjs`, search "problems, nothing was written"
+- Status: open
+
+## 2026-12-11: The report still left out lines, as my tests checked only the parts I chose
+- What went wrong: on PR 53, after the user asked for every cap to be lifted, the report still left out each failing test's YAML (its stack, an assertion's expected and actual values, a crashed file's exit code), blank error lines, `#` lines that no failing test was shown with, the runner's stderr, and every line of a run stopped at its time limit. The second fresh review of round 4 found them. The corpus oracle checked only names and `#` lines, so it passed.
+- Why: I lifted the caps I knew of and checked those parts. Neither the oracle nor any test built the whole report from the raw output and compared it line by line, so a part the report never showed was not missed by anything.
+- Rule going forward: a test of "nothing is left out" builds the whole result from the raw input, every part of it, and compares the result line for line. A line of the input that the result doesn't show must be one the rule names, such as Node's own counts, and the test says so.
+- Enforced by: test: tests/crash-corpus.test.mjs, each run's report is every failing entry whole, then every other "#" line, then the stderr
+- Evidence: `tests/crash-corpus.test.mjs`, search "each shown here only"
+- Status: open
+
+## 2026-12-11: The release check was built to report a hanging file, but passed no time limit
+- What went wrong: on PR 53 the report was built to show a file stopped by `--test-timeout`, and the corpus held such runs. The fresh review found that the release check never passed `--test-timeout`, so a file that never ends held the check with no end. It also found that a crashed file run again could be another file whose path ends the same way, or a file outside the repo through a link, that it was not stopped when it ignored SIGTERM, and that output too long for one string threw instead of being shown or kept. A printed "Subtest: X" line between a parent's subtests gave a failing test inside it the wrong name.
+- Why: I tested the TAP reader and the rerun with TAP from runs I made by hand with the flag. I ran the release check end to end only with a crashed file, never with a file that hangs, so its own command was not tested.
+- Rule going forward: a tool that runs a command has a test that runs that command as the tool builds it, on a small repo, with a pass, a failure, a crash and a hang in one run, and checks the whole result. A file named in a tool's output is found by the full path the output gives, and checked against the repo's real path before it is run.
+- Enforced by: test: tests/tap.test.mjs, the release check's node --test run stops a file that never ends, and runs each crashed file again
+- Evidence: `dev/tap.mjs`, search "export const TEST_TIMEOUT_SECONDS = 1800;"
+- Status: open
+
+## 2026-12-11: The WSL script quit before reading its file list, so two tests failed now and then
+- What went wrong: while rerunning the tests for PR 53, the two tests of the WSL script with no node on its PATH failed now and then. The check read as "wsl did not run" where a skip was expected. With no node, `LINUX_SCRIPT` exited before it read its stdin, so `spawnSync`'s write of the file list failed with EPIPE when the shell had already quit. A list of 2.2 MB reproduced it 10 times in 10, and none in 20 after the fix. The bug was in PR 53's code before this round.
+- Why: the script's no-node line exited at once, and the tests fed it a list of 11 bytes, which the pipe took before the shell quit unless the machine was busy.
+- Rule going forward: a script given input on stdin reads all of it before any exit, and its test feeds it more than a pipe holds (over 64 KB). A test that fails now and then is first run again with a larger input or on a busy machine until it fails every time, before it is called noise.
+- Enforced by: test: tests/tap.test.mjs, with no node, the WSL script reads its whole file list first, so a long list is still a skip
+- Evidence: `dev/tap.mjs`, search "while read -r _; do :; done"
+- Status: open
+
+## 2026-12-11: The crash corpus passed while the report's caps hid reasons, and some case names said more than their runs held
+- What went wrong: on PR 53 the corpus test passed on 1,116 real runs. The fresh review after it found that the report's caps (3 failing tests, 3 error lines, 4 `#` lines of 200 characters, and for a crashed file only the last run of `#` lines) still hid what failing tests and crashed files had printed. Some case names also said more than their run held: a file that exits loses the results of tests it had not reported, so a case named for a passing test before the exit had no such test in its TAP. No case covered a file stopped by `--test-timeout`.
+- Why: I wrote the corpus test's oracle from the report's own design, "the last run of lines, with the lines before it counted", so it expected the cut report and could not see what the cut hid. I checked that each marker Node printed was in the report, but not that each case's run showed what its name said.
+- Rule going forward: a corpus test's oracle works out the whole result from the raw output and shares no limit or rule of choice with the code it checks. The corpus build refuses a case that didn't crash or time out, and a case whose TAP doesn't show how its file ends where a passing test or a timeout must show (`SHAPE_SHOWS`). The corpus test checks again what each case's earlier file left in the TAP. The corpus covers every way a run can end, a timeout included. A report shows every line it was given, unless the user chose a cap.
+- Enforced by: test: tests/crash-corpus.test.mjs, the corpus holds every case it was built with, each a real crash that shows what its id says
+- Evidence: `dev/crash-corpus.mjs`, search "SHAPE_SHOWS"
+- Status: open
+
 ## 2026-12-11: A property test passed while the reason it was about was dropped
 - What went wrong: on PR 53 the property test for crashed files checked that every shown line was capped and printable, and that a shown stack frame came with its error. The rule it covered dropped a crashed file's reason in five shapes the review found, and the test passed on each. Its "exited" branch passed even when only a stack frame was shown.
 - Why: I wrote the property from what the rule promised about a line's form, not from what the report is for, which is showing the reason. Its random input held no reason it could look for.
-- Rule going forward: a property test puts a marker in the part of its input the result is about and checks that the marker is in the result, as "Parsing untrusted text" step 6 says. Its kinds of input cover every kind the real output has, taken from the corpus.
-- Enforced by: test: tests/tap.test.mjs, property: a crashed file's whole run is shown in order, with its reason, and nothing from before the entry above it
+- Rule going forward: a property test puts a marker in the part of its input the result is about and checks that the marker is in the result, as "Parsing untrusted text" step 6 says. Its kinds of input cover every kind the real output has, as the corpus (`tests/crash-corpus.json`) shows them.
+- Enforced by: test: tests/tap.test.mjs, property: every line since the last crashed file is shown in order, with the reason
 - Evidence: `tests/tap.test.mjs`, search "REASON-"
 - Status: promoted to PLAYBOOK "Parsing untrusted text"
 
@@ -82,7 +186,7 @@ A rule that a test or a hook can check is better checked than written again. Whe
 - What went wrong: on `claude/q143-antigravity` the release check (19:52 to 20:02) reported `node --test` as FAIL with only `operator: '==', | diff: 'simple' | }`. Run alone right after (20:02 to 20:06, TAP reporter), the suite passed: 557 tests, 0 fail. Which test failed in the release check can't be found now.
 - Why: the release check keeps only the last 3 lines of a failed check's output, and I did not keep the full output of its `node --test` run.
 - Rule going forward: when the release check reports `node --test` failed, run `node --test --test-reporter=tap` saved to a file before anything else, and name the failing test from it. If that run passes, run the release check again, and treat a second failure as a test to name and fix, not as noise.
-- Evidence: `dev/release-check.mjs`, search "out.slice(-3).join(' | ')"
+- Evidence: commit 08924ab, whose dev/release-check.mjs kept only the last 3 lines of a failed check's output ("out.slice(-3)"). The report now shows every line.
 - Status: promoted to PLAYBOOK "Reading a failed release check"
 
 ## 2026-12-02: A review round's fixes went in before the reviewed state was saved
