@@ -2815,7 +2815,9 @@ test('property: the line on its own line passes after any text, and a quoted one
 // path it measures (Node's start, loading the hook, reading its payload,
 // finding the repo, reading its script), which would otherwise hide the
 // growth: `fixed` is the same call on the smallest input. A quarter that
-// takes less than FLOOR ms past it counts as FLOOR. The best of three runs is
+// takes less than FLOOR ms past it counts as FLOOR (the test of a PowerShell
+// word with many escapes counts it as the fixed cost instead, and says why
+// in its comment). The best of three runs is
 // taken for each. Each test names the slow version it fails on; PLAYBOOK
 // "Writing a timing test" says how that was checked.
 const best = (f) => Math.min(f(), f(), f());
@@ -2912,6 +2914,24 @@ test('time: many here-docs opened on one line are read in linear time', (t2) => 
 // when it had stopped at a ., a [ or a :, so a long member chain, quoted
 // string, $( ) or variable name was read once for each escape after it. Each
 // word here is such a head, then n escapes the word goes on through.
+// Q225 (RS-T-escapes-wsl in dev/release-state.md): at 2,000 and 8,000 escapes
+// the quarter run was only about 10 to 60 ms past the fixed cost, and under
+// WSL the fixed cost itself moved from 148 to 261 ms between runs. A quarter
+// that landed at or below the fixed cost counted as FLOOR (20 ms), so a linear
+// hook whose full run was 160 ms or more past it failed. Three changes:
+// - The counts are 4,000 and 16,000. At 2,000 and 8,000 a slow copy that reads
+//   the word again from its start at each escape (scratch q225/gate-slow.mjs)
+//   gave 6.4 to 9.0 on the double-quoted string, $( ) and variable name
+//   shapes, so the test passed it on those shapes. On Linux that copy's full
+//   run at 16,000 took up to 9 s; at 32,000 it would take about four times
+//   as long, close to the 60 s limit on a test's child on a slower machine.
+// - A quarter less than the fixed cost past it counts as the fixed cost, not
+//   FLOOR. A time that small is inside the fixed cost's own spread, so it can't
+//   lift the ratio: the full run must then be 8 times the fixed cost past it.
+//   Each line also prints the ratio with FLOOR alone, so the two can be compared.
+// - Every shape is timed before the test asserts, so a failure shows all seven,
+//   and the full command must be denied for the lookup, which shows the hook
+//   read the whole word and found the commit after it.
 test('time: a PowerShell word with many escapes after an expression is read in linear time', (t2) => {
   const root = makeRepo();
   const esc = (n, piece) => `\`\n${piece}`.repeat(n);
@@ -2924,12 +2944,23 @@ test('time: a PowerShell word with many escapes after an expression is read in l
     'a $( )': (n) => `$(${'a'.repeat(2 * n)}).${esc(n, 'a.')}`,
     'a variable name': (n) => `$${'a'.repeat(2 * n)}.${esc(n, 'a.')}`,
   };
+  const problems = [];
   for (const [name, word] of Object.entries(words)) {
-    const run = (n) => () => command(root, `echo ${word(n)}\ngit commit -m x`, () => {}, {tool: 'PowerShell'}).ms;
-    const g = growth(run(2_000), run(8_000), run(1));
-    t2.diagnostic(`${name}: ${g.shown}`);
-    assert.ok(g.ratio < 8, `${name}: ${g.shown}`);
+    const cmd = (n) => `echo ${word(n)}\ngit commit -m x`;
+    const run = (n) => () => command(root, cmd(n), () => {}, {tool: 'PowerShell'}).ms;
+    // As `growth` times them, in its order, with the fixed cost as the floor.
+    const base = best(run(1));
+    const a = best(run(4_000));
+    const b = best(run(16_000));
+    const past = Math.max(0, b - base);
+    const ratio = past / Math.max(FLOOR, base, a - base);
+    const shown = `${name}: quarter ${Math.round(a)} ms, full ${Math.round(b)} ms, fixed cost ${Math.round(base)} ms, ratio past it ${ratio.toFixed(1)} (with FLOOR alone ${(past / Math.max(FLOOR, a - base)).toFixed(1)})`;
+    t2.diagnostic(shown);
+    if (!(ratio < 8)) problems.push(shown);
+    const reason = command(root, cmd(16_000), () => {}, {tool: 'PowerShell'}).reason;
+    if (reason !== REASON_LOOKUP) problems.push(`${name}: the full command was not denied for the lookup: ${reason}`);
   }
+  assert.deepEqual(problems, []);
 });
 
 // Fails on Q83 review round 1's reviewed gate (scratch q83/review1-state),
