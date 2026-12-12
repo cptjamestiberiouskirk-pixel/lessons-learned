@@ -20,6 +20,30 @@ A good entry: its rule says what to do next time, and someone who wasn't in the 
 
 A rule that a test or a hook can check is better checked than written again. When you add or promote a lesson, write that test or hook where one is possible, and name it in Enforced by, so a lookup shows it. A lesson is closed only with a test or hook there that checks its whole rule: `--check` reports a closed lesson whose Enforced by says hand. `node dev/lessons.mjs --review` proposes lessons to promote together and to close, and changes nothing.
 
+## 2026-12-12: I edited a test file while my own mutant run read it
+- What went wrong: on PR 53 a full run of `node dev/mutants.mjs` was about two thirds through when I changed `tests/tap.test.mjs` to catch a mutant it had shown alive. The runner reads that file for each mutant, so the mutants after the edit ran a different test file from those before it. I saw it right after the edit, stopped the run by its pid, and did not count its results.
+- Why: I went from reading the run's results to the fix without checking that the run had ended. The runner's header said not to change `dev/tap.mjs` while it runs, but named no other file.
+- Rule going forward: while a run reads a file, don't edit that file or one the run starts or imports. Wait for the run to end, or stop it first and start it again from the top. This is the second time the rule of "A baseline test run read the hook while it was being edited" was seen.
+- Enforced by: hand
+- Evidence: `dev/mutants.mjs`, search "or tests/crash-corpus.test.mjs while it runs"
+- Status: promoted to PLAYBOOK "Editing files"
+
+## 2026-12-12: Tests written and run only on Linux failed on CI's Windows jobs
+- What went wrong: CI on 87ffb39 failed 5 tests in `tests/tap.test.mjs` on Windows. They wrote paths with `/` where Node writes `\`, made a file name with a tab, sent `SIGTERM` and expected the signal back, and expected a rerun's lines with no CR. On Windows Node doubles each backslash in a TAP location, a process sent a signal ends with exit 1, and a rerun printed an uncaught error's lines with CRLF.
+- Why: this session runs on Linux only, so no test I wrote was run on Windows before the push. I didn't read the new tests for what differs on Windows.
+- Rule going forward: before a push, read each new or changed test for a path separator, a file name, a signal and a line end, and build each with `node:path` or a branch on `process.platform`. In a session with no Windows, the report says the tests were not run on Windows, and the work is not called done until CI's Windows jobs pass.
+- Enforced by: hand
+- Evidence: `tests/tap.test.mjs`, search "a file run again on its own has each CR before a newline taken out, and the note counts them"
+- Status: open
+
+## 2026-12-12: Node 24 doesn't stop a whole test file at --test-timeout, and CI's Node 24 jobs failed on it
+- What went wrong: CI on 87ffb39 failed the real `localTestRun` test and the WSL script test on Node 24. A test file that never ends was not stopped at `--test-timeout`. The release check would have waited for its 90-minute limit. The tests and PLAYBOOK step 10 assumed `--test-timeout` stops a whole file, as it does on Node 22.23.5, where I wrote and ran them.
+- Why: Node 24.0.0 made `--test-timeout` apply to each test only (Node's CHANGELOG, "improve --test-timeout to be per test", pull request 57672). CI runs Node 22 and 24, and I ran the tests on Node 22 only before the push.
+- Rule going forward: before a push, run the tests on every Node version CI uses. A limit or a behavior of Node that the release check relies on is checked on each of those versions with a real run, not taken from one version.
+- Enforced by: hand: the test "fileLimit stops each test file that runs past its limit, and only such a file" checks the release check's own limit, not that the tests ran on each version
+- Evidence: `dev/tap.mjs`, search "improve --test-timeout to be per test"
+- Status: open
+
 ## 2026-12-12: CI's ESLint found 5 errors the release check had skipped
 - What went wrong: on PR 53 I pushed 4a5d118 and 87ffb39 with ESLint never run on them. The release check said SKIPPED, as ESLint isn't installed without `npm ci`, and I reported that skip as known. CI's ESLint job then failed with 5 errors: three unused names, an unused argument, and a control character in a regular expression in `dev/crash-corpus.mjs`.
 - Why: I read the skip as a gap of this clone, not as a check the change had not passed. Installing ESLint here needs the owner's yes, and I didn't ask for it before the commit.
@@ -286,7 +310,7 @@ A rule that a test or a hook can check is better checked than written again. Whe
 - Why: the tests start the hook from the working tree for each case, so an edit during a run changes what the rest of the run tests. I started the run and went on to the edit without waiting for it to end.
 - Rule going forward: while a test run that reads a file is going, don't edit that file. Run a baseline in the background from a copy of the repo at the base commit, or wait for it to end before the first edit.
 - Evidence: `tests/gate.test.mjs`, search "here-doc tags that never close are read in linear time"
-- Status: open
+- Status: promoted to PLAYBOOK "Editing files"
 
 ## 2026-11-26: A retry put text before the Lessons checked line twice
 - What went wrong: in Q93, while fixing review round 6, a message with three Edits had a paragraph and then the `Lessons checked:` line as its text, against PLAYBOOK "Working with the lessons gate" step 1. The retry, meant to send the line alone, again had a paragraph before it, with two Edits. No record of either message holds the line: each holds an empty thinking block and one whose signature holds the word "narration", with a note and no line (lines 70981 and 71020; 71020 names the words only as a mention). So the gate hook denied the later Edits of each. The next message held only the line, recorded as a text block (line 71044), and its Edit ran. The first Edit of each of the two messages went through, INFERRED as its own record landed late: the installed gate is a copy from before Q93 (its deny has 0.4.0's text), so it has the pass-through Q93 fixes. Seen a third time on 2026-11-26, after the rule was promoted, in the Codex docs fix: a message with five Edits had a note on a probe's results, then the line, as written. Its record holds a "narration" block with the note alone, ending in two line feeds, and no text block (line 73279). The first Edit ran and the other four were denied.
