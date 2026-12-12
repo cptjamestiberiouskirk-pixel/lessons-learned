@@ -1,0 +1,237 @@
+#!/usr/bin/env node
+// Mutants of dev/tap.mjs: each one is a small change that breaks one thing
+// the report must do, and the tests must fail on each. A mutant the tests
+// pass on is a gap in the tests.
+//
+//   node dev/mutants.mjs --check     each mutant's change is in tap.mjs once
+//   node dev/mutants.mjs [--jobs N]  runs the tests against every mutant
+//   node dev/mutants.mjs name ...    runs them against the mutants named
+//
+// A run copies tap.mjs with the change into a new temp folder and runs
+// tests/tap.test.mjs and tests/crash-corpus.test.mjs on it (TAP_SCRIPT), N
+// mutants at a time (1 when not given), each test stopped after 120 seconds,
+// so a mutant that makes a run hang counts as caught. It runs tap.mjs
+// unchanged the same way first, and again as the last job, and stops with
+// exit 1 if the tests fail on it either time, since a mutant is caught only if
+// the tests fail on it and not on tap.mjs itself. It prints one line for each
+// mutant with each test that failed on it, then each one the tests passed on,
+// and exits 1 when any was not caught or a change is not in tap.mjs once.
+// Stopped with Ctrl-C or SIGTERM, it stops the test runs it started and
+// removes their folders. It changes no file in the
+// repo. Don't change tap.mjs while it runs: each mutant is made from it as it
+// is when that mutant starts (lesson 86).
+import {spawn} from 'node:child_process';
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {dirname, join, resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const TAP = join(REPO, 'dev', 'tap.mjs');
+
+// [name, what it breaks, text in tap.mjs, what it becomes].
+export const MUTANTS = [
+  ['header_any_name', 'a "# Subtest:" line is a header whatever title it names', 'if (o && !o.paired && o.title === h[2]) {', 'if (o && !o.paired) {'],
+  ['header_first_not_last', 'the first matching line, not the last, is the header', 'if (o && !o.paired && o.title === h[2]) {', 'if (o && o.title === h[2]) {'],
+  ['header_directive_kept', 'a todo entry keeps its directive, so its header is not found', "open.push({title: e[2].replace(DIRECTIVE, ''), paired: false});", 'open.push({title: e[2], paired: false});'],
+  ['header_any_indent', 'a deeper entry does not end the entries above it', 'open.length = e[1].length / 4;', ''],
+  ['crlf_any', 'a CR is taken off every line end, even in mixed text', "const crlf = s.includes('\\n') && !/(?:^|[^\\r])\\n/.test(s);", "const crlf = s.includes('\\r\\n');"],
+  ['no_location_to_rerun', 'the rerun is not given the entry\'s location', "rerun(t.name, t.location ?? '', ", 'rerun(t.name, undefined, '],
+  ['local_ignores_location', 'localRerun runs the file its name names', 'path = realpathSync(resolve(root, at || name));', 'path = realpathSync(resolve(root, name));'],
+  ['root_not_real', 'the repo is not read by its real path', 'const base = realpathSync(root);', 'const base = resolve(root);'],
+  ['target_not_real', 'a link out of the repo is run', 'path = realpathSync(resolve(root, at || name));', 'path = resolve(root, at || name);'],
+  ['rerun_no_sigkill', 'a file run again that ignores SIGTERM is not stopped', "{cwd: root, env, timeout: limit * 1000, killSignal: 'SIGKILL'}", '{cwd: root, env, timeout: limit * 1000}'],
+  ['rerun_no_cwd', 'a file run again does not run in the repo', '{cwd: root, env, timeout: limit * 1000', '{env, timeout: limit * 1000'],
+  ['rerun_keeps_test_context', 'a file run again under node --test prints for the parent runner', 'delete env.NODE_TEST_CONTEXT;', ''],
+  ['rerun_dotdot', 'a name out of the repo is run', "rel.split(/[\\\\/]/)[0] === '..' || ", ''],
+  ['rerun_not_file', 'a folder is run', ' || !statSync(path).isFile()', ''],
+  ['not_kept', 'an output too long to read is removed, not kept', '      keep = true;\n', ''],
+  ['no_read_limit', 'an output of any size is read', 'if (size <= read) return readFileSync(path', 'if (true) return readFileSync(path'],
+  ['unread_note_dropped', 'an output not read is not named', '      notes.push(`; its ${names[i]}', '      if (false) notes.push(`; its ${names[i]}'],
+  ['rm_failure_silent', 'a temp folder that could not be removed is not named', '        notes.push(`; its temp folder ${dir} could not be removed', '        if (false) notes.push(`; its temp folder ${dir} could not be removed'],
+  ['stderr_apart', 'a file run again has its stderr apart from its stdout', "const names = together ? ['output'] : ['stdout', 'stderr'];", "const names = ['stdout', 'stderr'];"],
+  ['file_url_kept', 'a file:// location is not stripped', "return m ? m[1].replace(/^file:\\/\\//, '') : '';", "return m ? m[1] : '';"],
+  ['cd_no_exit', 'RERUN_SCRIPT goes on at a folder it can\'t enter', `'cd "$1" 2>&1 || exit',`, `'cd "$1" 2>&1',`],
+  ['script_no_k', 'RERUN_SCRIPT does not kill a file that ignores SIGTERM', 'exec timeout -k 5 "$3"', 'exec timeout "$3"'],
+  // RERUN_SCRIPT gives node the file's real path, which starts with "/", so
+  // the "--" before it can't change what runs. A name that starts with "-"
+  // is kept from realpath by the "./" before it.
+  ['script_no_dot_slash', 'RERUN_SCRIPT gives realpath a name that starts with "-" as an option', 'file=$(realpath "./$2" 2>&1)', 'file=$(realpath "$2" 2>&1)'],
+  ['script_outside_run', 'RERUN_SCRIPT runs a file whose real path is out of the folder', `'case "$file" in "$here"/*) ;; *) echo "not run: $2 is not in the repo\\'s folder"; exit 1 ;; esac',`, "'',"],
+  ['script_folder_run', 'RERUN_SCRIPT runs a name that is not a file', `'[ -f "$file" ] || { echo "not run: $2 is not a file"; exit 1; }',`, "'',"],
+  ['wsl_ignores_location', 'wslRerun runs the file its name names', 'const named = at ? ', 'const named = false ? '],
+  ['wsl_not_longest', 'wslRerun picks a shorter listed name', '.sort((a, b) => b.length - a.length)[0]', '[0]'],
+  ['wsl_no_boundary', 'wslRerun takes a name that only ends the location\'s last part', 'at.endsWith(`/${f}`)', 'at.endsWith(f)'],
+  ['wsl_no_length', 'wslRerun takes a location with no folder before the name', 'at.length > f.length + 1 && ', ''],
+  ['wsl_relative_suffix', 'wslRerun takes a shorter name a relative location ends with', "(at.startsWith('/') && at.length", '(at.length'],
+  ['wsl_rerun_no_sigkill', 'wsl.exe run again is not killed at its limit', "{timeout: (limit + 30) * 1000, killSignal: 'SIGKILL'}", '{timeout: (limit + 30) * 1000}'],
+  ['wsl_137_not_stopped', '137 at the limit is read as an exit', 'ended(r, limit, ms, [124, 137])', 'ended(r, limit, ms, [124])'],
+  ['wsl_nul_kept', 'NUL is read in WSL output', "const text = raw.replace(/\\0/g, '');", 'const text = raw;'],
+  ['wsl_every_cr', 'every CR is taken out of WSL output', "return {text: text.replace(/\\r\\n/g, '\\n'), note:", "return {text: text.replace(/\\r/g, ''), note:"],
+  ['wsl_note_dropped', 'what was taken out of WSL output is not said', "note: what ? `; ${what} taken out of its output before it was read` : ''", "note: ''"],
+  ['linux_no_timeout', 'the WSL run has no --test-timeout', `'node --test --test-reporter=tap \${2:+"--test-timeout=$2"}',`, "'node --test --test-reporter=tap',"],
+  ['script_no_drain', 'the WSL script with no node does not read its list', 'while read -r _; do :; done; ', ''],
+  ['no_early', 'an EPIPE with an exit is read as not run', "const early = r.error?.code === 'EPIPE' && (r.status !== null || r.signal);", 'const early = false;'],
+  ['early_detail_dropped', 'an early end is not said', "${early ? '; the script ended before it read the whole file list (EPIPE)' : ''}", ''],
+  ['spawnerror_no_lines', 'a run stopped at its limit shows nothing it printed', "lines: everything(read.stdout, read.stderr, readTap(read.stdout ?? '').failing, rerun)};", 'lines: []};'],
+  ['spawnerror_no_rerun', 'a run stopped at its limit does not run a crashed file again', "readTap(read.stdout ?? '').failing, rerun)};", "readTap(read.stdout ?? '').failing, null)};"],
+  ['localresult_no_rerun_on_error', 'localResult does not pass the rerun on a stopped run', "if (r.error) return spawnError('', r, file, save, rerun);", "if (r.error) return spawnError('', r, file, save);"],
+  ['local_no_test_timeout', 'the local run has no --test-timeout', ", `--test-timeout=${seconds * 1000}`], {cwd: root", '], {cwd: root'],
+  ['local_run_no_sigkill', 'the local run is not killed at its limit', "{cwd: root, timeout: limit * 1000, killSignal: 'SIGKILL'}, false);", '{cwd: root, timeout: limit * 1000}, false);'],
+  ['local_run_no_rerun', 'the local run does not run a crashed file again', 'save, localRerun(root, again, run));', 'save, null);'],
+  ['local_run_spawnsync', 'the local run leaves its processes running', 'export function localTestRun(root, save, run = groupSpawnSync,', 'export function localTestRun(root, save, run = spawnSync,'],
+  ['local_left_dropped', 'the processes a local run left are not named', "detail: `${t.detail}${c.r.left ?? ''}${c.notes.join('')}`", "detail: `${t.detail}${c.notes.join('')}`"],
+  ['local_notes_dropped', 'an output the local run could not read is not named', "detail: `${t.detail}${c.r.left ?? ''}${c.notes.join('')}`", "detail: `${t.detail}${c.r.left ?? ''}`"],
+  // The release check passes its own run to localRerun (localTestRun), so
+  // the mutant is there: localRerun's own default is used only by tests.
+  ['rerun_spawnsync', 'a file run again leaves its processes running', 'localRerun(root, again, run));', 'localRerun(root, again, spawnSync));'],
+  ['rerun_left_dropped', 'the processes a file run again left are not named', "return {how: `${how(r, ms)}${r.left ?? ''}${c.note}", 'return {how: `${how(r, ms)}${c.note}'],
+  ['group_not_killed', 'the processes left in the group are named but not killed', "    process.kill(-r.pid, 'SIGKILL');\n  } catch {\n    // The group has no process left.", '    void 0;\n  } catch {\n    // The group has no process left.'],
+  ['group_own_counted', 'a command stopped at its limit is named as left running', '?.filter((p) => p.pid !== own) ?? null', ''],
+  ['group_zombie_counted', 'an ended process not yet waited for is named as running', " && !m[3].startsWith('Z')", ''],
+  ['group_signal_lost', 'a signal that ended the command is not passed on', "  if (!['SIGUSR1', 'SIGPIPE'].includes(signal)) process.kill(process.pid, signal);", "  process.exit(1);"],
+  ['group_parent_unwatched', 'a run whose parent died keeps running', "if (process.ppid !== parent) process.kill(0, 'SIGKILL');", 'if (false) process.kill(0, \'SIGKILL\');'],
+  ['wsl_run_no_timeout_arg', 'the WSL run is not given --test-timeout', "'sh', linux, String(seconds * 1000)]", "'sh', linux]"],
+  ['wsl_run_no_rerun', 'the WSL run does not run a crashed file again', 'save, wslRerun(linux,', 'save, null && wslRerun(linux,'],
+  ['wsl_run_no_limit', 'the WSL run has no time limit', "{input: files.stdout, timeout: limit * 1000, killSignal: 'SIGKILL'}", "{input: files.stdout, killSignal: 'SIGKILL'}"],
+  ['no_result_no_stderr', 'a run with no result does not show its stderr', ", ...outputLines(stderr ?? '')]", ']'],
+  ['no_etimedout_stop', 'a rerun spawnSync stopped is read as an exit', "if (r.error?.code === 'ETIMEDOUT' || (stopped.includes(r.status)", 'if ((stopped.includes(r.status)'],
+  ['no_timeout_files', 'a file stopped by --test-timeout is not read as a file', "(exited || (t.failureType === 'testTimeoutFailure' && wholeFile(location, untap(title))))", 'exited'],
+  ['rerun_lines_dropped', 'what a file printed run again is not shown', 'for (const l of again.lines) out.push(`  | ${l}`);', ''],
+  ['last_empty_kept', 'the empty text after the last newline is a line', "  if (lines.at(-1) === '') lines.pop();\n", ''],
+  ['no_yaml', 'a failing test\'s YAML is not shown', '    for (const l of t.yaml) out.push(`  ${l}`);\n', ''],
+  ['blank_error_dropped', 'a blank line of an error is not shown', 'for (const l of t.error) out.push', 'for (const l of t.error.filter((x) => x.trim())) out.push'],
+  ['no_printed', 'the other "#" lines are not shown', "  if (printed.length) lines.push('other \"#\" lines in the run, each shown here only:'", "  if (false) lines.push('other \"#\" lines in the run, each shown here only:'"],
+  ['no_stderr', 'a failed run\'s stderr is not shown', "  if (err.length) lines.push(\"the runner's stderr:\"", "  if (false) lines.push(\"the runner's stderr:\""],
+  ['nested_printed_dropped', 'a nested "#" line is not shown', 'if (!m || shown.has(k) || header(k)) continue;', "if (!m || shown.has(k) || header(k) || m[1] !== '') continue;"],
+  ['counts_shown', 'the run\'s own counts are shown as "#" lines', "if (k > plan && plan >= 0 && m[1] === '' && (COUNT.test(lines[k])", 'if (false && (COUNT.test(lines[k])'],
+  ['counts_hidden_before_plan', 'lines like the counts before the plan are not shown', "if (k > plan && plan >= 0 && m[1] === '' && (COUNT.test(lines[k])", "if (m[1] === '' && (COUNT.test(lines[k])"],
+  ['hidden_parent_lines', 'a hidden parent\'s lines are not shown', '      for (const k of mine) shown.add(k);\n    }', '    }\n    for (const k of mine) shown.add(k);'],
+  ['limit_ignores_took', 'a file that crashed late is not given longer', '(took > 0 ? Math.max(seconds, Math.ceil(took * 2)) : seconds)', '(seconds)'],
+  ['no_took_passed', 'the time a crashed file took is not passed on', "t.failureType === 'testTimeoutFailure' ? null : t.took", 'null'],
+  ['no_elapsed_check', 'an exit 124 or 137 is read as the limit however soon it came', '(stopped.includes(r.status) && ms >= seconds * 1000)', 'stopped.includes(r.status)'],
+  ['everything_cut', 'a run with no result shows only its failing tests', "'every line it printed, stdout then stderr:', ...all]", ']'],
+  ['took_not_read', 'a crashed file\'s duration is not read', "if (f?.[1] === 'duration_ms' && Number.isFinite(Number(f[2]))) t.took = Number(f[2]) / 1000;", ''],
+  ['stat_not_caught', 'an output that can\'t be read stops the report', "        why = e.code || e.message;\n", '        throw e;\n'],
+  ['no_budget', 'the files run again have no shared time limit', 'limit: (want) => Math.min(want, Math.floor(budget - used)),', 'limit: (want) => want,'],
+  ['budget_not_spent', 'the time a file run again took is not taken off', 'used += (Date.now() - start) / 1000;', ''],
+  ['budget_out_silent', 'a file past the budget is shown as run', "if (limit < 1) return left.out(rel);", 'if (limit < 1) return {how: `node ${rel}`, lines: []};'],
+  ['printable_cut', 'a long line is cut', 'out += s.slice(i, end).replace(HIDDEN, escape);', 'out += s.slice(i, Math.min(end, i + 1000)).replace(HIDDEN, escape);'],
+  ['printable_surrogate_split', 'a surrogate pair at a part\'s end is split', 'if (end < s.length && last >= 0xd800 && last <= 0xdbff) end++;', ''],
+  ['version_cut', 'the WSL node version is cut', "printable(stderr.match(/^node (v\\S+)/m)?.[1] ?? 'node ?')", "printable(stderr.match(/^node (v\\S+)/m)?.[1] ?? 'node ?').slice(0, 40)"],
+  ['saver_null_saved', 'a stdout too long to read is saved as empty', "${stdout === null ? '' : one('TAP', file, stdout ?? '')}", "${one('TAP', file, stdout ?? '')}"],
+  ['command_blank_dropped', 'a blank line another check printed is not shown', "lines: outputLines(out).map((l) => printable(l))};", "lines: outputLines(out).filter((l) => l.trim()).map((l) => printable(l))};"],
+  ['todo_counted_failing', 'a failing todo test is listed with the failing tests', "(TODO.test(title) ? todo : failing).push(t);", "failing.push(t);"],
+  ['todo_hidden', 'a failing todo test is not shown', "(TODO.test(title) ? todo : failing).push(t);", "(TODO.test(title) ? [] : failing).push(t);"],
+  ['todo_heading_dropped', "a failing todo test is shown with no heading that says Node doesn't count it", 'lines.push("failing todo tests, which Node doesn\'t count as failures:", ...failureLines(todo, null));', "lines.push(...failureLines(todo, null));"],
+  ['todo_lines_cut', 'a failing todo test shows only its first line', "...failureLines(todo, null));", "...failureLines(todo, null).slice(0, 1));"],
+  ['todo_count_hidden', "the check's line leaves out the todo count", "const todoCount = counts.todo ? `, ${counts.todo} todo` : '';", "const todoCount = '';"],
+  ['command_error_hidden', 'a check that could not start reads as an exit', 'const how = r.error ? `did not run: ${r.error.message}` : `exit', 'const how = false ? `did not run: ${r.error.message}` : `exit'],
+];
+
+// Each mutant whose text is not in `source` exactly once: "name: N matches".
+export function misplaced(source = readFileSync(TAP, 'utf8')) {
+  return MUTANTS.flatMap(([name, , from]) => {
+    const n = source.split(from).length - 1;
+    return n === 1 ? [] : [`${name}: ${n} matches`];
+  });
+}
+
+// The test runs going now, each {pid, dir}, so that a runner stopped with
+// Ctrl-C or SIGTERM stops them and every process they started (each run is
+// in a process group of its own, on Linux and macOS) and removes their
+// folders, instead of leaving them running.
+const running = new Set();
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    for (const {pid, dir} of running) {
+      try {
+        process.kill(process.platform === 'win32' ? pid : -pid, 'SIGKILL');
+      } catch {
+        // It has ended.
+      }
+      rmSync(dir, {recursive: true, force: true});
+    }
+    process.exit(130);
+  });
+}
+
+// Runs the two test files against one mutant: resolves {name, caught, how,
+// failed}, failed being the name of each test that did not pass.
+function runOne([name, , from, to]) {
+  const dir = mkdtempSync(join(tmpdir(), 'tap-mutant-'));
+  const file = join(dir, 'tap.mjs');
+  writeFileSync(file, readFileSync(TAP, 'utf8').replace(from, () => to));
+  const env = {...process.env, TAP_SCRIPT: file};
+  delete env.NODE_TEST_CONTEXT;
+  const child = spawn(process.execPath, ['--test', '--test-reporter=tap', '--test-timeout=120000', 'tests/tap.test.mjs', 'tests/crash-corpus.test.mjs'], {cwd: REPO, env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32'});
+  const run = {pid: child.pid, dir};
+  running.add(run);
+  let out = '';
+  child.stdout.on('data', (d) => (out += d));
+  child.stderr.on('data', (d) => (out += d));
+  return new Promise((done) => {
+    child.on('close', (status, signal) => {
+      running.delete(run);
+      rmSync(dir, {recursive: true, force: true});
+      const count = (k) => out.match(new RegExp(`^# ${k} (\\d+)$`, 'm'))?.[1] ?? '?';
+      const how = `exit ${status ?? signal}, ${count('pass')} pass, ${count('fail')} fail, ${count('cancelled')} cancelled`;
+      const failed = [...out.matchAll(/^not ok \d+ - (.*)$/gm)].map((m) => m[1]);
+      done({name, caught: status !== 0, how, failed});
+    });
+  });
+}
+
+async function main(args) {
+  const bad = misplaced();
+  if (args.includes('--check')) {
+    console.log(bad.length ? `${bad.length} of ${MUTANTS.length} mutants are not in dev/tap.mjs once:\n${bad.join('\n')}` : `${MUTANTS.length} mutants, each in dev/tap.mjs once`);
+    return bad.length ? 1 : 0;
+  }
+  const at = args.indexOf('--jobs');
+  const jobs = at >= 0 ? Math.max(1, Number(args[at + 1]) || 1) : 1;
+  const names = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--jobs');
+  const unknown = names.filter((n) => !MUTANTS.some(([name]) => name === n));
+  if (unknown.length) {
+    console.log(`no such mutant: ${unknown.join(', ')}`);
+    return 1;
+  }
+  const todo = MUTANTS.filter(([name]) => (!names.length || names.includes(name)) && !bad.some((b) => b.startsWith(`${name}:`)));
+  // tap.mjs as it is, run before the mutants and again after them while the
+  // last ones still run: a mutant counts as caught only if this passes both
+  // times, so a test that fails under load is not taken for a catch.
+  const control = ['unchanged', 'nothing', '', ''];
+  const first = await runOne(control);
+  console.log(`control before: ${first.how}${first.failed.map((f) => `\n  failed: ${f}`).join('')}`);
+  if (first.caught) {
+    console.log('-- the tests fail on tap.mjs unchanged, so no mutant was run');
+    return 1;
+  }
+  todo.push(control);
+  const results = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < todo.length) {
+      const r = await runOne(todo[next++]);
+      if (r.name === 'unchanged') {
+        results.push(r);
+        continue;
+      }
+      console.log(`${r.caught ? 'caught' : 'NOT CAUGHT'}  ${r.name}: ${r.how}${r.failed.map((f) => `\n  failed: ${f}`).join('')}`);
+      results.push(r);
+    }
+  };
+  await Promise.all(Array.from({length: jobs}, worker));
+  const again = results.splice(results.findIndex((r) => r.name === 'unchanged'), 1)[0];
+  console.log(`control after: ${again.how}${again.failed.map((f) => `\n  failed: ${f}`).join('')}`);
+  if (again.caught) {
+    console.log('-- the tests failed on tap.mjs unchanged at the end, so a mutant may have been counted as caught by a test that fails under load');
+    return 1;
+  }
+  const missed = results.filter((r) => !r.caught);
+  if (bad.length) console.log(`not run, not in dev/tap.mjs once:\n${bad.join('\n')}`);
+  console.log(`-- ${results.length} mutants run: ${results.length - missed.length} caught, ${missed.length} not caught${missed.length ? `: ${missed.map((r) => r.name).join(', ')}` : ''}`);
+  return missed.length || bad.length ? 1 : 0;
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = await main(process.argv.slice(2));

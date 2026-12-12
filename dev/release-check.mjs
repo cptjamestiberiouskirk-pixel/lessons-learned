@@ -3,11 +3,15 @@
 // Read-only: it runs the tests, the validators, ESLint and this repo's own --check and --doctor,
 // and compares files; it changes nothing in the repo. On Windows the Linux
 // test run copies the repo's files into a temporary folder in WSL, and
-// removes it afterwards. When a node --test run fails, the report shows up
-// to 3 failing tests, each with up to 3 lines of its error and 4 of its "#"
-// lines (LIMITS in dev/tap.mjs). It saves the run's full TAP, and its stderr
-// when it has any, in a new folder in the OS temp folder, which it names and
-// leaves.
+// removes it afterwards. When a node --test run fails, the report shows every
+// failing test, with every line of its error, of the rest of its YAML and of
+// its "#" lines, whole, then every other "#" line and the run's stderr
+// (dev/tap.mjs). A test file that crashed or timed out is run again on its
+// own, and all it printed then is shown too, unless it is over 64 MiB: then
+// it is kept in the OS temp folder, and named. It saves the run's full TAP,
+// and its stderr when it has any, in a new folder in the OS temp folder,
+// which it names and leaves. Every other check shows every line it printed,
+// blank ones too, in the order printed.
 //
 //   node dev/release-check.mjs
 //
@@ -15,11 +19,10 @@
 // here (no claude on PATH, no WSL on Windows) is reported as SKIPPED, and
 // fails the run unless --allow-skip is given.
 
-import {spawnSync} from 'node:child_process';
 import {existsSync, readFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {LINUX_SCRIPT, localResult, runSaver, wslResult} from './tap.mjs';
+import {commandResult, localTestRun, runSaver, wslTestRun} from './tap.mjs';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const results = [];
@@ -31,12 +34,10 @@ const allowSkip = process.argv.includes('--allow-skip');
 
 // shell: true runs the command through cmd on Windows, which finds an npm
 // install's claude.cmd. Every command and argument here is fixed text.
+// commandResult (dev/tap.mjs) shows every line it printed.
 function run(name, cmd, args, shell = false) {
-  const r = spawnSync(cmd, args, {cwd: REPO, encoding: 'utf8', shell});
-  const missing = (r.error && r.error.code === 'ENOENT') || (shell && /not recognized|not found/.test(r.stderr || '') && r.status !== 0);
-  if (missing) return record(name, 'SKIPPED', `${cmd} not found`);
-  const out = `${r.stdout || ''}${r.stderr || ''}`.replace(/\r/g, '').trim().split('\n');
-  record(name, r.status === 0 ? 'PASS' : 'FAIL', out.slice(-3).join(' | '));
+  const t = commandResult(cmd, args, {cwd: REPO, shell});
+  record(name, t.status, t.detail, t.lines);
 }
 
 // A node --test run: its counts, and for a failure, what each failing test
@@ -62,7 +63,7 @@ if (!bytes('plugins/lessons-learned/templates/lessons.mjs').equals(bytes('dev/le
 if (!bytes('plugins/lessons-learned-codex/plugin.json').equals(bytes('plugins/lessons-learned-codex/.codex-plugin/plugin.json'))) differ.push('Codex plugin.json pair');
 record('shared files identical', differ.length ? 'FAIL' : 'PASS', differ.length ? `differ: ${differ.join(', ')}` : `${shared.length + 2} pairs`);
 
-recordRun('node --test', localResult(spawnSync(process.execPath, ['--test', '--test-reporter=tap'], {cwd: REPO, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024}), save));
+recordRun('node --test', localTestRun(REPO, save));
 run('own LESSONS.md and PLAYBOOK.md', process.execPath, ['dev/lessons.mjs', '--check']);
 run('own rules, linted', process.execPath, ['dev/lessons.mjs', '--doctor']);
 // ESLint comes from the lockfile: `npm ci --ignore-scripts` installs it.
@@ -80,14 +81,7 @@ function linuxTests() {
   const name = 'node --test on Linux';
   if (process.platform === 'linux') return record(name, 'PASS', 'this is Linux: the node --test run above covers it');
   if (!win) return record(name, 'SKIPPED', `no Linux to run it on here (${process.platform})`);
-  const clean = (s) => (s || '').replace(/\0/g, '').replace(/\r/g, '');
-  const where = spawnSync('wsl', ['-e', 'wslpath', '-a', '-u', REPO], {encoding: 'utf8'});
-  if (where.error || where.status !== 0) return record(name, 'SKIPPED', `WSL not available: ${clean(where.stderr || where.error?.message).trim().split('\n')[0]}`);
-  const files = spawnSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {cwd: REPO, encoding: 'utf8'});
-  if (files.status !== 0) return record(name, 'FAIL', `git ls-files: ${clean(files.stderr).trim()}`);
-  // The file list comes on stdin, one name per NUL (LINUX_SCRIPT in dev/tap.mjs).
-  const r = spawnSync('wsl', ['-e', 'sh', '-c', LINUX_SCRIPT, 'sh', clean(where.stdout).trim()], {input: files.stdout, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024});
-  recordRun(name, wslResult(r, save));
+  recordRun(name, wslTestRun(REPO, save));
 }
 linuxTests();
 run('claude plugin validate (marketplace)', 'claude', ['plugin', 'validate', '.'], win);

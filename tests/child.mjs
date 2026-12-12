@@ -12,6 +12,20 @@ import {tmpdir} from 'node:os';
 import {isAbsolute, join} from 'node:path';
 
 const LIMIT_MS = 60_000;
+
+// On Linux and macOS each child runs in a process group of its own, and the
+// whole group is killed with SIGKILL once the child ends or is killed, so that
+// a process the child started and left running can't outlive its test. On
+// Windows a child has no such group.
+const GROUP = process.platform !== 'win32';
+const killGroup = (pid) => {
+  if (!GROUP || !pid) return;
+  try {
+    process.kill(-pid, 'SIGKILL');
+  } catch {
+    // The group has no process left.
+  }
+};
 // An argument past 80 characters is cut: a path keeps its end, which names the
 // file, and anything else keeps its start.
 const cut = (a) => {
@@ -42,16 +56,18 @@ process.on('exit', () => {
 // `done` rejects with an error that names the command. The close listener is
 // attached at once, so a child that exits early is never missed.
 export function spawn(cmd, args = [], options = {}) {
-  const child = nodeSpawn(cmd, args, {stdio: ['pipe', 'pipe', 'pipe'], ...options});
+  const child = nodeSpawn(cmd, args, {stdio: ['pipe', 'pipe', 'pipe'], detached: GROUP, ...options});
   let stdout = '';
   child.stdout.on('data', (d) => (stdout += d));
   const done = new Promise((resolve, reject) => {
     const limit = setTimeout(() => {
       child.kill('SIGKILL');
+      killGroup(child.pid);
       reject(new Error(`a child process did not finish in ${LIMIT_MS / 1000} s and was killed: ${named(cmd, args)}`));
     }, LIMIT_MS);
     child.on('close', (status) => {
       clearTimeout(limit);
+      killGroup(child.pid);
       resolve({status, stdout});
     });
   });
@@ -73,7 +89,8 @@ export function spawnSync(cmd, args = [], {stdinFile = FILE_INPUT, ...options} =
   }
   let r;
   try {
-    r = nodeSpawnSync(cmd, args, {timeout: LIMIT_MS, killSignal: 'SIGKILL', ...run});
+    r = nodeSpawnSync(cmd, args, {timeout: LIMIT_MS, killSignal: 'SIGKILL', detached: GROUP, ...run});
+    killGroup(r.pid);
   } finally {
     if (fd !== null) closeSync(fd);
     if (file !== null) rmSync(file, {force: true});
