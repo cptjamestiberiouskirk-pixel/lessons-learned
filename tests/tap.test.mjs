@@ -17,7 +17,7 @@ import {spawn as nodeSpawn, spawnSync as nodeSpawnSync} from 'node:child_process
 import {spawnSync} from './child.mjs';
 
 const MODULE = process.env.TAP_SCRIPT ? pathToFileURL(resolve(process.env.TAP_SCRIPT)).href : new URL('../dev/tap.mjs', import.meta.url).href;
-const {readTap, tapRecord, printable, runSaver, testResult, localResult, wslResult, LINUX_SCRIPT, localRerun, wslRerun, RERUN_SCRIPT, localTestRun, wslTestRun, TEST_TIMEOUT_SECONDS, RUN_LIMIT_SECONDS, rerunLimit, READ_LIMIT, RERUN_BUDGET_SECONDS, groupSpawnSync, leftInGroup, GROUP_SCRIPT, wslClean, commandResult} = await import(MODULE);
+const {readTap, tapRecord, printable, runSaver, testResult, localResult, wslResult, LINUX_SCRIPT, localRerun, wslRerun, RERUN_SCRIPT, localTestRun, wslTestRun, TEST_TIMEOUT_SECONDS, RUN_LIMIT_SECONDS, rerunLimit, READ_LIMIT, RERUN_BUDGET_SECONDS, groupSpawnSync, leftInGroup, wslClean, commandResult} = await import(MODULE);
 
 const folders = [];
 after(() => folders.forEach((f) => rmSync(f, {recursive: true, force: true})));
@@ -1647,7 +1647,7 @@ test('the release check\'s WSL run passes its time limit and file list, and runs
   assert.deepEqual(calls.find((c) => c.cmd === 'git').options.cwd, 'C:/repo');
   // No WSL is a skip with what wsl printed; a failed file list is a failure.
   assert.deepEqual(wslTestRun('C:/repo', () => '', () => ({status: 1, stdout: '', stderr: 'no distro\r\n'})), {status: 'SKIPPED', detail: 'WSL not available', lines: ['no distro']});
-  const noGit = wslTestRun('C:/repo', () => '', (cmd, args) => (cmd === 'git' ? {status: 128, stdout: '', stderr: 'fatal: not a repo\n'} : {status: 0, stdout: '/mnt/c/repo\n'}));
+  const noGit = wslTestRun('C:/repo', () => '', (cmd) => (cmd === 'git' ? {status: 128, stdout: '', stderr: 'fatal: not a repo\n'} : {status: 0, stdout: '/mnt/c/repo\n'}));
   assert.deepEqual(noGit, {status: 'FAIL', detail: 'git ls-files failed', lines: ['fatal: not a repo']});
 });
 

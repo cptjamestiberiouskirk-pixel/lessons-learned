@@ -33,7 +33,6 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const OUT = join(ROOT, 'tests', 'crash-corpus.json');
-const NBSP = String.fromCharCode(160);
 const HEAD = "import {test} from 'node:test';\nimport assert from 'node:assert/strict';\n";
 
 // A passing file that prints an error with its stack after its test ended:
@@ -589,7 +588,6 @@ function refused(c, mode, tap, stderr, folders) {
 const untimed = (s) => s.replace(/^( *)duration_ms: \S+$/gm, '$1duration_ms: ?').replace(/^# duration_ms \S+$/gm, '# duration_ms ?');
 const same = (a, b) => untimed(a.tap) === untimed(b.tap) && untimed(a.stderr) === untimed(b.stderr);
 const caseOf = (id) => id.replace(/, build \d+$/, '');
-const EARLIER = /, earlier version \d+$/;
 
 // Every saved run, kept as it was saved, then each new run that differs from
 // every saved run of its case, added after them. `also` holds runs from an
@@ -734,8 +732,11 @@ async function build(keep) {
     const added = cases.length - saved.cases.length;
     // The file is plain ASCII: a character past it, such as a no-break space,
     // is written as a JSON escape, which JSON.parse reads back the same.
+    // JSON.stringify escapes every character below a space inside a string,
+    // so the only one left in its text is the newline between lines, and
+    // the class leaves out the newline and space to DEL.
     const json = JSON.stringify({node: process.version, note: 'Written by dev/crash-corpus.mjs. The case folder is written as /corpus.', cases}, null, 1);
-    writeFileSync(OUT, `${json.replace(/[^\x00-\x7f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)}\n`);
+    writeFileSync(OUT, `${json.replace(/[^\n -\x7f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)}\n`);
     console.log(`${cases.length} runs (${added} added) of ${out.length} cases from ${all.length} file sets, Node ${process.version}: ${OUT}`);
   } finally {
     rmSync(base, {recursive: true, force: true});
