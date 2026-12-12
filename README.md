@@ -69,8 +69,8 @@ Setup also makes sure these files aren't included in whatever your project build
 ## What you need before you start
 
 1. Node.js version 22 or later. To check whether you have it, open a terminal and type `node --version`, then press Enter. If it prints `v22` or a higher number at the start (for example `v22.11.0` or `v24.1.0`), you have it. If it prints an error such as "command not found", or a lower number, download the installer marked LTS from [nodejs.org](https://nodejs.org/), run it, then close the terminal, open a new one, and type `node --version` again. The script and the hooks use only what comes with Node.js. You don't need to run `npm install` for them.
-2. Claude Code or Codex installed and signed in. The plugin is installed from inside one of them. Codex here means the Codex command line program, or the ChatGPT desktop app, which can install plugins from a marketplace that the Codex command line program added.
-3. A project folder to set up, opened in a terminal. It's usually a git repository. If your project doesn't use JavaScript, that's fine: Node.js is only needed to run the script. Setup asks whether Node.js is acceptable as a tool for the project, or whether you want the script ported to another language.
+2. Claude Code or Codex installed and signed in. The plugin is installed from inside one of them. Codex here means the Codex command line program. The ChatGPT desktop app can also install Codex plugins from its Plugins directory.
+3. A project folder to set up, opened in a terminal. It's usually a git repository. If your project doesn't use JavaScript, that's fine: Node.js is only needed to run the script. If your project doesn't already use Node.js, setup asks whether Node.js is acceptable as a tool for the project, or whether you want the script ported to another language.
 
 ## Install the plugin
 
@@ -102,11 +102,11 @@ The [Claude Code plugin's README](plugins/lessons-learned/README.md) has more de
    codex plugin add lessons-learned-codex@lessons-learned-codex
    ```
 
-   In the ChatGPT desktop app, you can instead open the Plugins directory and choose **lessons-learned-codex** from the marketplace you added.
+   In the ChatGPT desktop app, you can instead open the Plugins directory and choose **lessons-learned-codex** there, if the marketplace shows in it.
 2. Check that it worked by running `codex plugin list`. The line for the plugin should read `lessons-learned-codex ... installed, enabled`.
-3. Codex doesn't run a plugin's hooks until you say you trust them, and it asks about each hook separately. This plugin has two hooks, so you trust both:
-   - In the command line program, start a chat, type `/hooks` and trust both hooks of `lessons-learned-codex`.
-   - In the desktop app, open Settings, then Hooks, and trust both under From Plugins. You can also select Review hooks when it appears in the message box.
+3. Codex doesn't run a plugin's hooks until you say you trust them. It keeps that choice for each hook separately. This plugin has two hooks, so you trust both:
+   - In the command line program, start a chat, type `/hooks` and trust both hooks of `lessons-learned-codex`. If Codex asks about hooks when it starts, choosing to trust all of them also works.
+   - In the desktop app, open Settings, then Hooks, and trust both. You can also select Review hooks when it appears in the message box.
 4. Start a new chat in the project folder you want to set up.
 
 The [Codex plugin's README](plugins/lessons-learned-codex/README.md) has more detail.
@@ -269,7 +269,7 @@ All of these only read files. Run them from the top folder of your project.
 | Rule ID | What it reports | Error or warning |
 |---|---|---|
 | `format` | A problem `--check` finds. | Error |
-| `from-mismatch` | A lesson's status, or a section's `From:` line, names a section or lesson that doesn't exist. | Error |
+| `from-mismatch` | A promoted lesson's status names a section that doesn't exist, or a step's `From:` line names a lesson that isn't promoted to that section. | Error |
 | `stale-path` | A rule names a file that isn't in the repo. | Error (a warning for a file named in Evidence or in a rule file) |
 | `stale-flag` | A rule names an option of `dev/lessons.mjs` that the script doesn't have. | Error (a warning for other scripts) |
 | `unopenable-evidence` | Evidence that another person couldn't open, such as a file on one person's computer. | Error (a warning for a path outside the repo) |
@@ -298,7 +298,7 @@ $ node dev/lessons.mjs --doctor
 |---|---|
 | `dup-rule` | A playbook step may already say what an open lesson says. |
 | `second-sighting` | Two open lessons may have the same rule, so it may be time to promote them. |
-| `promoted-drift` | A promoted lesson shares no topic words with the section it's in, so it may be in the wrong section. |
+| `promoted-drift` | A promoted lesson shares no topic words and no text in backticks with the section it's in, so it may be in the wrong section. |
 | `quoted-tool-output` | An Evidence field holds pasted tool output instead of naming the file or command that shows it. |
 | `unlabeled-claim` | A Why field states a cause without saying whether it was confirmed. |
 
@@ -329,7 +329,7 @@ Budget: lookup 2000, all 6000, lessons 24000, section 1500
 
 `Rule files:` lists the files that `--lint` checks as rule files. Without this line, it checks `CLAUDE.md` and `AGENTS.md` at the top of the repo, if they exist. If you add the line, it replaces those two, so list them too if you still want them checked.
 
-`Budget:` sets the size limits, in tokens, that `size-budget` and `--doctor` compare against. A token is roughly three or four characters of English text. `lookup` is the output of one lookup, `all` the output of `--all`, `lessons` the whole `LESSONS.md` file, and `section` one playbook section. The values shown above are the defaults.
+`Budget:` sets the size limits, in tokens, that `size-budget` and `--doctor` compare against. The script counts one token for every 4 bytes of text. For plain English text that's one token for every 4 characters. `lookup` is the output of one lookup, `all` the output of `--all`, `lessons` the whole `LESSONS.md` file, and `section` one playbook section. The values shown above are the defaults.
 
 ### The review skill
 
@@ -365,7 +365,7 @@ These options can be added to some of the commands above:
 |---|---|
 | `--all` after `--lint` or `--doctor` | Also lists the problems that were silenced with `lint-ignore`. |
 | `--json` after `--lint`, `--doctor` or `--pairs` | Prints the result as one JSON object, for a CI system to read. |
-| `--dir <folder>` | Reads `LESSONS.md` and `PLAYBOOK.md` from another folder instead of the current one, for example to try the script on a sample log. |
+| `--dir <folder>` | Reads `LESSONS.md` and `PLAYBOOK.md`, and the files their rules and Evidence name, from another folder, for example to try the script on a sample log. Without it, the script reads the folder one level above its own folder, so `dev/lessons.mjs` reads the repo it's in, wherever you run it from. |
 
 ## The two hooks
 
@@ -380,9 +380,11 @@ The lessons gate (`hooks/lessons-gate.mjs`) runs before these tool calls:
 | Claude Code | `Edit`, `Write`, `MultiEdit` and `NotebookEdit`, and any `Bash` or `PowerShell` command that contains `git commit` or `git push` |
 | Codex | `apply_patch`, and any shell command that contains `git commit` or `git push`, once you've trusted the hook |
 
+Claude Code's current list of tools doesn't name `MultiEdit`. The gate still checks it.
+
 When one of these calls comes, the gate reads the session's transcript (the file where Claude Code or Codex saves the conversation) back to the start of the current turn. It looks for what "The lessons check" asks for, after the last commit or push. What counts depends on where the call is:
 
-- In the repo the session is working in, if its `dev/lessons.mjs` is a released version of the script (any release from 0.2.0 to 0.7.0) or the version on `main`, the gate wants a lookup run with that script, then either the record (`--checked`) or a line starting with `Lessons checked:` in the agent's reply.
+- In the repo the session is working in, if its `dev/lessons.mjs` is a released version of the script (any release from 0.2.0 to 0.7.0) or the version on `main`, the gate wants a lookup run with that script, and also either the record (`--checked`) or a line starting with `Lessons checked:` in the agent's reply. It doesn't check which of the two came first.
 - A lookup or record made with the plugin's own copy of the script, `templates/lessons.mjs`, also counts there, when the command names it by the hook's own path and gives one `--dir` pointing at the repo's top folder. The plugin's skills use this, so they never have to run the repo's script. (New on `main`.)
 - Anywhere else (another repo, or a repo whose script isn't one of those versions), the gate wants a line starting with `Lessons checked:` in the text of the agent's reply.
 
@@ -394,7 +396,7 @@ If what it wants isn't there, the gate refuses the call. Its message is fixed te
 Lessons check (PLAYBOOK.md, 'The lessons check'): run `node dev/lessons.mjs <2-4 topic words>` from the repo's top folder and let it finish. Then, from the same folder, record the lessons that apply by the numbers it printed: `node dev/lessons.mjs --checked section <number> lesson <number>`, or `node dev/lessons.mjs --checked none`.
 ```
 
-A new turn starts the count again, so the agent has to look up again after each message you send. In Claude Code, a notice that a background task finished doesn't count as a new turn. In Codex, every turn counts on its own. Any command containing `git commit` or `git push` also starts it again, even if the command fails.
+A new turn starts the count again, so the agent has to look up again after each message you send. In Claude Code, a notice that a background task finished doesn't count as a new turn. In Codex, every turn counts on its own. A command containing `git commit` or `git push` in a repo that's set up also starts it again, even if the command fails. A command that was refused, and so never ran, doesn't.
 
 Why the record exists: Claude's API can return text that the agent wrote just before a tool call as a summarized thinking block, which the gate doesn't read. When that happened to a `Lessons checked:` line, the gate refused a call even though the check had been done. The gate reads the record's command from the transcript, not its output, so the record still counts in that case.
 
@@ -402,7 +404,7 @@ These are never checked: edits to the repo's own `LESSONS.md`, anything inside `
 
 The gate lets a call through when it can't tell what happened, with two exceptions:
 
-1. Claude Code and Codex stop a hook that runs too long (40 seconds in Claude Code, 10 seconds in Codex for this plugin) and then run the call anyway. So the gate has its own, shorter deadline: 32 seconds in Claude Code and 6 seconds in Codex. Once that has passed, it refuses the call the next time it checks the clock, rather than let it through unread. The next turn starts fresh.
+1. Claude Code and Codex stop a hook that runs too long (40 seconds in Claude Code, 10 seconds in Codex for this plugin) and then run the call anyway. (Claude Code's Code Mode is an exception: there, a timed-out hook refuses the call.) So the gate has its own, shorter deadline: 32 seconds in Claude Code and 6 seconds in Codex. Once that has passed, it refuses the call the next time it checks the clock, rather than let it through unread. The next turn starts fresh.
 2. In Claude Code, the gate waits up to 30 seconds for the call itself to appear in the transcript. Claude Code starts the hook as soon as the call arrives, but saves the call to the transcript only after the agent's whole message has arrived. If the call still isn't there after 30 seconds, the gate refuses it and asks the agent to retry it as the only call in its next message.
 
 ### The lint hook
@@ -442,11 +444,13 @@ The files setup adds work with any agent that reads `CLAUDE.md`, `AGENTS.md` or 
 | Lessons gate | Yes | Yes, once trusted | No | No | No |
 | Lint hook | Yes | Yes, once trusted | No | No | No |
 
+GitHub Copilot reads `AGENTS.md` only in some places: chat in VS Code, its cloud agent, code review and its command line program. Its chat in Visual Studio, JetBrains, Xcode and on GitHub.com doesn't.
+
 If your team uses Cursor, Windsurf, OpenCode or GitHub Copilot, tell setup so when you run it from Claude Code, and it adds the instruction line to `AGENTS.md` as well. (Setup in Codex always writes the line to `AGENTS.md`.) Setup offers the line in `GEMINI.md` when the repo already has that file, or when you say Gemini CLI is used.
 
 ### Antigravity
 
-Antigravity can load the Codex plugin from a clone of this repo: `agy plugin install plugins/lessons-learned-codex`. Antigravity doesn't read the plugin's hooks (it looks for a `hooks.json` at the plugin's top folder, and this plugin keeps it in `hooks/`), so only the `lessons-setup` skill loads and no hook runs. Sessions follow the lessons check by hand. `agy plugin validate plugins/lessons-learned-codex` (agy 1.5.19) passes, with two warnings about exactly that and about a manifest field Antigravity ignores. This was tried once, on 2026-12-02 with agy 1.5.19: the install worked, and a two-turn setup run in Antigravity set up a test Node.js repo with every one of setup's own checks passing. Setup doesn't mention Antigravity by name, so ask it to put the instruction line in `AGENTS.md`.
+Antigravity can load the Codex plugin from a clone of this repo: `agy plugin install plugins/lessons-learned-codex`. Antigravity doesn't read the plugin's hooks (it looks for a `hooks.json` at the plugin's top folder, and this plugin keeps it in `hooks/`), so only the `lessons-setup` skill loads and no hook runs. Sessions follow the lessons check by hand. `agy plugin validate plugins/lessons-learned-codex` passes, with warnings about exactly that and about a manifest field Antigravity ignores. This was tried once, on 2026-12-02 with agy 1.5.19: the install worked, and a two-turn setup run in Antigravity set up a test Node.js repo. Afterwards, `--check` on that repo reported 0 bad lessons. Setup doesn't mention Antigravity by name, so ask it to put the instruction line in `AGENTS.md`.
 
 ## Updating
 
@@ -492,9 +496,9 @@ lessons-learned has no background process and makes no network connections. It t
 
 Before their first command, the setup and review skills run a check written only with commands built into the shell (PowerShell 7 or sh). It finds `node` and `git` by their full paths and stops in these cases:
 
-- Node.js is in the project folder, or can't be found.
+- Node.js or git is in the project folder, or can't be found by a full path.
 - A folder on `PATH` (the list of folders the shell searches for programs) is inside the project folder, or isn't a full path.
-- An environment variable is set whose name, in any mix of upper and lower case, starts with `NODE_`, `OPENSSL_`, `LD_`, `DYLD_` or `GIT_`, or is `BASH_ENV` or `ENV`. Variables like these can make Node.js or git load extra code. Eleven common ones that don't load code are allowed, such as `NODE_ENV` and `GIT_EDITOR`. [SECURITY.md](SECURITY.md) lists all eleven.
+- An environment variable is set whose name, in any mix of upper and lower case, starts with `NODE_`, `OPENSSL_`, `LD_`, `DYLD_` or `GIT_`, or is `BASH_ENV` or `ENV`. Variables like these can make Node.js or git load extra code. Eleven common ones are allowed, such as `NODE_ENV` and `GIT_EDITOR`. None of them makes Node.js load code, and the git ones only name a certificate file or a program that the skills' own git commands never start. [SECURITY.md](SECURITY.md) lists all eleven.
 
 This check compares names and paths. It isn't a sandbox, and SECURITY.md's list of known limits says what it can't see. (This check is new on `main`. In 0.7.0, setup instead looked for a file named `node` in the project folder.)
 
@@ -502,7 +506,7 @@ Setup and the review never run a `dev/lessons.mjs` from your repo. They use the 
 
 Setup refuses symbolic links, Windows junctions and hard links at every path it writes, because writing through one would change a file somewhere else. On Windows, a junction to a `\\?\Volume{...}\` path looks like a plain folder to the usual check, so the code also compares real paths using Node.js's `realpathSync.native`.
 
-The script reads `LESSONS.md` and `PLAYBOOK.md` only if each is a regular file at the top of the repo, with one hard link, and no larger than 10 MB. Rule files and files named in Evidence are read up to 1 MB. Session files read by `--corrections` and `--recent` can be up to 1 GiB. It prints control characters and invisible Unicode characters (such as characters that reverse text direction, zero-width characters and tag characters) as `<U+XXXX>` codes, so they can't affect your terminal or hide text from the agent, and `--check` reports the line as bad. It cuts printed lines at 2,000 characters. The parts that read files take time in proportion to the size of the input. The parts that compare lessons with each other (`--pairs`, `--review`, the leads and `unreached`) have fixed limits on how much work they do.
+The script reads `LESSONS.md` and `PLAYBOOK.md` only if each is a regular file at the top of the repo, with one hard link, and no larger than 10 MB. Rule files and files named in Evidence are read up to 1 MB. Session files read by `--corrections` and `--recent` can be up to 1 GiB. It prints control characters (except a tab) and invisible Unicode characters (such as characters that reverse text direction, zero-width characters and tag characters) as `<U+XXXX>` codes, so they can't affect your terminal or hide text from the agent, and `--check` reports the line as bad. A few of them, such as the soft hyphen and the marks that set text direction, are printed as codes but make the line bad only when several come in a row. It cuts printed lines at 2,000 characters. The parts that read files take time in proportion to the size of the input. The parts that compare lessons with each other (`--pairs`, `--review`, the leads and `unreached`) have fixed limits on how much work they do.
 
 "The lessons check" passes numbers to `--section` and `--checked`, never heading text, so a `$(...)` in a heading never reaches a shell.
 
@@ -512,7 +516,7 @@ Review changes to `LESSONS.md` and `PLAYBOOK.md` the way you review code. Whoeve
 
 ## Related projects
 
-[Trailmark](https://github.com/cptjamestiberiouskirk-pixel/trailmark) keeps a handoff note for each session outside the repo, saying where the work stands. lessons-learned keeps the project's rules inside the repo, saying how to do the work without repeating mistakes. They write to different places. A Trailmark handoff refers to a lesson as `LESSONS.md "<title>"` and doesn't copy its rule, so a rule changed or closed here isn't left out of date there.
+[Trailmark](https://github.com/cptjamestiberiouskirk-pixel/trailmark) keeps one handoff note per repo, outside the repo, shared by every session in that repo, saying where the work stands. lessons-learned keeps the project's rules inside the repo, saying how to do the work without repeating mistakes. They write to different places. A Trailmark handoff refers to a lesson as `LESSONS.md "<title>"` and doesn't copy its rule, so a rule changed or closed here isn't left out of date there.
 
 The [Elephant-Goldfish Model](https://github.com/google/elephant-goldfish-model) writes design specs under `docs/designs/` and review reports. A finding that keeps coming back in its reviews is a good candidate for a lesson.
 
