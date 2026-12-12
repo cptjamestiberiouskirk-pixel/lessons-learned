@@ -169,7 +169,7 @@
     <g class="card-chip">
     <rect x="674" y="260" width="115" height="15.5" rx="7.7" fill="#072b22" stroke="#10b981" stroke-width="0.9"/>
     <circle cx="682" cy="267.8" r="2.5" fill="#34d399"/>
-    <text x="688" y="270.6" fill="#d1fae5" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="7.4" font-weight="600">top 5; --full for all</text>
+    <text x="688" y="270.6" fill="#d1fae5" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="7.4" font-weight="600">top 5; --full up to 50</text>
   </g>
     <line x1="337" y1="280" x2="851" y2="280" stroke="#1e293b" stroke-width="1"/>
   </g>
