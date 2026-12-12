@@ -20,6 +20,14 @@ A good entry: its rule says what to do next time, and someone who wasn't in the 
 
 A rule that a test or a hook can check is better checked than written again. When you add or promote a lesson, write that test or hook where one is possible, and name it in Enforced by, so a lookup shows it. A lesson is closed only with a test or hook there that checks its whole rule: `--check` reports a closed lesson whose Enforced by says hand. `node dev/lessons.mjs --review` proposes lessons to promote together and to close, and changes nothing.
 
+## 2026-12-12: CI's ESLint found 5 errors the release check had skipped
+- What went wrong: on PR 53 I pushed 4a5d118 and 87ffb39 with ESLint never run on them. The release check said SKIPPED, as ESLint isn't installed without `npm ci`, and I reported that skip as known. CI's ESLint job then failed with 5 errors: three unused names, an unused argument, and a control character in a regular expression in `dev/crash-corpus.mjs`.
+- Why: I read the skip as a gap of this clone, not as a check the change had not passed. Installing ESLint here needs the owner's yes, and I didn't ask for it before the commit.
+- Rule going forward: a check the release check skips has not passed. Before a commit, run ESLint, or ask the owner's yes to install it (`npm ci --ignore-scripts`). If it still can't run, the report says the change was never linted, and the push waits for CI's ESLint before the work is called done.
+- Enforced by: hand
+- Evidence: `dev/crash-corpus.mjs`, search "the class leaves out the newline and space to DEL"
+- Status: open
+
 ## 2026-12-12: Six mutants lived, as no test reached what they broke
 - What went wrong: on PR 53 the full mutant run after the third review of round 4 found six mutants the tests passed on: a run output too long to read not named, an empty TAP saved for it, a file run again outside a process group, what it left not named, and two in printable's parts. The mutants had been written in that review, but no full run had ended: I stopped the first, and a restart of the machine stopped the second. One test reached the rerun only through localRerun's own default run, which the release check never uses, as localTestRun passes its own.
 - Why: I counted a mutant as covered when I wrote it, before a run had shown a test fail on it. And no test went through the path the release check takes for these parts.
