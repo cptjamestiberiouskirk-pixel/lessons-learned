@@ -18,8 +18,10 @@
 // and exits 1 when any was not caught or a change is not in tap.mjs once.
 // Stopped with Ctrl-C or SIGTERM, it stops the test runs it started and
 // removes their folders. It changes no file in the
-// repo. Don't change tap.mjs while it runs: each mutant is made from it as it
-// is when that mutant starts (lesson 86).
+// repo. Don't change tap.mjs, tests/tap.test.mjs
+// or tests/crash-corpus.test.mjs while it runs: each mutant is made from
+// tap.mjs as it is when that mutant starts, and each run reads the test files
+// then (PLAYBOOK "Editing files" step 6).
 import {spawn} from 'node:child_process';
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -67,14 +69,43 @@ export const MUTANTS = [
   ['wsl_rerun_no_sigkill', 'wsl.exe run again is not killed at its limit', "{timeout: (limit + 30) * 1000, killSignal: 'SIGKILL'}", '{timeout: (limit + 30) * 1000}'],
   ['wsl_137_not_stopped', '137 at the limit is read as an exit', 'ended(r, limit, ms, [124, 137])', 'ended(r, limit, ms, [124])'],
   ['wsl_nul_kept', 'NUL is read in WSL output', "const text = raw.replace(/\\0/g, '');", 'const text = raw;'],
-  ['wsl_every_cr', 'every CR is taken out of WSL output', "return {text: text.replace(/\\r\\n/g, '\\n'), note:", "return {text: text.replace(/\\r/g, ''), note:"],
+  ['wsl_every_cr', 'every CR is taken out of WSL output', "return {text: text.replace(/\\r\\n/g, '\\n'), note: what ?", "return {text: text.replace(/\\r/g, ''), note: what ?"],
   ['wsl_note_dropped', 'what was taken out of WSL output is not said', "note: what ? `; ${what} taken out of its output before it was read` : ''", "note: ''"],
-  ['linux_no_timeout', 'the WSL run has no --test-timeout', `'node --test --test-reporter=tap \${2:+"--test-timeout=$2"}',`, "'node --test --test-reporter=tap',"],
+  ['rerun_every_cr', 'every CR is taken out of a file run again', "return {text: text.replace(/\\r\\n/g, '\\n'), note: cr ?", "return {text: text.replace(/\\r/g, ''), note: cr ?"],
+  ['rerun_note_dropped', 'the CRs taken out of a file run again are not counted', "note: cr ? `; ${cr} CR before a newline taken out of its output before it was read` : ''", "note: ''"],
+  ['rerun_no_clean', 'a CR before a newline is kept in a file run again', "(r, ms) => `node ${rel}, ${ended(r, limit, ms)}`, rerunClean));", "(r, ms) => `node ${rel}, ${ended(r, limit, ms)}`));"],
+  ['linux_no_timeout', 'the WSL run has no --test-timeout', `'node \${3:+"--import=$3"} --test --test-reporter=tap \${2:+"--test-timeout=$2"}',`, `'node \${3:+"--import=$3"} --test --test-reporter=tap',`],
+  ['linux_no_file_limit', 'the WSL run has no limit for a whole file', `'node \${3:+"--import=$3"} --test --test-reporter=tap \${2:+"--test-timeout=$2"}',`, `'node --test --test-reporter=tap \${2:+"--test-timeout=$2"}',`],
+  ['local_no_file_limit', 'the local run has no limit for a whole file', "[`--import=${fileLimit(fileSeconds)}`, '--test',", "['--test',"],
+  ['local_no_file_margin', "the local run's limit for a whole file is a test's", 'again = 60, fileSeconds = seconds + FILE_MARGIN_SECONDS)', 'again = 60, fileSeconds = seconds)'],
+  ['wsl_no_file_margin', "the WSL run's limit for a whole file is a test's", 'limit = RUN_LIMIT_SECONDS, fileSeconds = seconds + FILE_MARGIN_SECONDS)', 'limit = RUN_LIMIT_SECONDS, fileSeconds = seconds)'],
+  ['file_limit_in_runner', "the limit for a whole file starts in any node given the module, not only a file the runner started",`"if (isMainThread && process.env.NODE_TEST_CONTEXT === 'child-v8') {",`, `"if (isMainThread) {",`],
+  ['file_limit_any_thread', "the limit for a whole file starts in a file's own workers too", `"if (isMainThread && process.env.NODE_TEST_CONTEXT`, `"if (true && process.env.NODE_TEST_CONTEXT`],
+  ['file_limit_no_kill', 'a file past its limit is not stopped', `"  process.kill(workerData.pid, 'SIGKILL');",`, `"  void 0;",`],
+  ['file_limit_no_mark', 'a file stopped at its limit prints no line saying so', `'  try { writeSync(2, line); } catch {}',`, `'  void line;',`],
+  ['file_limit_kept_alive', 'the limit for a whole file keeps a file running', "'    w.unref();',", "'    void w;',"],
+  ['file_limit_sooner', 'a file is stopped a tenth of the way to its limit', '`}, ${seconds * 1000});`,', '`}, ${seconds * 100});`,'],
+  ['file_limit_no_catch', "a worker that can't be made stops the file from loading", "'    failed(e);',", "'    throw e;',"],
+  ['file_limit_no_error_listener', "a worker that fails ends the file", `"    w.on('error', failed);",`, "'    void 0;',"],
+  ['file_limit_failed_silent', "a limit that can't be kept says nothing", "try { writeSync(2, ${JSON.stringify(FILE_LIMIT_FAILED)}", "try { void (${JSON.stringify(FILE_LIMIT_FAILED)}"],
+  ['file_limit_no_range', 'fileLimit takes any seconds', 'if (!(Number.isFinite(seconds) && seconds > 0 && seconds * 1000 <= 2 ** 31 - 1)) throw', 'if (false) throw'],
+  ['file_limit_no_top', 'fileLimit takes seconds past what setTimeout can wait for', ' && seconds * 1000 <= 2 ** 31 - 1)) throw', ')) throw'],
+  ['file_limit_no_bottom', 'fileLimit takes 0 or fewer seconds', 'seconds > 0 && ', ''],
+  ['stopped_any_mark', 'a file is read as stopped at its limit on any mark', "return at !== '' && stopped.has(at);", "return at !== '' && stopped.size > 0;"],
+  ['stopped_own_lines_only', "a file's mark is looked for only in its own entry's lines", "return at !== '' && stopped.has(at);", "return at !== '' && t.diagnostics.some((l) => l.startsWith(FILE_LIMIT_MARK) && l.endsWith(FILE_LIMIT_AT + at));"],
+  ['stopped_no_mark_check', 'any line naming a whole-file limit reads as a mark', 'mark >= 0 ? l.indexOf(FILE_LIMIT_AT, mark) : -1', 'l.indexOf(FILE_LIMIT_AT)'],
+  ['stopped_mark_at_start', 'a mark after other text on its line is not read', 'mark >= 0 ? l.indexOf(FILE_LIMIT_AT, mark) : -1', 'mark === 0 ? l.indexOf(FILE_LIMIT_AT, mark) : -1'],
+  ['file_limit_no_newline', 'the mark is written with no newline before it', "const line = '\\\\n' + ", 'const line = '],
+  ['stopped_no_printed', 'a mark after the last entry is not read', "...tap.printed.map((l) => l.replace(/^(?: {4})*# /s, '')), ", ''],
+  ['stopped_no_stderr', "a mark on the runner's stderr is not read", ", ...outputLines(stderr ?? '')];", '];'],
+  ['record_no_stopped', 'a run with counts reads no marks', 'failureLines(failing, rerun, stoppedFiles(tap, stderr))', 'failureLines(failing, rerun)'],
+  ['everything_no_stopped', 'a run with no counts reads no marks', 'failureLines(tap.failing, rerun, stoppedFiles(tap, stderr))', 'failureLines(tap.failing, rerun)'],
+  ['stopped_never', 'a file stopped at its limit is run again for the time it took', "t.failureType === 'testTimeoutFailure' || stoppedAtLimit(t, stopped) ? null : t.took", "t.failureType === 'testTimeoutFailure' ? null : t.took"],
   ['script_no_drain', 'the WSL script with no node does not read its list', 'while read -r _; do :; done; ', ''],
   ['no_early', 'an EPIPE with an exit is read as not run', "const early = r.error?.code === 'EPIPE' && (r.status !== null || r.signal);", 'const early = false;'],
   ['early_detail_dropped', 'an early end is not said', "${early ? '; the script ended before it read the whole file list (EPIPE)' : ''}", ''],
-  ['spawnerror_no_lines', 'a run stopped at its limit shows nothing it printed', "lines: everything(read.stdout, read.stderr, readTap(read.stdout ?? '').failing, rerun)};", 'lines: []};'],
-  ['spawnerror_no_rerun', 'a run stopped at its limit does not run a crashed file again', "readTap(read.stdout ?? '').failing, rerun)};", "readTap(read.stdout ?? '').failing, null)};"],
+  ['spawnerror_no_lines', 'a run stopped at its limit shows nothing it printed', "lines: everything(read.stdout, read.stderr, readTap(read.stdout ?? ''), rerun)};", 'lines: []};'],
+  ['spawnerror_no_rerun', 'a run stopped at its limit does not run a crashed file again', "readTap(read.stdout ?? ''), rerun)};", "readTap(read.stdout ?? ''), null)};"],
   ['localresult_no_rerun_on_error', 'localResult does not pass the rerun on a stopped run', "if (r.error) return spawnError('', r, file, save, rerun);", "if (r.error) return spawnError('', r, file, save);"],
   ['local_no_test_timeout', 'the local run has no --test-timeout', ", `--test-timeout=${seconds * 1000}`], {cwd: root", '], {cwd: root'],
   ['local_run_no_sigkill', 'the local run is not killed at its limit', "{cwd: root, timeout: limit * 1000, killSignal: 'SIGKILL'}, false);", '{cwd: root, timeout: limit * 1000}, false);'],
@@ -91,10 +122,11 @@ export const MUTANTS = [
   ['group_zombie_counted', 'an ended process not yet waited for is named as running', " && !m[3].startsWith('Z')", ''],
   ['group_signal_lost', 'a signal that ended the command is not passed on', "  if (!['SIGUSR1', 'SIGPIPE'].includes(signal)) process.kill(process.pid, signal);", "  process.exit(1);"],
   ['group_parent_unwatched', 'a run whose parent died keeps running', "if (process.ppid !== parent) process.kill(0, 'SIGKILL');", 'if (false) process.kill(0, \'SIGKILL\');'],
-  ['wsl_run_no_timeout_arg', 'the WSL run is not given --test-timeout', "'sh', linux, String(seconds * 1000)]", "'sh', linux]"],
+  ['wsl_run_no_timeout_arg', 'the WSL run is not given --test-timeout', "'sh', linux, String(seconds * 1000), fileLimit(fileSeconds)]", "'sh', linux, '', fileLimit(fileSeconds)]"],
+  ['wsl_run_no_file_limit', 'the WSL run is not given a limit for a whole file', "'sh', linux, String(seconds * 1000), fileLimit(fileSeconds)]", "'sh', linux, String(seconds * 1000)]"],
   ['wsl_run_no_rerun', 'the WSL run does not run a crashed file again', 'save, wslRerun(linux,', 'save, null && wslRerun(linux,'],
   ['wsl_run_no_limit', 'the WSL run has no time limit', "{input: files.stdout, timeout: limit * 1000, killSignal: 'SIGKILL'}", "{input: files.stdout, killSignal: 'SIGKILL'}"],
-  ['no_result_no_stderr', 'a run with no result does not show its stderr', ", ...outputLines(stderr ?? '')]", ']'],
+  ['no_result_no_stderr', 'a run with no result does not show its stderr', ", ...outputLines(stderr ?? '')].map((l) => printable(l));", '].map((l) => printable(l));'],
   ['no_etimedout_stop', 'a rerun spawnSync stopped is read as an exit', "if (r.error?.code === 'ETIMEDOUT' || (stopped.includes(r.status)", 'if ((stopped.includes(r.status)'],
   ['no_timeout_files', 'a file stopped by --test-timeout is not read as a file', "(exited || (t.failureType === 'testTimeoutFailure' && wholeFile(location, untap(title))))", 'exited'],
   ['rerun_lines_dropped', 'what a file printed run again is not shown', 'for (const l of again.lines) out.push(`  | ${l}`);', ''],
@@ -108,7 +140,7 @@ export const MUTANTS = [
   ['counts_hidden_before_plan', 'lines like the counts before the plan are not shown', "if (k > plan && plan >= 0 && m[1] === '' && (COUNT.test(lines[k])", "if (m[1] === '' && (COUNT.test(lines[k])"],
   ['hidden_parent_lines', 'a hidden parent\'s lines are not shown', '      for (const k of mine) shown.add(k);\n    }', '    }\n    for (const k of mine) shown.add(k);'],
   ['limit_ignores_took', 'a file that crashed late is not given longer', '(took > 0 ? Math.max(seconds, Math.ceil(took * 2)) : seconds)', '(seconds)'],
-  ['no_took_passed', 'the time a crashed file took is not passed on', "t.failureType === 'testTimeoutFailure' ? null : t.took", 'null'],
+  ['no_took_passed', 'the time a crashed file took is not passed on', "t.failureType === 'testTimeoutFailure' || stoppedAtLimit(t, stopped) ? null : t.took", 'null'],
   ['no_elapsed_check', 'an exit 124 or 137 is read as the limit however soon it came', '(stopped.includes(r.status) && ms >= seconds * 1000)', 'stopped.includes(r.status)'],
   ['everything_cut', 'a run with no result shows only its failing tests', "'every line it printed, stdout then stderr:', ...all]", ']'],
   ['took_not_read', 'a crashed file\'s duration is not read', "if (f?.[1] === 'duration_ms' && Number.isFinite(Number(f[2]))) t.took = Number(f[2]) / 1000;", ''],

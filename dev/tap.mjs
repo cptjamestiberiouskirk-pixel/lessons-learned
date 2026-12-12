@@ -13,8 +13,9 @@
 // escape, and nothing is cut or left out: every failing test, with every line
 // of its error and of the rest of its YAML, and every "#" line. A test file's
 // own output comes as "#" lines too, so a line printed by the next file can
-// follow a failing test's lines and be shown with them. A file that crashed
-// or timed out is shown with every "#" line since the last such file, as TAP
+// follow a failing test's lines and be shown with them. A file that crashed,
+// timed out or was stopped at its limit (fileLimit) is shown with every "#"
+// line since the last such file, as TAP
 // doesn't say which file printed a line (readTap says how). Each failing
 // todo test comes after them, the same way, under its own heading, as Node
 // doesn't count it as a failure. A "#" line shown with none of them is shown
@@ -83,8 +84,10 @@ function splitLines(text) {
 // A test file that crashed (a syntax error, or process.exit in a test) is one
 // top-level failing test named for the file, with an exitCode field in its
 // YAML and the error "test failed". A file that never ended (an open timer)
-// is one too once --test-timeout stops it, with the failureType
-// testTimeoutFailure and a location at line 1, column 1 of that file. Its
+// is one too once it is stopped: on Node 22, by --test-timeout, with the
+// failureType testTimeoutFailure and a location at line 1, column 1 of that
+// file; on Node 24, by fileLimit, as a file that exited, after
+// FILE_LIMIT_MARK's line (seen on Node 22.23.5 and 24.22.3). Its
 // reason is what the file printed, which comes as top-level "#" lines before
 // that entry: before the file's own tests, or between them, but never after
 // the entry, as the file has ended. TAP doesn't say which file printed a "#"
@@ -259,17 +262,46 @@ export function printable(text) {
   return out;
 }
 
+// The full paths of the files fileLimit stopped in a run: each path that a
+// FILE_LIMIT_MARK line names, in any "#" line of the run's TAP (`tap`, what
+// readTap returns) or any line of its stderr. The whole run is read, not
+// only a file's own entry, as TAP doesn't say which file printed a "#" line,
+// so a stopped file's line can come under another file's entry, or under a
+// test of its own (seen on Node 24.22.3). The mark is looked for anywhere in
+// a line, not only at its start: the worker writes a newline before it, but
+// a line can still begin with what the file wrote just before.
+function stoppedFiles(tap, stderr) {
+  const lines = [...[...tap.failing, ...tap.todo].flatMap((t) => t.diagnostics), ...tap.printed.map((l) => l.replace(/^(?: {4})*# /s, '')), ...outputLines(stderr ?? '')];
+  const out = new Set();
+  for (const l of lines) {
+    const mark = l.indexOf(FILE_LIMIT_MARK);
+    const at = mark >= 0 ? l.indexOf(FILE_LIMIT_AT, mark) : -1;
+    if (at >= 0) out.add(l.slice(at + FILE_LIMIT_AT.length));
+  }
+  return out;
+}
+
+// Whether a file's entry is one fileLimit stopped: the file its location
+// names is in `stopped` (stoppedFiles).
+function stoppedAtLimit(t, stopped) {
+  const at = locationFile(t.location ?? '');
+  return at !== '' && stopped.has(at);
+}
+
 // Every failing test, each with every line of its error, every other line of
 // its YAML as Node printed it (its stack, the expected and actual values of
 // an assertion, a crashed file's exit code), and every "#" line it printed,
-// whole. A crashed or timed-out file's
+// whole. A crashed, timed-out or stopped file's
 // "#" lines are all the top-level ones since the last such file, which can
 // begin with an earlier file's (readTap says when). Then, when `rerun` is
 // given, what the file printed when it was run again on its own: `rerun`
 // takes the file's name, the location its entry gives and, for a file that
 // crashed, how many seconds it ran then, and returns {how, lines}, `how`
-// saying how that run ended and `lines` all it printed.
-function failureLines(failing, rerun) {
+// saying how that run ended and `lines` all it printed. A file stopped at its
+// time limit, by Node or by fileLimit (`stopped`, stoppedFiles), is run
+// again for the plain rerun limit, not for twice the time it ran
+// (rerunLimit).
+function failureLines(failing, rerun, stopped = new Set()) {
   const out = [];
   for (const t of failing) {
     out.push(`not ok: ${t.name}`);
@@ -277,7 +309,7 @@ function failureLines(failing, rerun) {
     for (const l of t.yaml) out.push(`  ${l}`);
     for (const l of t.diagnostics) out.push(`  # ${l}`);
     if (!t.file || !rerun) continue;
-    const again = rerun(t.name, t.location ?? '', t.failureType === 'testTimeoutFailure' ? null : t.took);
+    const again = rerun(t.name, t.location ?? '', t.failureType === 'testTimeoutFailure' || stoppedAtLimit(t, stopped) ? null : t.took);
     out.push(`  run again on its own: ${again.how}`);
     for (const l of again.lines) out.push(`  | ${l}`);
   }
@@ -289,9 +321,10 @@ function failureLines(failing, rerun) {
 // `status` is the exit code, or null when the run has none, and `signal` the
 // signal that ended it then, if one did. `rerun` is failureLines'.
 export function tapRecord(stdout, status, stderr = '', signal = null, rerun = null) {
-  const {counts, failing, todo, printed} = readTap(stdout);
+  const tap = readTap(stdout);
+  const {counts, failing, todo, printed} = tap;
   const exit = status !== null ? `exit ${status}` : signal ? `no exit code, ${printable(signal)}` : 'no exit code';
-  if (!counts) return {status: 'FAIL', detail: `no result: no "# pass N" line in its output (${exit})`, lines: everything(stdout, stderr, failing, rerun)};
+  if (!counts) return {status: 'FAIL', detail: `no result: no "# pass N" line in its output (${exit})`, lines: everything(stdout, stderr, tap, rerun)};
   const n = (k) => counts[k] ?? '?';
   const ok = status === 0 && counts.fail === 0;
   // A test that timed out counts as cancelled, not failed, and a run can
@@ -305,7 +338,7 @@ export function tapRecord(stdout, status, stderr = '', signal = null, rerun = nu
   if (ok) return {status: 'PASS', detail, lines: []};
   // A failed run shows, after its failing tests, each failing todo test the
   // same way, then every other "#" line in it and its stderr, whole.
-  const lines = failureLines(failing, rerun);
+  const lines = failureLines(failing, rerun, stoppedFiles(tap, stderr));
   if (todo.length) lines.push("failing todo tests, which Node doesn't count as failures:", ...failureLines(todo, null));
   if (printed.length) lines.push('other "#" lines in the run, each shown here only:', ...printed.map((l) => printable(`  ${l}`)));
   const err = outputLines(stderr ?? '');
@@ -315,11 +348,11 @@ export function tapRecord(stdout, status, stderr = '', signal = null, rerun = nu
 
 // A run with no result, or one that was stopped: its failing tests as far as
 // it got, each crashed file run again, then every line it printed, stdout
-// then stderr, as it came.
-function everything(stdout, stderr, failing, rerun) {
+// then stderr, as it came. `tap` is what readTap returns for `stdout`.
+function everything(stdout, stderr, tap, rerun) {
   const all = [...outputLines(stdout ?? ''), ...outputLines(stderr ?? '')].map((l) => printable(l));
-  if (!failing.length) return all;
-  return [...failureLines(failing, rerun), 'every line it printed, stdout then stderr:', ...all];
+  if (!tap.failing.length) return all;
+  return [...failureLines(tap.failing, rerun, stoppedFiles(tap, stderr)), 'every line it printed, stdout then stderr:', ...all];
 }
 
 // A saver for failed runs' output: each goes into one new folder in `base`
@@ -359,7 +392,7 @@ export function testResult(prefix, r, file, save, read = r, rerun = null) {
 // size stops a run. `read` is the output to read, as in testResult.
 function spawnError(prefix, r, file, save, rerun = null, read = r) {
   if (r.error.code !== 'ETIMEDOUT') return {status: 'FAIL', detail: `${prefix}did not run: ${r.error.message}`, lines: []};
-  return {status: 'FAIL', detail: `${prefix}stopped: it ran past its time limit (ETIMEDOUT)${save(file, r.stdout, r.stderr)}`, lines: everything(read.stdout, read.stderr, readTap(read.stdout ?? '').failing, rerun)};
+  return {status: 'FAIL', detail: `${prefix}stopped: it ran past its time limit (ETIMEDOUT)${save(file, r.stdout, r.stderr)}`, lines: everything(read.stdout, read.stderr, readTap(read.stdout ?? ''), rerun)};
 }
 
 // The release check's own node --test run, in the repo. `rerun` is
@@ -493,6 +526,18 @@ export function wslClean(s) {
   return {text: text.replace(/\r\n/g, '\n'), note: what ? `; ${what} taken out of its output before it was read` : ''};
 }
 
+// A file's output when run again on its own, as the report reads it: a CR
+// before a newline taken out. On GitHub's Windows runner (Node 22 and 24,
+// 2026-12-12) an uncaught error's lines came with CRLF and the file's other
+// lines with LF, so one output mixed both, and splitLines then keeps every
+// CR. `note` says how many, as wslClean's does. Any other CR
+// stays, and is shown as an escape.
+export function rerunClean(s) {
+  const text = s ?? '';
+  const cr = text.split('\r\n').length - 1;
+  return {text: text.replace(/\r\n/g, '\n'), note: cr ? `; ${cr} CR before a newline taken out of its output before it was read` : ''};
+}
+
 // The script groupSpawnSync runs a command under: node -e, with `--` and the
 // command after it. It starts the command in its own process group, the one
 // spawnSync made for it, and passes on how the command ended: its exit code,
@@ -608,7 +653,7 @@ export function localRerun(root, seconds = 60, run = groupSpawnSync, budget = RE
     // it, node:test in the file would print for a parent runner, not text.
     const env = {...process.env};
     delete env.NODE_TEST_CONTEXT;
-    return left.time(() => runToFile(run, process.execPath, [path], {cwd: root, env, timeout: limit * 1000, killSignal: 'SIGKILL'}, (r, ms) => `node ${rel}, ${ended(r, limit, ms)}`));
+    return left.time(() => runToFile(run, process.execPath, [path], {cwd: root, env, timeout: limit * 1000, killSignal: 'SIGKILL'}, (r, ms) => `node ${rel}, ${ended(r, limit, ms)}`, rerunClean));
   };
 }
 
@@ -630,8 +675,10 @@ export function commandResult(cmd, args, options = {}, run = spawnSync) {
 // The script WSL runs: it copies the working tree's files into a new folder on
 // WSL's own file system and runs node --test there. The file list comes on
 // stdin, one name per NUL. Nothing from the repo is put into the script's
-// text: the folder is its first argument, and its second, when given, is
-// node's --test-timeout in milliseconds. Only the TAP goes to stdout; the
+// text: the folder is its first argument, its second, when given, is node's
+// --test-timeout in milliseconds, and its third, when given, the module node
+// loads first in each test file (fileLimit), which needs Node 18.18.0 or
+// later in WSL. Only the TAP goes to stdout; the
 // script's own lines go to stderr. It looks for node first, so that nothing
 // it runs can print to stderr before "no node in WSL". With no node it still
 // reads all its stdin, with the shell's own read, before it exits: an exit
@@ -646,7 +693,7 @@ export const LINUX_SCRIPT = [
   'tar -cf - --null -T - | tar -xf - -C "$D"',
   'cd "$D"',
   'echo "node $(node --version)" >&2',
-  'node --test --test-reporter=tap ${2:+"--test-timeout=$2"}',
+  'node ${3:+"--import=$3"} --test --test-reporter=tap ${2:+"--test-timeout=$2"}',
 ].join('\n');
 
 // The script WSL runs a crashed file again with, on its own: in the repo's
@@ -721,23 +768,108 @@ export function wslResult(r, save, rerun = null) {
   return {...t, detail: `${t.detail}${note}${early ? '; the script ended before it read the whole file list (EPIPE)' : ''}`, ...(early ? {status: 'FAIL'} : {})};
 }
 
-// How long one test or one test file may run in the release check's node
-// --test runs before Node stops it (--test-timeout), so that a file that never
-// ends is reported as timed out instead of holding the check forever. The
-// slowest test took 60 seconds and the whole suite under 4 minutes on Linux
-// (2026-12-11), so 30 minutes leaves room for a much slower machine. A run
-// that goes on past RUN_LIMIT_SECONDS, which only a stuck runner can, is
-// killed by spawnSync, and groupSpawnSync then stops every process it left.
+// How long one test may run in the release check's node --test runs before
+// Node stops it (--test-timeout), and how long one test file may run before
+// it is stopped (fileLimit), so that a file that never ends is reported
+// instead of holding the check forever. The slowest test took 60 seconds and
+// the whole suite under 4 minutes on Linux (2026-12-11), so 30 minutes leaves
+// room for a much slower machine. A file gets FILE_MARGIN_SECONDS more than a
+// test. On Node 24, when a test that hangs started in its file's first
+// minute, Node stops it and names it, and its file goes on. On Node 22,
+// --test-timeout stops the whole file that holds such a test, and names no
+// test (seen on Node 22.23.5 and 24.22.3). A test that hangs and started
+// later, or a file whose tests together run past the file's limit, is
+// stopped with its whole file. A process that a stopped file started and
+// that still holds the file's output keeps the runner waiting, up to
+// RUN_LIMIT_SECONDS (seen in a reviewer's probe, on Node 22 with Node's own
+// limit too). A run that goes on past RUN_LIMIT_SECONDS, which only a stuck
+// runner can, is killed by spawnSync, and groupSpawnSync then stops every
+// process it left.
 export const TEST_TIMEOUT_SECONDS = 1800;
+export const FILE_MARGIN_SECONDS = 60;
 export const RUN_LIMIT_SECONDS = 5400;
+
+// The line a file stopped by fileLimit prints before it ends, which the
+// runner shows as a "#" line: the mark, the seconds, then FILE_LIMIT_AT and
+// the file's full path. A newline goes before it, so that it starts its own
+// line even after text the file wrote with no newline at its end.
+export const FILE_LIMIT_MARK = 'stopped by the release check after ';
+export const FILE_LIMIT_AT = ', its limit for a whole file: ';
+
+// The line a file prints when its limit could not be set (fileLimit), then
+// the error. The file then runs with no limit of its own: on Node 22 its
+// --test-timeout still stops it, and on Node 24 RUN_LIMIT_SECONDS does.
+export const FILE_LIMIT_FAILED = 'the release check could not keep a time limit on this file: ';
+
+// A module each test file in the release check's node --test runs loads
+// first (--import), as a data: URL, so the WSL run's copy of the repo needs
+// no file of its own. It stops a file that runs past `seconds`. Up to Node
+// 22, --test-timeout stopped a whole file too; Node 24.0.0 made it apply to
+// each test only (Node's CHANGELOG, "improve --test-timeout to be per test",
+// pull request 57672), and a file with an open timer, or with no test, then
+// held the run until RUN_LIMIT_SECONDS (seen on Node 24.22.3, 2026-12-12).
+// The module starts a worker thread, which runs even while the file's own
+// code never yields, as in a loop that never ends. At the limit the worker
+// writes FILE_LIMIT_MARK's line straight to stderr and ends the file with
+// SIGKILL, which no code in it can catch (Windows has no signals: there Node
+// ends the process outright). Node's runner then reports the file as one
+// that exited, as for a crash, and the release check runs it again on its
+// own. The worker doesn't keep the file running (unref), and is given no
+// --import of its own. The runner itself doesn't load the module; each file
+// it starts does (seen on Node 22.23.5 and 24.22.3). The worker is started
+// only where NODE_TEST_CONTEXT is child-v8, which the runner sets for each
+// file it starts. A node the file starts keeps that variable unless the file
+// changes its env, so one started with the file's own flags gets a limit of
+// its own, counted from its own start. It is started only in the main
+// thread, as a worker the file makes from a file loads the module too. When
+// the worker can't be made, or fails, the file prints FILE_LIMIT_FAILED's
+// line with the error and goes on with no limit of its own, so the reason
+// shows in the run and no file fails for it. `seconds` must be above 0 and
+// at most 2147483.647, as setTimeout runs a longer wait at once (Node's
+// TimeoutOverflowWarning). Node 18.18.0 added --import (Node's CHANGELOG),
+// so the WSL run needs that or later. Known limit: a path with a tab or CR
+// in it stays an escape in the mark's "#" line but is read back in the
+// entry's location, so the two don't match (seen in a reviewer's probe on
+// Node 22.23.5 and 24.22.3), and an LF in a path splits the mark's line
+// (inferred). Such a file is read as a crash and run again for twice the
+// time it ran (rerunLimit), not the plain rerun limit.
+export function fileLimit(seconds) {
+  if (!(Number.isFinite(seconds) && seconds > 0 && seconds * 1000 <= 2 ** 31 - 1)) throw new RangeError(`fileLimit takes a number of seconds above 0 and at most 2147483.647, not ${String(seconds)}`);
+  const worker = [
+    "const {writeSync} = require('node:fs');",
+    "const {resolve} = require('node:path');",
+    "const {workerData} = require('node:worker_threads');",
+    'setTimeout(() => {',
+    `  const line = '\\n' + ${JSON.stringify(FILE_LIMIT_MARK)} + ${JSON.stringify(`${seconds} seconds${FILE_LIMIT_AT}`)} + resolve(workerData.file) + '\\n';`,
+    '  try { writeSync(2, line); } catch {}',
+    "  process.kill(workerData.pid, 'SIGKILL');",
+    `}, ${seconds * 1000});`,
+  ].join('\n');
+  const main = [
+    "import {isMainThread, Worker} from 'node:worker_threads';",
+    "import {writeSync} from 'node:fs';",
+    "if (isMainThread && process.env.NODE_TEST_CONTEXT === 'child-v8') {",
+    `  const failed = (e) => { try { writeSync(2, ${JSON.stringify(FILE_LIMIT_FAILED)} + String(e?.message ?? e) + '\\n'); } catch {} };`,
+    '  try {',
+    `    const w = new Worker(${JSON.stringify(worker)}, {eval: true, execArgv: [], workerData: {pid: process.pid, file: process.argv[1] ?? ''}});`,
+    "    w.on('error', failed);",
+    '    w.unref();',
+    '  } catch (e) {',
+    '    failed(e);',
+    '  }',
+    '}',
+  ].join('\n');
+  return `data:text/javascript;base64,${Buffer.from(main).toString('base64')}`;
+}
 
 // The release check's node --test run in `root`, the repo, as it records it.
 // `run` is groupSpawnSync, or a stand-in in a test; `again` is how long a file
-// run again on its own may take, in seconds. Its stdout and stderr go into
-// files (capture), so no size stops it; the detail names one too long to read
-// and any process the run left running.
-export function localTestRun(root, save, run = groupSpawnSync, seconds = TEST_TIMEOUT_SECONDS, limit = RUN_LIMIT_SECONDS, again = 60) {
-  const c = capture(run, process.execPath, ['--test', '--test-reporter=tap', `--test-timeout=${seconds * 1000}`], {cwd: root, timeout: limit * 1000, killSignal: 'SIGKILL'}, false);
+// run again on its own may take, in seconds, and `fileSeconds` how long a
+// file may run in the run (fileLimit). Its stdout and stderr go into files
+// (capture), so no size stops it; the detail names one too long to read and
+// any process the run left running.
+export function localTestRun(root, save, run = groupSpawnSync, seconds = TEST_TIMEOUT_SECONDS, limit = RUN_LIMIT_SECONDS, again = 60, fileSeconds = seconds + FILE_MARGIN_SECONDS) {
+  const c = capture(run, process.execPath, [`--import=${fileLimit(fileSeconds)}`, '--test', '--test-reporter=tap', `--test-timeout=${seconds * 1000}`], {cwd: root, timeout: limit * 1000, killSignal: 'SIGKILL'}, false);
   const t = localResult({...c.r, stdout: c.texts[0], stderr: c.texts[1]}, save, localRerun(root, again, run));
   return {...t, detail: `${t.detail}${c.r.left ?? ''}${c.notes.join('')}`};
 }
@@ -746,8 +878,9 @@ export function localTestRun(root, save, run = groupSpawnSync, seconds = TEST_TI
 // working tree (tracked and untracked files, not ignored) on WSL's own file
 // system, as it records it. No WSL is a skip. `run` is spawnSync, or a
 // stand-in in a test. The run's stdout and stderr go into files (capture), as
-// in localTestRun.
-export function wslTestRun(repo, save, run = spawnSync, seconds = TEST_TIMEOUT_SECONDS, limit = RUN_LIMIT_SECONDS) {
+// in localTestRun, and each test file has its own time limit, as there
+// (fileLimit).
+export function wslTestRun(repo, save, run = spawnSync, seconds = TEST_TIMEOUT_SECONDS, limit = RUN_LIMIT_SECONDS, fileSeconds = seconds + FILE_MARGIN_SECONDS) {
   const lines = (s) => outputLines(wslClean(s).text).map((l) => printable(l));
   const where = run('wsl', ['-e', 'wslpath', '-a', '-u', repo], {encoding: 'utf8'});
   if (where.error || where.status !== 0) return {status: 'SKIPPED', detail: 'WSL not available', lines: lines(where.stderr || where.error?.message)};
@@ -755,7 +888,7 @@ export function wslTestRun(repo, save, run = spawnSync, seconds = TEST_TIMEOUT_S
   if (files.error || files.status !== 0) return {status: 'FAIL', detail: 'git ls-files failed', lines: lines(files.stderr || files.error?.message)};
   // The file list comes on stdin, one name per NUL (LINUX_SCRIPT).
   const linux = wslClean(where.stdout).text.trim();
-  const c = capture(run, 'wsl', ['-e', 'sh', '-c', LINUX_SCRIPT, 'sh', linux, String(seconds * 1000)], {input: files.stdout, timeout: limit * 1000, killSignal: 'SIGKILL'}, false);
+  const c = capture(run, 'wsl', ['-e', 'sh', '-c', LINUX_SCRIPT, 'sh', linux, String(seconds * 1000), fileLimit(fileSeconds)], {input: files.stdout, timeout: limit * 1000, killSignal: 'SIGKILL'}, false);
   const t = wslResult({...c.r, stdout: c.texts[0], stderr: c.texts[1]}, save, wslRerun(linux, new Set(files.stdout.split('\0').filter(Boolean)), 60, run));
   return {...t, detail: `${t.detail}${c.notes.join('')}`};
 }
