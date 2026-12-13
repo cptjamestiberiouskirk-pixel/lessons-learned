@@ -119,9 +119,10 @@ const WAIT_UNTIL = lowered('LESSONS_GATE_WAIT_MS', POLL_UNTIL);
 // the call is Claude Code's.
 let LIMIT = lowered('LESSONS_GATE_DEADLINE_MS', CODEX_DEADLINE);
 const LATE = new Error('out of time');
-// Called as the gate reads commands, as it waits for the call's record in
-// Claude Code's transcript, and as it looks there for the session's records;
-// not as it reads the turn there or in a Codex rollout. Past the deadline it
+// Called as the gate reads commands, before each repo lookup but the first,
+// as it waits for the call's record in Claude Code's transcript, and as it
+// looks there for the session's records; not as it reads the turn there or
+// in a Codex rollout. Past the deadline it
 // throws, and main() denies the call.
 const inTime = () => {
   if (performance.now() > LIMIT) throw LATE;
@@ -1745,18 +1746,24 @@ function wakeUp(r) {
 // if it holds $' or `u{, or if its letters and digits hold git once all
 // else is dropped, or once JSON's escapes (\n, \r, \\ and \u with four hex
 // digits) are dropped too, each read from the left, so in g\r\\it the \\ is
-// one escape and the i a letter. Other characters between them make git
-// only where the shell expands them when it runs (g$1it, g${9}it), which
-// the gate can't read in any case (SECURITY.md, the known limits). It may
-// take more than it needs: that only costs a read. A transcript line is a
-// Buffer.
+// one escape and the i a letter. pwsh's `r and `n make a CR and a LF, and a
+// shell pwsh hands the string to joins git's letters across them: in pwsh
+// 7.7.0, cmd /c "gi`rt --version", and Git Bash with "gi`rt --version" or
+// "gi\`nt --version", each run git (dev/release-state.md, PR 26 R5-1). So
+// each test is also made with those two escapes dropped first. Other
+// characters between the letters make git only where the shell expands them
+// when it runs (g$1it, g${9}it), which the gate can't read in any case
+// (SECURITY.md, the known limits). It may take more than it needs: that only
+// costs a read. A transcript line is a Buffer.
 const NOT_ALNUM = /[^a-z0-9]+/g;
 const JSON_ESC = /\\(?:u[0-9a-f]{4}|[^])/g;
+const PS_LINE_ESC = /`[rn]/g;
 function mayNameGit(text) {
   if (text.includes('git') || text.includes("$'")) return true;
   const t = String(text).toLowerCase();
   if (t.includes('git') || t.includes('`u{')) return true;
-  return t.replace(NOT_ALNUM, '').includes('git') || t.replace(JSON_ESC, '').replace(NOT_ALNUM, '').includes('git');
+  const named = (s) => s.replace(NOT_ALNUM, '').includes('git') || s.replace(JSON_ESC, '').replace(NOT_ALNUM, '').includes('git');
+  return named(t) || ((t.includes('`r') || t.includes('`n')) && named(t.replace(PS_LINE_ESC, '')));
 }
 // A transcript line is also read if it holds a CR (JSON's \r after an even
 // run of backslashes), as main's reading read it, so the lines read are
@@ -2066,11 +2073,26 @@ async function main() {
   if (p.hook_event_name !== undefined && p.hook_event_name !== 'PreToolUse') return;
   const input = p.tool_input && typeof p.tool_input === 'object' ? p.tool_input : {};
   const cwd = typeof p.cwd === 'string' && isAbsolute(p.cwd) && !unc(p.cwd) && !tooLong(p.cwd) ? p.cwd : null;
+  // Before each repo lookup but the first, a look at the clock (inTime). One
+  // lookup is bounded: a walk up a path of at most MAX_PARTS names and one
+  // read of a PLAYBOOK.md. Their number is not: a patch can name MAX_TARGETS
+  // files, and a command any number of folders or lookups, each in another
+  // spelling, and with no look the gate could run past the tool's timeout,
+  // which lets the call through (dev/release-state.md, PR 26
+  // RS-A-untimed-root-lookups). The first is free, so a call that needs only
+  // one lookup, such as a Claude Code edit, or a Codex patch that names one
+  // path (a "*** Move to:" names a second), in a repo without the check, still
+  // passes whatever the clock says.
+  let lookups = 0;
+  const nextLookup = () => {
+    if (lookups++ > 0) inTime();
+  };
   // The repo each folder is in, if it has the check; looked up once each.
   const rootOf = new Map();
   const gatedRoot = (dir) => {
     if (dir === null || dir === undefined || unc(dir) || tooLong(dir)) return null;
     if (!rootOf.has(dir)) {
+      nextLookup();
       const real = realOf(dir);
       const root = real && findRoot(real);
       rootOf.set(dir, root && hasCheck(root) ? root : null);
@@ -2083,6 +2105,7 @@ async function main() {
     const given = native(raw);
     const abs = isAbsolute(given) ? given : cwd && resolve(cwd, given);
     if (!abs) return null;
+    nextLookup();
     const target = nearestReal(abs);
     if (!target) return null;
     const root = findRoot(dirname(target.real));
@@ -2202,6 +2225,7 @@ async function main() {
     // the session's repo root.
     isScript: (script, dir) => {
       if (!needLookup || !script) return false;
+      nextLookup();
       const real = realOf(script);
       if (real === null) return false;
       if (isInRepo(real, home, ['dev', 'lessons.mjs'])) return true;

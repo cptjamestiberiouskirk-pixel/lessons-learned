@@ -2,7 +2,7 @@
 
 A lessons-learned log and a playbook for Claude Code, kept in each repo.
 
-Claude Code forgets a project's mistakes between sessions, so the same ones come back. This plugin sets up a small system in the repo that stops that, and two hooks that check it is used. Everything setup writes lives in the repo, so it keeps working for anyone who clones it, with or without this plugin. The [main README](https://github.com/cptjamestiberiouskirk-pixel/lessons-learned#readme) has the screens and a comparison with the other agents.
+Claude Code forgets a project's mistakes between sessions, so the same ones come back. This plugin sets up a small system in the repo that stops that, and hooks that check it is used. Everything setup writes lives in the repo, so it keeps working for anyone who clones it, with or without this plugin. The [main README](https://github.com/cptjamestiberiouskirk-pixel/lessons-learned#readme) has the screens and a comparison with the other agents.
 
 ## What setup adds to a repo
 
@@ -116,7 +116,7 @@ A finding that is wrong is silenced where it is, on a line of its own: `<!-- lin
 
 ## The lessons gate
 
-The plugin has two hooks: the gate, here, and the lint hook, below. In a repo whose `PLAYBOOK.md` has the section "The lessons check", the gate runs before each edit (Edit, Write, MultiEdit, NotebookEdit), and before each Bash or PowerShell command that holds a `git commit` or `git push`. It denies the call until Claude has recorded the lessons checked in this turn, after its last commit or push to that repo. A turn that starts with a background task's notification carries on the turn before it.
+The plugin has three hooks: the gate, here, and the lint hook and the scope check, below. In a repo whose `PLAYBOOK.md` has the section "The lessons check", the gate runs before each edit (Edit, Write, MultiEdit, NotebookEdit), and before each Bash or PowerShell command that holds a `git commit` or `git push`. It denies the call until Claude has recorded the lessons checked in this turn, after its last commit or push to that repo. A turn that starts with a background task's notification carries on the turn before it.
 
 What counts depends on the repo:
 
@@ -150,6 +150,14 @@ After an Edit, Write or MultiEdit of `LESSONS.md`, `PLAYBOOK.md` or a rule file 
 - When it finds nothing, it says nothing. It never blocks the edit.
 
 It runs the plugin's own copy of the script, imported into its own process, never the repo's `dev/lessons.mjs`, so it works whatever release's script the repo has. A Write gives it no old text, so after a Write it can't tell which lessons are new and names no leads. A write through the shell isn't seen; "The lessons check" and `--doctor` in CI still catch those. `LESSONS_GATE=off` turns it off too.
+
+## The scope check
+
+A third hook (`hooks/scope-check.mjs`), opt-in on its own: it acts only in a repo whose `PLAYBOOK.md` has a section headed `## Text for the user or a session`, which setup doesn't add. Before a SendMessage, a desktop app message to a session (`mcp__ccd_session_mgmt__send_message`), a new session's brief (`mcp__ccd_session__start_session`, its prompt and background), or an Edit, MultiEdit or Write of a file that section names in backticks (only the lines the edit adds), it denies the call when a sentence asks to delete, push or force-change a branch, a tag or history without naming local, origin, a remote, upstream, GitHub, a PR, a fork, or `git` or `gh` before another word (taken as a command). The deny quotes the sentence and asks for the copy or the exact command in that sentence.
+
+- It reads words, not meaning: a negation before the verb ("don't push the branch"), the verb as a noun ("before your push"), and a line that is a `git` or `gh` command pass.
+- After 2 denies in a turn it lets every later call in that turn through, so a sentence it misreads can't hold a session up. Unlike the gate, it counts again from a background task's notification, which starts a new turn. It counts them in the session's transcript, which it reads only when it has found a sentence to deny. With no transcript it can read, it lets the text through.
+- A subagent's calls pass, and so does the reply's own text. `LESSONS_SCOPE_CHECK=off` turns it off; `LESSONS_GATE=off` doesn't.
 
 ## Limits
 

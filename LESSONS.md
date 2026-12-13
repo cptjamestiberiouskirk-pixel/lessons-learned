@@ -100,6 +100,13 @@ A rule that a test or a hook can check is better checked than written again. Whe
 - Evidence: the Node 24 run's own counts, 0 tests, in this session on 2026-12-13
 - Status: open
 
+## 2026-12-13: The gate refused an edit after a record, as the installed gate didn't know main's script
+- What went wrong: in Q249 (branch `claude/q249-wsl-bash-tests-dd5370`) I ran the lookup and the `--checked` record, then made the first Edit with no `Lessons checked:` line in the reply. The installed gate denied it: the record doesn't count when "that repo's dev/lessons.mjs isn't this plugin's". I wrote the line and retried.
+- Why: I read PLAYBOOK "Working with the lessons gate" step 1 as "with a gate newer than 0.4.0 the record is enough". A gate counts the record only when the repo's script hashes to a release it knows. Main's `dev/lessons.mjs` is newer than every installed release (0.4.0 to 0.7.0 in the plugin cache), so no installed gate knows it.
+- Rule going forward: in this repo, while main's script differs from the installed plugin's release, write the `Lessons checked:` line in the reply's text before the first gated call of a turn, as well as the record.
+- Evidence: `plugins/lessons-learned/hooks/lessons-gate.mjs`, search "that repo's dev/lessons.mjs isn't this plugin's". Seen again in the same session: the first Edit after a new turn began, made after a record with no line, was denied the same way.
+- Status: promoted to PLAYBOOK "Working with the lessons gate"
+
 ## 2026-12-12: I edited a test file while my own mutant run read it
 - What went wrong: on PR 53 a full run of `node dev/mutants.mjs` was about two thirds through when I changed `tests/tap.test.mjs` to catch a mutant it had shown alive. The runner reads that file for each mutant, so the mutants after the edit ran a different test file from those before it. I saw it right after the edit, stopped the run by its pid, and did not count its results.
 - Why: I went from reading the run's results to the fix without checking that the run had ended. The runner's header said not to change `dev/tap.mjs` while it runs, but named no other file.
@@ -319,7 +326,7 @@ A rule that a test or a hook can check is better checked than written again. Whe
 - What went wrong: on `claude/q161-readme-ranges-bfaf10`, a task about one stale range in `README.md` turned up four. The two for a kept earlier script still ended at 0.4.0 at tags v0.6.0 and v0.7.0. My rewrite of the standing release step then left out the range on the README's line about the gate, which the docs reviewer found.
 - Why: the standing step in `dev/release-state.md` names the places to edit one by one, and named neither range for a kept script. I wrote my new list from the places I had just read or changed.
 - Rule going forward: before a release commit, and when editing a release step's list of places, search the README and what ships for the shape of a release range (`0.2.0 to`, with and without backticks) and for "moving up from", and read each hit against what it describes. Don't rely on a list of places.
-- Evidence: `dev/release-state.md`, search "RS-A-releasefingerprint"; `README.md`, search "moving up from 0.1.0"
+- Evidence: `dev/release-state.md`, search "RS-A-releasefingerprint"; `README.md`, search "any release from 0.2.0 to 0.7.0"
 - Status: open
 
 ## 2026-12-02: A change to the lookup's output was tested in one test file, and 29 tests in three others broke

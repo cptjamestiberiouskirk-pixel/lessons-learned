@@ -1333,6 +1333,19 @@ test('a gate out of time denies the call, and a call it never reads still passes
   for (const v of ['', 'x', '-1', '600000']) assert.equal(edit(root, turn, {env: {LESSONS_GATE_DEADLINE_MS: v}}).deny, false, JSON.stringify(v));
 });
 
+// RS-A-untimed-root-lookups (PR 26, F1 and R2-1 in dev/release-state.md): the
+// lookups of the repo of each folder or file a call names never looked at the
+// clock, and their number has no bound. Now the gate looks at the clock
+// before each lookup but the first. An edit here makes two, the file's and
+// the session folder's, and reads no command, so before the fix nothing
+// looked at the clock and the edit passed.
+test('the gate looks at the clock between repo lookups', () => {
+  const root = makeRepo({script: 'other'});
+  const said = (t) => t.newMessage().text(LINE);
+  assert.equal(edit(root, said).deny, false, 'in time');
+  assert.equal(edit(root, said, {env: {LESSONS_GATE_DEADLINE_MS: '1'}}).reason, REASON_LATE, 'out of time');
+});
+
 test('a call the gate denied for lack of time never ran', () => {
   const root = makeRepo();
   const denied = (t) => ready(t).newMessage().use('toolu_p', 'Bash', {command: 'git push'}).result('toolu_p', `PreToolUse:Bash hook error: ${REASON_LATE}`, true);
@@ -1349,7 +1362,8 @@ test('the gate\'s deadline is well inside the timeout hooks.json gives it, in bo
     const m = new RegExp(`^const ${name} = (\\d+);`, 'm').exec(src);
     assert.ok(m, `const ${name} = <ms>; in the gate`);
     const hooks = JSON.parse(readFileSync(join(dir, 'hooks/hooks.json'), 'utf8'));
-    const gates = hooks.hooks.PreToolUse.flatMap((x) => x.hooks);
+    // The gate's entries: the scope check (tests/scope-check.test.mjs) has its own timeout.
+    const gates = hooks.hooks.PreToolUse.flatMap((x) => x.hooks).filter((h) => !JSON.stringify(h).includes('scope-check.mjs'));
     assert.ok(gates.length > 0, dir);
     for (const h of gates) assert.ok(h.timeout * 1000 - Number(m[1]) >= 3000, `${dir}: timeout ${h.timeout} s, ${name} ${m[1]} ms`);
   }
@@ -1391,6 +1405,26 @@ test('git spelled with quotes, escapes, a line join or capitals is read', () => 
   assert.equal(edit(root, (t) => ready(t).call('toolu_p', 'Bash', {command: "g'i't push"})).deny, true, 'an earlier call with quotes');
   assert.equal(edit(root, (t) => ready(t).call('toolu_p', 'Bash', {command: 'gi\\\nt push'})).deny, true, 'an earlier line join');
   assert.equal(edit(root, (t) => ready(t).call('toolu_p', 'PowerShell', {command: 'GIT push'})).deny, true, 'an earlier GIT');
+});
+
+// RS-A-pwsh-line-escapes (PR 26, R5-1 in dev/release-state.md): pwsh makes a
+// CR of `r and a LF of `n, and a shell it hands the string to joins git's
+// letters across it. In pwsh 7.7.0, cmd /c "gi`rt --version", and Git Bash with
+// "gi`rt --version" or "gi\`nt --version", each printed git's version. The
+// gate's quick test of a command's text missed these, so the push was never
+// read as the current call, and it passed. An earlier call was read before
+// the fix too, as each Claude Code record holds the key gitBranch, which
+// passes the quick test of a transcript line (PR 26 round 6): that assertion
+// passes on the old gate and only guards it. tests/gate-codex.test.mjs has
+// the earlier command that the fix changes.
+test('git with a pwsh `r or `n between its letters is read', () => {
+  const root = makeRepo();
+  const cmds = ['cmd /c "gi`rt push"', 'bash -c "gi`rt push"', 'bash -c "gi\\`nt push"'];
+  for (const cmd of cmds) {
+    assert.equal(command(root, cmd, () => {}, {tool: 'PowerShell'}).deny, true, `the current call: ${JSON.stringify(cmd)}`);
+    assert.equal(edit(root, (t) => ready(t).call('toolu_p', 'PowerShell', {command: cmd})).deny, true, `an earlier call: ${JSON.stringify(cmd)}`);
+  }
+  assert.equal(command(root, 'cmd /c "gi`rt push"', ready, {tool: 'PowerShell'}).deny, false, 'with the line and a lookup');
 });
 
 // Q83: bash reads a here-doc's tag as a word: quotes and escapes come off, and
@@ -2673,7 +2707,9 @@ test('the hook\'s fingerprint is the shipped script\'s, and hooks.json starts it
   const actual = createHash('sha256').update(TEMPLATE.replace(/\r\n/g, '\n')).digest('hex');
   assert.equal(named[1], actual, 'templates/lessons.mjs changed: update FINGERPRINT in hooks/lessons-gate.mjs');
   const hooks = JSON.parse(readFileSync(join(PLUGIN, 'hooks/hooks.json'), 'utf8'));
-  const entries = hooks.hooks.PreToolUse;
+  // The last entry is the scope check's (tests/scope-check.test.mjs checks it).
+  const entries = hooks.hooks.PreToolUse.slice(0, -1);
+  assert.equal(hooks.hooks.PreToolUse.at(-1).hooks[0].args[0], '${CLAUDE_PLUGIN_ROOT}/hooks/scope-check.mjs');
   assert.deepEqual(entries.map((e) => e.matcher), ['Edit|Write|MultiEdit|NotebookEdit', 'Bash', 'PowerShell']);
   for (const e of entries) {
     assert.equal(e.hooks.length, 1);
@@ -2815,7 +2851,9 @@ test('property: the line on its own line passes after any text, and a quoted one
 // path it measures (Node's start, loading the hook, reading its payload,
 // finding the repo, reading its script), which would otherwise hide the
 // growth: `fixed` is the same call on the smallest input. A quarter that
-// takes less than FLOOR ms past it counts as FLOOR. The best of three runs is
+// takes less than FLOOR ms past it counts as FLOOR (the test of a PowerShell
+// word with many escapes counts it as the fixed cost instead, and says why
+// in its comment). The best of three runs is
 // taken for each. Each test names the slow version it fails on; PLAYBOOK
 // "Writing a timing test" says how that was checked.
 const best = (f) => Math.min(f(), f(), f());
@@ -2912,6 +2950,41 @@ test('time: many here-docs opened on one line are read in linear time', (t2) => 
 // when it had stopped at a ., a [ or a :, so a long member chain, quoted
 // string, $( ) or variable name was read once for each escape after it. Each
 // word here is such a head, then n escapes the word goes on through.
+// Q225 (RS-T-escapes-wsl in dev/release-state.md): at 2,000 and 8,000 escapes
+// the quarter run was only about 9 to 33 ms past the fixed cost on Linux and
+// about 20 to 30 ms under WSL, and under WSL the fixed cost itself moved from
+// 148 to 261 ms between runs. A quarter less than 20 ms past the fixed cost
+// counted as FLOOR (20 ms), so a linear hook whose full run was 160 ms or more
+// past it failed. The changes:
+// - The counts are 4,000 and 16,000. At 2,000 and 8,000 a slow copy that reads
+//   the word again from its start at each escape (scratch q225/gate-slow.mjs)
+//   gave 6.4 to 9.0 on the double-quoted string, $( ) and variable name
+//   shapes, so the test passed it on those shapes. On Linux that copy's full
+//   run at 16,000 took up to 9 s; at 32,000 it would take about four times
+//   as long, close to the 60 s limit on a test's child on a slower machine.
+// - A quarter less than the fixed cost past it counts as the fixed cost, not
+//   FLOOR. A time that small is inside the fixed cost's own spread, so it can't
+//   lift the ratio: the full run must then be 8 times the fixed cost past it.
+//   Each line also prints the ratio with FLOOR alone, so the two can be compared.
+// - Every shape is timed before the test asserts, so a failure shows all seven,
+//   and the full command must be denied for the lookup, which shows the hook
+//   read the whole word and found the commit after it.
+// - It also fails when the full run takes 4 or more times as long as the
+//   quarter. A read that costs a fixed time plus the same time per escape
+//   takes less than 4 times as long for 4 times the escapes, so this needs no
+//   floor and subtracts nothing. Under WSL the slow copy's variable name gave
+//   7.4 by the ratio past the fixed cost (quarter 241 ms, full 1,520 ms, fixed
+//   cost 180 ms) and 6.3 by this one. Each line prints both.
+// - Each size is timed once in each of three rounds, in turn, and keeps its
+//   best. Timed three of one size before the next, a load that rose after the
+//   quarter runs fell on the full runs alone and lifted the full over quarter.
+//   In Q225's review, with 12 busy loops on 4 CPUs each stopped and started at
+//   random, that order failed the real hook in 7 of 10 runs, all by the second
+//   rule (main's test failed 5 of 10 under the same load). In a second set of
+//   10 under that load, timing in turn failed 1 of 10 (full over quarter 4.2)
+//   against 4 of 10 for the old order. The second rule still needs the CPU to
+//   run at about the same speed for the quarter and the full runs, so a load
+//   that harsh can still fail it now and then.
 test('time: a PowerShell word with many escapes after an expression is read in linear time', (t2) => {
   const root = makeRepo();
   const esc = (n, piece) => `\`\n${piece}`.repeat(n);
@@ -2924,12 +2997,31 @@ test('time: a PowerShell word with many escapes after an expression is read in l
     'a $( )': (n) => `$(${'a'.repeat(2 * n)}).${esc(n, 'a.')}`,
     'a variable name': (n) => `$${'a'.repeat(2 * n)}.${esc(n, 'a.')}`,
   };
+  const problems = [];
   for (const [name, word] of Object.entries(words)) {
-    const run = (n) => () => command(root, `echo ${word(n)}\ngit commit -m x`, () => {}, {tool: 'PowerShell'}).ms;
-    const g = growth(run(2_000), run(8_000), run(1));
-    t2.diagnostic(`${name}: ${g.shown}`);
-    assert.ok(g.ratio < 8, `${name}: ${g.shown}`);
+    const cmd = (n) => `echo ${word(n)}\ngit commit -m x`;
+    const run = (n) => () => command(root, cmd(n), () => {}, {tool: 'PowerShell'}).ms;
+    // Best of three each, as `growth` takes them, but the sizes in turn in each
+    // round, so a load that starts or stops partway falls on all three sizes.
+    // The fixed cost is the floor.
+    let base = Infinity;
+    let a = Infinity;
+    let b = Infinity;
+    for (let r = 0; r < 3; r++) {
+      base = Math.min(base, run(1)());
+      a = Math.min(a, run(4_000)());
+      b = Math.min(b, run(16_000)());
+    }
+    const past = Math.max(0, b - base);
+    const ratio = past / Math.max(FLOOR, base, a - base);
+    const grew = b / a;
+    const shown = `${name}: quarter ${Math.round(a)} ms, full ${Math.round(b)} ms, fixed cost ${Math.round(base)} ms, ratio past it ${ratio.toFixed(1)} (with FLOOR alone ${(past / Math.max(FLOOR, a - base)).toFixed(1)}), full over quarter ${grew.toFixed(1)}`;
+    t2.diagnostic(shown);
+    if (!(ratio < 8) || !(grew < 4)) problems.push(shown);
+    const reason = command(root, cmd(16_000), () => {}, {tool: 'PowerShell'}).reason;
+    if (reason !== REASON_LOOKUP) problems.push(`${name}: the full command was not denied for the lookup: ${reason}`);
   }
+  assert.deepEqual(problems, []);
 });
 
 // Fails on Q83 review round 1's reviewed gate (scratch q83/review1-state),
