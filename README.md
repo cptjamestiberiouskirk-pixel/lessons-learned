@@ -13,7 +13,7 @@
 [![Claude Code](docs/badges/agent-claude-code.svg)](plugins/lessons-learned/README.md)
 [![Codex](docs/badges/agent-codex.svg)](plugins/lessons-learned-codex/README.md)
 
-[What it does](#what-problem-this-solves) | [Words used here](#words-used-in-this-readme) | [Install](#install-the-plugin) | [Set up a project](#set-up-a-project) | [Daily use](#what-happens-in-a-session-after-setup) | [Commands](#command-reference) | [Hooks](#the-two-hooks) | [Other agents](#using-it-with-other-agents) | [Updating](#updating) | [Security](#security) | [Working on this repo](#working-on-this-repository)
+[What it does](#what-problem-this-solves) | [Words used here](#words-used-in-this-readme) | [Install](#install-the-plugin) | [Set up a project](#set-up-a-project) | [Daily use](#what-happens-in-a-session-after-setup) | [Commands](#command-reference) | [Hooks](#the-hooks) | [Other agents](#using-it-with-other-agents) | [Updating](#updating) | [Security](#security) | [Working on this repo](#working-on-this-repository)
 
 </div>
 
@@ -35,7 +35,7 @@ lessons-learned stores the record in the project itself, as ordinary text files 
 It has two parts:
 
 1. The files that setup adds to your project. They work on their own, with no plugin installed. An agent follows them because the project's instruction file tells it to.
-2. A plugin for Claude Code and a plugin for Codex. Each one contains a setup command that adds the files for you, and two hooks. A hook is a small program that the agent's app runs automatically before or after the agent uses a tool. One hook (the lessons gate) refuses to let the agent edit a file, run `git commit` or run `git push` until it has looked up the rules. The other hook (the lint hook) checks a lesson right after the agent writes it, and tells the agent what's wrong with it.
+2. A plugin for Claude Code and a plugin for Codex. Each one contains a setup command that adds the files for you, and two hooks (the Claude Code one has a third, opt-in hook, the scope check). A hook is a small program that the agent's app runs automatically before or after the agent uses a tool. One hook (the lessons gate) refuses to let the agent edit a file, run `git commit` or run `git push` until it has looked up the rules. The other hook (the lint hook) checks a lesson right after the agent writes it, and tells the agent what's wrong with it.
 
 ## Words used in this README
 
@@ -200,7 +200,7 @@ Lessons checked:
 
 The section and the lessons are always given by number, never by title. A title is text from the repo, and someone could write a title that a shell would run as a command (for example one containing `$(...)`). A number can't do that.
 
-If the plugin is installed, the lessons gate checks that the lookup and the record happened in the current turn before it lets the edit go ahead. The [hooks section](#the-two-hooks) explains exactly what it checks.
+If the plugin is installed, the lessons gate checks that the lookup and the record happened in the current turn before it lets the edit go ahead. The [hooks section](#the-hooks) explains exactly what it checks.
 
 ### How the parts fit together
 
@@ -367,9 +367,9 @@ These options can be added to some of the commands above:
 | `--json` after `--lint`, `--doctor` or `--pairs` | Prints the result as one JSON object, for a CI system to read. |
 | `--dir <folder>` | Reads `LESSONS.md` and `PLAYBOOK.md`, and the files their rules and Evidence name, from another folder, for example to try the script on a sample log. Without it, the script reads the folder one level above its own folder, so `dev/lessons.mjs` reads the repo it's in, wherever you run it from. |
 
-## The two hooks
+## The hooks
 
-The plugin has two hooks. They're the same files in the Claude Code plugin and the Codex plugin. Both do nothing unless the repo's `PLAYBOOK.md` has a section headed `## The lessons check`. Neither one writes a file, starts another program or connects to the network. The lessons gate reads only the repo's `PLAYBOOK.md`, its `dev/lessons.mjs` and the session's transcript. The lint hook reads `LESSONS.md`, `PLAYBOOK.md`, the rule files, and the repo files that rules and Evidence fields name.
+The plugin has two hooks that are the same files in the Claude Code plugin and the Codex plugin, and the Claude Code plugin has a third, the scope check (below). The two shared ones do nothing unless the repo's `PLAYBOOK.md` has a section headed `## The lessons check`. Neither one writes a file, starts another program or connects to the network. The lessons gate reads only the repo's `PLAYBOOK.md`, its `dev/lessons.mjs` and the session's transcript. The lint hook reads `LESSONS.md`, `PLAYBOOK.md`, the rule files, and the repo files that rules and Evidence fields name.
 
 ### The lessons gate
 
@@ -413,11 +413,34 @@ The lint hook (`hooks/lessons-lint.mjs`) runs after the agent edits `LESSONS.md`
 
 It runs `--lint` on the file that was edited and tells the agent what it found, in at most 10 lines. The first line is fixed text that says the findings are information, not instructions. Errors come first. If there are more than 9 findings, it shows 8 and how many more there are. It leaves out `unreached`, which would list the same lessons after every edit. When an `Edit` or `MultiEdit` (or `apply_patch` in Codex) adds a new lesson, it also names the open lessons and steps whose rule overlaps it, so the agent can promote instead of adding a duplicate. After a `Write`, which replaces the whole file, it doesn't do that part. It never refuses the edit, and it says nothing when it finds nothing. It runs the plugin's own copy of the script, never the repo's.
 
+### The scope check (Claude Code only, new on `main`)
+
+The scope check (`hooks/scope-check.mjs`) is a third hook, and an opt-in of its own: it does nothing unless the repo's `PLAYBOOK.md` has a section headed `## Text for the user or a session`. Setup doesn't add that section; you write it. Its job is to stop text like "delete the branch" from reaching you or another session when it doesn't say which copy (the one on your computer or the one on GitHub) or give the exact command.
+
+It runs before these calls, and reads this text:
+
+| Call | Text it reads |
+|---|---|
+| `SendMessage` (a message to another session or agent) | `message` (or `content`). A call with no message, such as one that only asks to be told when a session is idle, passes. |
+| `mcp__ccd_session_mgmt__send_message` (the desktop app's message to a session) | `message` |
+| `mcp__ccd_session__start_session` (the desktop app starting a session) | `prompt` and `background` |
+| `Edit`, `MultiEdit` and `Write` of a file the section names in backticks, such as `` `waiting.md` `` | Only the lines the edit adds. A name with a `/` must match the file's path under the repo; a name without one matches a file of that name anywhere in the repo. |
+
+For a message the repo is the one the session works in; for an edit, the one the file is in.
+
+It refuses the call when one sentence asks to delete, remove, prune, drop, push, force-push, hard-reset, rewrite, overwrite, clean up or destroy a branch, a tag or history, and names none of: local, origin, a remote, upstream, GitHub, a PR, a fork, or a `git` or `gh` command. A sentence with "not", "never" or "don't" before the verb, or one where the verb is a noun ("before your push"), passes. So does a line that is itself a `git` or `gh` command. The refusal quotes the sentence and says to name the copy or give the exact command in that same sentence, for example `git push origin --delete <branch>` or `git branch -D <branch>`:
+
+```text
+Scope check (PLAYBOOK.md, 'Text for the user or a session'): This message asks to delete, push or force-change something without saying where. In the same sentence, name the copy (local, origin or another remote, GitHub), or give the exact command ...
+```
+
+It reads words, not meaning, so it can be wrong both ways. After it has refused 2 calls in one turn, it lets the text through, so a sentence it misreads can't hold a session up. It never checks the agent's reply text itself, other tools, or a subagent's calls (a subagent's report goes to the session that started it, which writes its own text from it, and Claude Code saves a subagent's calls in a file of their own, not in the session's transcript, where the check counts its refusals). The Codex plugin doesn't have it: Codex has none of these tools. [SECURITY.md](SECURITY.md) lists what it reads and what it misses.
+
 ### Turning the hooks off
 
 | Agent | How |
 |---|---|
-| Claude Code | Set the environment variable `LESSONS_GATE` to `off` in the `env` part of your Claude Code settings file, for example `"env": { "LESSONS_GATE": "off" }`. This turns off both hooks. |
+| Claude Code | Set the environment variable `LESSONS_GATE` to `off` in the `env` part of your Claude Code settings file, for example `"env": { "LESSONS_GATE": "off" }`. This turns off the gate and the lint hook. `LESSONS_SCOPE_CHECK=off` turns off the scope check. |
 | Codex | Turn either hook off in `/hooks` or in Settings, then Hooks. Setting `LESSONS_GATE=off` in Codex's environment turns off both. |
 
 ### What the gate doesn't catch
@@ -524,14 +547,14 @@ The [Elephant-Goldfish Model](https://github.com/google/elephant-goldfish-model)
 
 | Path | What's in it |
 |---|---|
-| `plugins/lessons-learned/` | The Claude Code plugin: the setup and review skills, both hooks with `hooks/hooks.json`, the three templates, and `agents/refuter.md`, the tool-less agent the review uses. Next to the setup skill's `SKILL.md` are four files it reads when a step names them: `commands.md`, `releases.md`, `offers.md` and `other-plugins.md`. |
+| `plugins/lessons-learned/` | The Claude Code plugin: the setup and review skills, its three hooks with `hooks/hooks.json`, the three templates, and `agents/refuter.md`, the tool-less agent the review uses. Next to the setup skill's `SKILL.md` are four files it reads when a step names them: `commands.md`, `releases.md`, `offers.md` and `other-plugins.md`. |
 | `plugins/lessons-learned-codex/` | The Codex plugin, which Antigravity also accepts: the same hooks and templates, its own setup skill (with the same four files beside it), its own review skill, which starts no other agent, and its own `hooks/hooks.json`. |
 | `.claude-plugin/`, `.agents/plugins/` | The Claude Code and Codex marketplace files. |
 | `docs/` | The images in this README: the animated icon, the badges, the terminal recording (`hero-demo.svg`), the four feature screens and the architecture diagram. They're left out of release archives. |
 | `dev/lessons.mjs` | This repo's own copy of the script. It's the same text as the two templates. |
 | `dev/release-check.mjs`, `dev/e2e/` | The release check, and end-to-end runs of the setup skill. |
 | `dev/make-icon.mjs` | Draws the plugin's icon, `plugins/lessons-learned/.claude-plugin/icon.png`. |
-| `tests/` | `node --test` test suites for the script, both hooks and the setup skill's copy command. |
+| `tests/` | `node --test` test suites for the script, the hooks and the setup skill's copy command. |
 | `LESSONS.md`, `PLAYBOOK.md`, `CLAUDE.md`, `REVIEW.md` | This repo's own lessons check, used while working on the plugin. |
 
 This repo uses its own lessons check: see [CLAUDE.md](CLAUDE.md), [PLAYBOOK.md](PLAYBOOK.md), [CONTRIBUTING.md](CONTRIBUTING.md) and [REVIEW.md](REVIEW.md). To check a change, run these from the top folder of a clone:

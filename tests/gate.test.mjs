@@ -1333,6 +1333,19 @@ test('a gate out of time denies the call, and a call it never reads still passes
   for (const v of ['', 'x', '-1', '600000']) assert.equal(edit(root, turn, {env: {LESSONS_GATE_DEADLINE_MS: v}}).deny, false, JSON.stringify(v));
 });
 
+// RS-A-untimed-root-lookups (PR 26, F1 and R2-1 in dev/release-state.md): the
+// lookups of the repo of each folder or file a call names never looked at the
+// clock, and their number has no bound. Now the gate looks at the clock
+// before each lookup but the first. An edit here makes two, the file's and
+// the session folder's, and reads no command, so before the fix nothing
+// looked at the clock and the edit passed.
+test('the gate looks at the clock between repo lookups', () => {
+  const root = makeRepo({script: 'other'});
+  const said = (t) => t.newMessage().text(LINE);
+  assert.equal(edit(root, said).deny, false, 'in time');
+  assert.equal(edit(root, said, {env: {LESSONS_GATE_DEADLINE_MS: '1'}}).reason, REASON_LATE, 'out of time');
+});
+
 test('a call the gate denied for lack of time never ran', () => {
   const root = makeRepo();
   const denied = (t) => ready(t).newMessage().use('toolu_p', 'Bash', {command: 'git push'}).result('toolu_p', `PreToolUse:Bash hook error: ${REASON_LATE}`, true);
@@ -1349,7 +1362,8 @@ test('the gate\'s deadline is well inside the timeout hooks.json gives it, in bo
     const m = new RegExp(`^const ${name} = (\\d+);`, 'm').exec(src);
     assert.ok(m, `const ${name} = <ms>; in the gate`);
     const hooks = JSON.parse(readFileSync(join(dir, 'hooks/hooks.json'), 'utf8'));
-    const gates = hooks.hooks.PreToolUse.flatMap((x) => x.hooks);
+    // The gate's entries: the scope check (tests/scope-check.test.mjs) has its own timeout.
+    const gates = hooks.hooks.PreToolUse.flatMap((x) => x.hooks).filter((h) => !JSON.stringify(h).includes('scope-check.mjs'));
     assert.ok(gates.length > 0, dir);
     for (const h of gates) assert.ok(h.timeout * 1000 - Number(m[1]) >= 3000, `${dir}: timeout ${h.timeout} s, ${name} ${m[1]} ms`);
   }
@@ -1391,6 +1405,26 @@ test('git spelled with quotes, escapes, a line join or capitals is read', () => 
   assert.equal(edit(root, (t) => ready(t).call('toolu_p', 'Bash', {command: "g'i't push"})).deny, true, 'an earlier call with quotes');
   assert.equal(edit(root, (t) => ready(t).call('toolu_p', 'Bash', {command: 'gi\\\nt push'})).deny, true, 'an earlier line join');
   assert.equal(edit(root, (t) => ready(t).call('toolu_p', 'PowerShell', {command: 'GIT push'})).deny, true, 'an earlier GIT');
+});
+
+// RS-A-pwsh-line-escapes (PR 26, R5-1 in dev/release-state.md): pwsh makes a
+// CR of `r and a LF of `n, and a shell it hands the string to joins git's
+// letters across it. In pwsh 7.7.0, cmd /c "gi`rt --version", and Git Bash with
+// "gi`rt --version" or "gi\`nt --version", each printed git's version. The
+// gate's quick test of a command's text missed these, so the push was never
+// read as the current call, and it passed. An earlier call was read before
+// the fix too, as each Claude Code record holds the key gitBranch, which
+// passes the quick test of a transcript line (PR 26 round 6): that assertion
+// passes on the old gate and only guards it. tests/gate-codex.test.mjs has
+// the earlier command that the fix changes.
+test('git with a pwsh `r or `n between its letters is read', () => {
+  const root = makeRepo();
+  const cmds = ['cmd /c "gi`rt push"', 'bash -c "gi`rt push"', 'bash -c "gi\\`nt push"'];
+  for (const cmd of cmds) {
+    assert.equal(command(root, cmd, () => {}, {tool: 'PowerShell'}).deny, true, `the current call: ${JSON.stringify(cmd)}`);
+    assert.equal(edit(root, (t) => ready(t).call('toolu_p', 'PowerShell', {command: cmd})).deny, true, `an earlier call: ${JSON.stringify(cmd)}`);
+  }
+  assert.equal(command(root, 'cmd /c "gi`rt push"', ready, {tool: 'PowerShell'}).deny, false, 'with the line and a lookup');
 });
 
 // Q83: bash reads a here-doc's tag as a word: quotes and escapes come off, and
@@ -2673,7 +2707,9 @@ test('the hook\'s fingerprint is the shipped script\'s, and hooks.json starts it
   const actual = createHash('sha256').update(TEMPLATE.replace(/\r\n/g, '\n')).digest('hex');
   assert.equal(named[1], actual, 'templates/lessons.mjs changed: update FINGERPRINT in hooks/lessons-gate.mjs');
   const hooks = JSON.parse(readFileSync(join(PLUGIN, 'hooks/hooks.json'), 'utf8'));
-  const entries = hooks.hooks.PreToolUse;
+  // The last entry is the scope check's (tests/scope-check.test.mjs checks it).
+  const entries = hooks.hooks.PreToolUse.slice(0, -1);
+  assert.equal(hooks.hooks.PreToolUse.at(-1).hooks[0].args[0], '${CLAUDE_PLUGIN_ROOT}/hooks/scope-check.mjs');
   assert.deepEqual(entries.map((e) => e.matcher), ['Edit|Write|MultiEdit|NotebookEdit', 'Bash', 'PowerShell']);
   for (const e of entries) {
     assert.equal(e.hooks.length, 1);
