@@ -2915,10 +2915,11 @@ test('time: many here-docs opened on one line are read in linear time', (t2) => 
 // string, $( ) or variable name was read once for each escape after it. Each
 // word here is such a head, then n escapes the word goes on through.
 // Q225 (RS-T-escapes-wsl in dev/release-state.md): at 2,000 and 8,000 escapes
-// the quarter run was only about 10 to 60 ms past the fixed cost, and under
-// WSL the fixed cost itself moved from 148 to 261 ms between runs. A quarter
-// that landed at or below the fixed cost counted as FLOOR (20 ms), so a linear
-// hook whose full run was 160 ms or more past it failed. The changes:
+// the quarter run was only about 9 to 33 ms past the fixed cost on Linux and
+// about 20 to 30 ms under WSL, and under WSL the fixed cost itself moved from
+// 148 to 261 ms between runs. A quarter less than 20 ms past the fixed cost
+// counted as FLOOR (20 ms), so a linear hook whose full run was 160 ms or more
+// past it failed. The changes:
 // - The counts are 4,000 and 16,000. At 2,000 and 8,000 a slow copy that reads
 //   the word again from its start at each escape (scratch q225/gate-slow.mjs)
 //   gave 6.4 to 9.0 on the double-quoted string, $( ) and variable name
@@ -2938,6 +2939,16 @@ test('time: many here-docs opened on one line are read in linear time', (t2) => 
 //   floor and subtracts nothing. Under WSL the slow copy's variable name gave
 //   7.4 by the ratio past the fixed cost (quarter 241 ms, full 1,520 ms, fixed
 //   cost 180 ms) and 6.3 by this one. Each line prints both.
+// - Each size is timed once in each of three rounds, in turn, and keeps its
+//   best. Timed three of one size before the next, a load that rose after the
+//   quarter runs fell on the full runs alone and lifted the full over quarter.
+//   In Q225's review, with 12 busy loops on 4 CPUs each stopped and started at
+//   random, that order failed the real hook in 7 of 10 runs, all by the second
+//   rule (main's test failed 5 of 10 under the same load). In a second set of
+//   10 under that load, timing in turn failed 1 of 10 (full over quarter 4.2)
+//   against 4 of 10 for the old order. The second rule still needs the CPU to
+//   run at about the same speed for the quarter and the full runs, so a load
+//   that harsh can still fail it now and then.
 test('time: a PowerShell word with many escapes after an expression is read in linear time', (t2) => {
   const root = makeRepo();
   const esc = (n, piece) => `\`\n${piece}`.repeat(n);
@@ -2954,10 +2965,17 @@ test('time: a PowerShell word with many escapes after an expression is read in l
   for (const [name, word] of Object.entries(words)) {
     const cmd = (n) => `echo ${word(n)}\ngit commit -m x`;
     const run = (n) => () => command(root, cmd(n), () => {}, {tool: 'PowerShell'}).ms;
-    // As `growth` times them, in its order, with the fixed cost as the floor.
-    const base = best(run(1));
-    const a = best(run(4_000));
-    const b = best(run(16_000));
+    // Best of three each, as `growth` takes them, but the sizes in turn in each
+    // round, so a load that starts or stops partway falls on all three sizes.
+    // The fixed cost is the floor.
+    let base = Infinity;
+    let a = Infinity;
+    let b = Infinity;
+    for (let r = 0; r < 3; r++) {
+      base = Math.min(base, run(1)());
+      a = Math.min(a, run(4_000)());
+      b = Math.min(b, run(16_000)());
+    }
     const past = Math.max(0, b - base);
     const ratio = past / Math.max(FLOOR, base, a - base);
     const grew = b / a;
