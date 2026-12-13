@@ -72,7 +72,23 @@ const has = (shell) => {
   const r = CHECKS[shell].run(shell === 'pwsh' ? "'ready'" : 'echo ready', tmpdir(), cleanEnv());
   return !r.error && r.status === 0 && /ready/.test(r.stdout);
 };
-const SHELLS = Object.keys(CHECKS).filter(has);
+// A command whose output shows that the shell got its text as written: a
+// variable set in it, and a $ in single quotes. On Windows, `bash` on PATH can
+// be WSL's launcher (WindowsApps\bash.exe, a link to wsl.exe), which fills in
+// each $name of a -c text before /bin/bash reads it, in single quotes too, so
+// the check reaches bash broken. Such a shell is left out: WSL's own Linux run
+// of these tests covers its bash.
+const INTACT = {
+  pwsh: {cmd: `$r = 'kept'; "<$r>"; '<$HOME>'`, out: ['<kept>', '<$HOME>']},
+  sh: {cmd: `r=kept; echo "<$r>"; echo '<$HOME>'`, out: ['<kept>', '<$HOME>']},
+};
+const intact = (shell) => {
+  const p = INTACT[shell] || INTACT.sh;
+  const r = CHECKS[shell].run(p.cmd, tmpdir(), cleanEnv());
+  const lines = (r.stdout || '').split(/\r?\n/).filter(Boolean);
+  return {ok: !r.error && r.status === 0 && JSON.stringify(lines) === JSON.stringify(p.out), lines, r};
+};
+const SHELLS = Object.keys(CHECKS).filter((s) => has(s) && intact(s).ok);
 // Changes PATH inside the shell, so each shell spells the folder its own way.
 const withPath = {
   pwsh: {first: '$env:PATH = "$PWD" + [IO.Path]::PathSeparator + $env:PATH; ', sub: '$env:PATH = $env:PATH + [IO.Path]::PathSeparator + (Join-Path $PWD sub); ', dot: '$env:PATH = "." + [IO.Path]::PathSeparator + $env:PATH; ', none: '$env:PATH = (Join-Path $PWD sub); Set-Location sub; '},
@@ -100,6 +116,20 @@ test('the four files give the same two check commands, and each review skill giv
     assert.ok(check > 0 && first > check, `${name}: a node command comes before "Before any command"`);
     assert.match(skill, /Never run `node` by its bare name\. The commands this skill gives run no other program: no `git`, no `npm`, and no script, test or build of the repo, its `dev\/lessons\.mjs` included\./, name);
     assert.doesNotMatch(skill, /This skill runs no other program/, name);
+  }
+});
+
+// The check runs below give each shell its text through -c. A shell that
+// changes that text before it reads it would fail them for a reason of its
+// own, so it is not one they run.
+test('each shell the check runs use gets its command as written, and a shell that changes it is not used', (t) => {
+  for (const shell of Object.keys(CHECKS).filter(has)) {
+    if (!SHELLS.includes(shell)) {
+      t.diagnostic(`${shell}: left out, as its command arrived changed: ${JSON.stringify(intact(shell).lines)}`);
+      continue;
+    }
+    const {ok, lines, r} = intact(shell);
+    assert.ok(ok, `${shell}: ${JSON.stringify(lines)}, exit ${r.status}, stderr ${JSON.stringify((r.stderr || '').trim())}`);
   }
 });
 
@@ -354,7 +384,7 @@ test('git names the folder core.worktree gives as the top, so commands.md has se
 // drops the functions named like the built-ins it uses.
 test('a shell function from the environment, named like a built-in, hides no line of the sh check', (t) => {
   const shells = SHELLS.filter((s) => s !== 'pwsh');
-  if (!shells.length) return t.skip('no sh is here');
+  if (!shells.length) return t.skip('no sh that gets its command as written is here');
   const cmd = commandAfter(text('setup commands.md (Claude Code)'), 'In sh or bash:');
   assert.ok(cmd, 'commands.md gives the check');
   const fns = {
@@ -477,7 +507,7 @@ test('the PowerShell check stops on a PATH folder it cannot read as a plain full
 // real path, with `cd -P` and `pwd -P`, and compares the folders on that.
 test('the sh check sees a planted node through a link to a folder under the working folder', (t) => {
   const shells = SHELLS.filter((s) => s !== 'pwsh');
-  if (!shells.length) return t.skip('no sh is here');
+  if (!shells.length) return t.skip('no sh that gets its command as written is here');
   const base = folder(false);
   mkdirSync(join(base, 'repo', 'sub'), {recursive: true});
   mkdirSync(join(base, 'out'));
