@@ -20,6 +20,30 @@ A good entry: its rule says what to do next time, and someone who wasn't in the 
 
 A rule that a test or a hook can check is better checked than written again. When you add or promote a lesson, write that test or hook where one is possible, and name it in Enforced by, so a lookup shows it. A lesson is closed only with a test or hook there that checks its whole rule: `--check` reports a closed lesson whose Enforced by says hand. `node dev/lessons.mjs --review` proposes lessons to promote together and to close, and changes nothing.
 
+## 2026-12-13: The WSL run passed --test-timeout to a node too old to have it
+- What went wrong: Codex's review of PR 53 on 5aa25d3 found that the WSL script always passed `--test-timeout`. Node has that option only from 20.11.0 and 21.2.0, and an older node stops at it with "bad option" before it runs a test. The owner's WSL runs Node 18.19.1, and the PLAYBOOK said the WSL run needs only 18.18. So the release check's WSL run would have failed on the owner's own machine. In round 7 I had checked that `--import` works on Node 18, but not `--test-timeout`, which commit 4a5d118 added to the same line.
+- Why: I checked one option of the line against the oldest node it runs on and took the rest from Node 22 and 24, the versions CI and this session have. No Node 18 could be run here.
+- Rule going forward: before code relies on a Node option or behavior, check it on every Node version the code says it runs on, CI's and the oldest one the docs name (Node 18.18 in WSL), each option of a command line on its own. Where a version can't be run, read that version's source at its tag, say in the report that it was read and not run, and ask the owner for a run on their machine. This is the second time the rule of "Node 24 doesn't stop a whole test file at --test-timeout" was seen.
+- Enforced by: test: tests/tap.test.mjs, the WSL script runs without --test-timeout on a node that has none, and says so
+- Evidence: `dev/tap.mjs`, search "Codex's review of PR 53 found this on Node 18.20.8"
+- Status: promoted to PLAYBOOK "Testing on more than one system"
+
+## 2026-12-13: Test children in a group of their own outlived their killed test file
+- What went wrong: commit 4a5d118 started each child of `tests/child.mjs` in a process group of its own, so `killGroup` could stop what the child left. Codex's review of PR 53 on 5aa25d3 found that this put the child out of reach of a kill sent to the test's group: a test file stopped at its limit left its children running. My fix wrapped each child in a shell watcher, and a fresh review of the fix found that a caller asking for `detached: false` would have had the watcher kill the caller's own group, the test runner with it.
+- Why: I added the group for one cleanup and didn't ask what else had reached the child through its parent's group. The watcher's first version didn't ask which group its own kill would reach.
+- Rule going forward: when a process gets a group of its own, name what stopped it before (a kill of its parent's group, its parent's exit) and give it something that still does, with a test that kills the parent alone and with its group. A kill sent to a whole group is checked against every way the code can start that group, including an option a caller may pass.
+- Enforced by: test: tests/child.test.mjs, a child is stopped once its test process is killed, alone or with its group
+- Evidence: `tests/child.mjs`, search "review of PR 53 (5aa25d3) found that a child then outlived a test file that"
+- Status: open
+
+## 2026-12-13: A full test run in the background ran in the wrong folder and found no tests
+- What went wrong: fixing Codex's findings on PR 53, I started two full runs at once with `cd <repo> && (run 22) & (run 24) &`. The first `&` put the `cd` in the background with the first run, so the Node 24 run started in the shell's own folder and found 0 tests. I saw it only when I read its counts.
+- Why: I joined two background runs on one line and took the `cd` to cover both.
+- Rule going forward: each background run gets its own `cd` inside its own parentheses, or an absolute path. Before a run's result is read, check that its test count is the one a full run has.
+- Enforced by: hand
+- Evidence: the Node 24 run's own counts, 0 tests, in this session on 2026-12-13
+- Status: open
+
 ## 2026-12-12: I edited a test file while my own mutant run read it
 - What went wrong: on PR 53 a full run of `node dev/mutants.mjs` was about two thirds through when I changed `tests/tap.test.mjs` to catch a mutant it had shown alive. The runner reads that file for each mutant, so the mutants after the edit ran a different test file from those before it. I saw it right after the edit, stopped the run by its pid, and did not count its results.
 - Why: I went from reading the run's results to the fix without checking that the run had ended. The runner's header said not to change `dev/tap.mjs` while it runs, but named no other file.
@@ -42,7 +66,7 @@ A rule that a test or a hook can check is better checked than written again. Whe
 - Rule going forward: before a push, run the tests on every Node version CI uses. A limit or a behavior of Node that the release check relies on is checked on each of those versions with a real run, not taken from one version.
 - Enforced by: hand: the test "fileLimit stops each test file that runs past its limit, and only such a file" checks the release check's own limit, not that the tests ran on each version
 - Evidence: `dev/tap.mjs`, search "improve --test-timeout to be per test"
-- Status: open
+- Status: promoted to PLAYBOOK "Testing on more than one system"
 
 ## 2026-12-12: CI's ESLint found 5 errors the release check had skipped
 - What went wrong: on PR 53 I pushed 4a5d118 and 87ffb39 with ESLint never run on them. The release check said SKIPPED, as ESLint isn't installed without `npm ci`, and I reported that skip as known. CI's ESLint job then failed with 5 errors: three unused names, an unused argument, and a control character in a regular expression in `dev/crash-corpus.mjs`.
