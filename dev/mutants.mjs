@@ -16,14 +16,16 @@
 // the tests fail on it and not on tap.mjs itself. It prints one line for each
 // mutant with each test that failed on it, then each one the tests passed on,
 // and exits 1 when any was not caught or a change is not in tap.mjs once.
-// Stopped with Ctrl-C or SIGTERM, it stops the test runs it started and
-// removes their folders. It changes no file in the
+// Each run gets a temp folder inside its own (TMPDIR, TMP and TEMP), so what
+// its tests make there goes with it. Stopped with Ctrl-C or SIGTERM, it stops
+// the test runs it started, removes their folders, prints each folder it could
+// not remove and exits 130. It changes no file in the
 // repo. Don't change tap.mjs, tests/tap.test.mjs
 // or tests/crash-corpus.test.mjs while it runs: each mutant is made from
 // tap.mjs as it is when that mutant starts, and each run reads the test files
 // then (PLAYBOOK "Editing files" step 6).
 import {spawn} from 'node:child_process';
-import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -176,34 +178,69 @@ export function misplaced(source = readFileSync(TAP, 'utf8')) {
   });
 }
 
-// The test runs going now, each {pid, dir}, so that a runner stopped with
-// Ctrl-C or SIGTERM stops them and every process they started (each run is
-// in a process group of its own, on Linux and macOS) and removes their
-// folders, instead of leaving them running.
-const running = new Set();
+// Removes a run's folder: null when it is gone, else a line that says why
+// not. A test may start a child in a process group of its own, which the
+// test watcher stops up to about 200 ms after its run is stopped, and which
+// can still make files in the folder until then. So a removal that finds the
+// folder not empty, or busy, starts again, up to 20 times, 100 ms apart:
+// rmSync's own maxRetries tries again only to remove the emptied folder, not
+// what was made in it meanwhile, so on Node 22 it still fails there. A test
+// gives remove in place of rmSync.
+export function removeRun(dir, remove = rmSync) {
+  for (let tries = 1; ; tries++) {
+    try {
+      remove(dir, {recursive: true, force: true});
+      return null;
+    } catch (e) {
+      if (tries === 20 || !['ENOTEMPTY', 'EEXIST', 'EBUSY', 'EPERM'].includes(e.code)) return `${dir} was not removed: ${e.code ?? e.message}`;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    }
+  }
+}
+
+// Stops each run, {pid, dir}, and every process in its group (each run is in
+// a process group of its own, on Linux and macOS), all of them before any
+// folder is removed, then removes their folders. Returns a line for each
+// folder that could not be removed. A test gives kill and remove in place of
+// process.kill and rmSync.
+export function stopRuns(runs, kill = process.kill, remove = rmSync) {
+  for (const {pid} of runs) {
+    try {
+      kill(process.platform === 'win32' ? pid : -pid, 'SIGKILL');
+    } catch {
+      // It has ended.
+    }
+  }
+  return [...runs].map(({dir}) => removeRun(dir, remove)).filter(Boolean);
+}
+
+// The test runs going now, so that a runner stopped with Ctrl-C or SIGTERM
+// stops them and removes their folders, instead of leaving them running. It
+// prints each folder it could not remove, and exits 130 either way. Exported
+// so that a test can give it a run to stop.
+export const running = new Set();
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
-    for (const {pid, dir} of running) {
-      try {
-        process.kill(process.platform === 'win32' ? pid : -pid, 'SIGKILL');
-      } catch {
-        // It has ended.
-      }
-      rmSync(dir, {recursive: true, force: true});
-    }
+    for (const problem of stopRuns(running)) console.log(problem);
     process.exit(130);
   });
 }
 
 // Runs the two test files against one mutant: resolves {name, caught, how,
-// failed}, failed being the name of each test that did not pass.
-function runOne([name, , from, to]) {
+// failed}, failed being the name of each test that did not pass. Once the run
+// ends it removes the run's folder, and prints a line if it could not. A test
+// gives files to run in place of the two, and remove in place of rmSync.
+export function runOne([name, , from, to], files = ['tests/tap.test.mjs', 'tests/crash-corpus.test.mjs'], remove = rmSync) {
   const dir = mkdtempSync(join(tmpdir(), 'tap-mutant-'));
   const file = join(dir, 'tap.mjs');
   writeFileSync(file, readFileSync(TAP, 'utf8').replace(from, () => to));
-  const env = {...process.env, TAP_SCRIPT: file};
+  // The run's own temp folder, inside its folder: what its tests make there
+  // and don't remove, as a stopped test file can't, goes with the folder.
+  const temp = join(dir, 'tmp');
+  mkdirSync(temp);
+  const env = {...process.env, TAP_SCRIPT: file, TMPDIR: temp, TMP: temp, TEMP: temp};
   delete env.NODE_TEST_CONTEXT;
-  const child = spawn(process.execPath, ['--test', '--test-reporter=tap', '--test-timeout=120000', 'tests/tap.test.mjs', 'tests/crash-corpus.test.mjs'], {cwd: REPO, env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32'});
+  const child = spawn(process.execPath, ['--test', '--test-reporter=tap', '--test-timeout=120000', ...files], {cwd: REPO, env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32'});
   const run = {pid: child.pid, dir};
   running.add(run);
   let out = '';
@@ -212,7 +249,8 @@ function runOne([name, , from, to]) {
   return new Promise((done) => {
     child.on('close', (status, signal) => {
       running.delete(run);
-      rmSync(dir, {recursive: true, force: true});
+      const problem = removeRun(dir, remove);
+      if (problem) console.log(problem);
       const count = (k) => out.match(new RegExp(`^# ${k} (\\d+)$`, 'm'))?.[1] ?? '?';
       const how = `exit ${status ?? signal}, ${count('pass')} pass, ${count('fail')} fail, ${count('cancelled')} cancelled`;
       const failed = [...out.matchAll(/^not ok \d+ - (.*)$/gm)].map((m) => m[1]);
