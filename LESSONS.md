@@ -20,6 +20,22 @@ A good entry: its rule says what to do next time, and someone who wasn't in the 
 
 A rule that a test or a hook can check is better checked than written again. When you add or promote a lesson, write that test or hook where one is possible, and name it in Enforced by, so a lookup shows it. A lesson is closed only with a test or hook there that checks its whole rule: `--check` reports a closed lesson whose Enforced by says hand. `node dev/lessons.mjs --review` proposes lessons to promote together and to close, and changes nothing.
 
+## 2026-12-13: The watcher's test expected dash's exit 127, and macOS's sh gave 126
+- What went wrong: CI on 25e3bba, pushed for PR 53, failed one test on both macOS jobs. `tests/child.test.mjs` expected exit 127 for a missing command run under the new watcher in `tests/child.mjs`, and macOS's sh gave 126. I wrote the test and the code's comment from dash and bash 5, the only shells here.
+- Why: I took the exit code from dash and from the POSIX rule, and didn't read the new test for what each system CI runs does differently. The open lesson on CI's Windows jobs named paths, file names, signals and line ends, not what a system program like `sh` returns.
+- Rule going forward: before a push, read each new or changed test for what differs on each system CI runs, what a system program such as `sh` or `ps` prints and exits with included. Where the code needs one result on every system, it makes that result itself instead of taking the program's. A session without one of those systems says so in its report, and the work isn't done until CI's jobs there pass. This is the second time the rule of "Tests written and run only on Linux failed on CI's Windows jobs" was seen.
+- Enforced by: test: tests/child.test.mjs, a child under the watcher keeps its own pid, output, exit code and signals, and leaves nothing running
+- Evidence: `tests/child.mjs`, search "missing path in CI (Node 22 and 24, PR 53), where dash and bash 5 give 127."
+- Status: promoted to PLAYBOOK "Testing on more than one system"
+
+## 2026-12-13: My mutant runs and a probe left the test watcher running
+- What went wrong: hand mutants of `tests/child.mjs` that break the watcher's kill left its loop running after each run: 18 processes after round 9 and 21 then 14 watcher groups in this round, all stopped by their group ids. I also ran the watcher script once in my own shell's group, where its kill could have reached that shell.
+- Why: my scratch mutant runner didn't stop what a mutant left, and I ran the probe without a group of its own, which the watcher needs.
+- Rule going forward: a mutant runner for code that starts processes stops what each mutant left before the next one and says how many it stopped. Run a script that kills its own group only in a group of its own.
+- Enforced by: hand
+- Evidence: `tests/child.mjs`, search "whole group with SIGKILL, itself with it, once the command's parent is no"
+- Status: open
+
 ## 2026-12-13: The WSL run passed --test-timeout to a node too old to have it
 - What went wrong: Codex's review of PR 53 on 5aa25d3 found that the WSL script always passed `--test-timeout`. Node has that option only from 20.11.0 and 21.2.0, and an older node stops at it with "bad option" before it runs a test. The owner's WSL runs Node 18.19.1, and the PLAYBOOK said the WSL run needs only 18.18. So the release check's WSL run would have failed on the owner's own machine. In round 7 I had checked that `--import` works on Node 18, but not `--test-timeout`, which commit 4a5d118 added to the same line.
 - Why: I checked one option of the line against the oldest node it runs on and took the rest from Node 22 and 24, the versions CI and this session have. No Node 18 could be run here.
@@ -58,7 +74,7 @@ A rule that a test or a hook can check is better checked than written again. Whe
 - Rule going forward: before a push, read each new or changed test for a path separator, a file name, a signal and a line end, and build each with `node:path` or a branch on `process.platform`. In a session with no Windows, the report says the tests were not run on Windows, and the work is not called done until CI's Windows jobs pass.
 - Enforced by: hand
 - Evidence: `tests/tap.test.mjs`, search "a file run again on its own has each CR before a newline taken out, and the note counts them"
-- Status: open
+- Status: promoted to PLAYBOOK "Testing on more than one system"
 
 ## 2026-12-12: Node 24 doesn't stop a whole test file at --test-timeout, and CI's Node 24 jobs failed on it
 - What went wrong: CI on 87ffb39 failed the real `localTestRun` test and the WSL script test on Node 24. A test file that never ends was not stopped at `--test-timeout`. The release check would have waited for its 90-minute limit. The tests and PLAYBOOK step 10 assumed `--test-timeout` stops a whole file, as it does on Node 22.23.5, where I wrote and ran them.
