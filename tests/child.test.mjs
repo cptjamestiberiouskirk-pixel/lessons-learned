@@ -207,7 +207,7 @@ const standInKill = (checks = [], sigkill = null) => {
   };
   return {seen, problems, kill};
 };
-test('killGroup kills the group again every millisecond until it is gone, at least twice, for at most its limit', () => {
+test('killGroup kills the group again, at least a millisecond apart, until it is gone, at least twice, for at most its limit', () => {
   const PID = STANDIN_PID;
   const run = ({checks = [], sigkill = null, limitMs, group = true, defaultGroup = false, pid = PID} = {}) => {
     const {seen, problems, kill} = standInKill(checks, sigkill);

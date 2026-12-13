@@ -18,32 +18,36 @@ const LIMIT_MS = 60_000;
 // a process the child started and left running can't outlive its test. On
 // Windows a child has no such group.
 const GROUP = process.platform !== 'win32';
-// One SIGKILL to the group is not always enough on macOS. A probe there
-// (macOS 26.7.3, Node 22 and 24, 300 runs of each case, PR 59, closed) found
-// the watcher's own sleep left alive in the group after the kill, in up to 91
-// of 300 runs of a command that can't be run: the watcher was forking that
-// sleep as the kill came, the kernel's group kill passes over a process still
-// being forked (XNU's killpg skips a P_REF_NEW process; read in the source
-// for macOS 26.0 and 26.5, not for the 26.7.3 that ran), and the sleep lived
-// on until its 0.2 s ended. So the group is killed again every millisecond
-// until kill(-pid, 0) finds it empty, and no longer once 10 ms have passed
-// since the first kill (the last round can end a little after that). The
-// limit is short because kill(-pid, 0) also succeeds while a killed process
-// waits to be reaped: where pid 1 is slow to reap (in the Linux container
-// this was written in, killed processes stayed zombies past 300 ms), every
-// child pays the whole 10 ms or a little more, with this thread blocked, and
-// the answer is 'left' with nothing alive. So 'left' is not reported as a
-// failure; a test that needs the group empty checks it with ps. The same
-// happens after a child is killed at its time limit, whose own process is
-// not reaped while this thread waits. EPERM, which a second kill gave in up
-// to 28 of 300 runs there for a reason not yet known, counts as "still
-// there". Whether 1 ms apart for 10 ms is enough on macOS has not yet been
-// run there. The group is killed at least twice, a millisecond apart, even
-// when the first check finds it empty or the first kill came after the limit
-// (this thread can be held up between the two): a process still being forked
-// may be passed over by the check as it is by the kill. killGroup returns 'gone',
-// 'left' (the limit came first), or 'none' (no group). `kill`, `wait` and
-// `now` are for the tests of this.
+// One SIGKILL to the group is not always enough on macOS. A probe there (macOS
+// 26.7.3, Node 22 and 24, 300 runs of each case, PR 59, closed) found the
+// watcher's own sleep left alive in the group after the kill, in up to 91 of
+// 300 runs of a command that can't be run: the watcher was forking that sleep
+// as the kill came, the kernel's group kill passes over a process still being
+// forked (XNU's killpg skips a P_REF_NEW process; read in the source for macOS
+// 26.0 and 26.5, not for the 26.7.3 that ran), and the sleep lived on until its
+// 0.2 s ended. So the group is killed again, with a wait of at least a
+// millisecond between kills (on macOS a 1 ms wait often lasted several), until
+// kill(-pid, 0) finds it empty, and no longer once 10 ms have passed since the
+// first kill (the last round can end a little after that). The limit is short
+// because kill(-pid, 0) also succeeds while a killed process waits to be
+// reaped: where pid 1 is slow to reap (in the Linux container this was written
+// in, killed processes stayed zombies past 300 ms), every child pays the whole
+// 10 ms or a little more, with this thread blocked, and the answer is 'left'
+// with nothing alive. So 'left' is not reported as a failure; a test that needs
+// the group empty checks it with ps. The same happens after a child is killed
+// at its time limit, whose own process is not reaped while this thread waits.
+// EPERM, which a second kill gave in up to 28 of 300 runs there, and the check
+// in about 10 to 35% of runs of this code, for a reason not yet known, counts
+// as "still there". A probe of this code (PR 61, closed; 300 runs of each case
+// on macOS 26.7.3 and Ubuntu, Node 22 and 24) left nothing in the group in any
+// run; on macOS a call usually took 2 kills and 1 check, a median of 5.4 to 7
+// ms, and reached the 10 ms limit in 13 of 2,400 runs, with nothing alive after
+// any of them. The group is killed at least twice, at least a millisecond
+// apart, even when the first check finds it empty or the first kill came after
+// the limit (this thread can be held up between the two): a process still being
+// forked may be passed over by the check as it is by the kill. killGroup
+// returns 'gone', 'left' (the limit came first), or 'none' (no group). `kill`,
+// `wait` and `now` are for the tests of this.
 const KILL_MS = 10;
 const nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 export function killGroup(pid, {group = GROUP, kill = process.kill.bind(process), wait = nap, now = () => performance.now(), limitMs = KILL_MS} = {}) {
