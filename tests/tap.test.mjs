@@ -17,7 +17,7 @@ import {spawn as nodeSpawn, spawnSync as nodeSpawnSync} from 'node:child_process
 import {spawnSync} from './child.mjs';
 
 const MODULE = process.env.TAP_SCRIPT ? pathToFileURL(resolve(process.env.TAP_SCRIPT)).href : new URL('../dev/tap.mjs', import.meta.url).href;
-const {readTap, tapRecord, printable, runSaver, testResult, localResult, wslResult, LINUX_SCRIPT, localRerun, wslRerun, RERUN_SCRIPT, localTestRun, wslTestRun, TEST_TIMEOUT_SECONDS, RUN_LIMIT_SECONDS, FILE_MARGIN_SECONDS, FILE_LIMIT_MARK, FILE_LIMIT_AT, FILE_LIMIT_FAILED, fileLimit, rerunClean, rerunLimit, READ_LIMIT, RERUN_BUDGET_SECONDS, groupSpawnSync, leftInGroup, wslClean, commandResult} = await import(MODULE);
+const {readTap, tapRecord, printable, runSaver, testResult, localResult, wslResult, LINUX_SCRIPT, localRerun, wslRerun, RERUN_SCRIPT, localTestRun, wslTestRun, TEST_TIMEOUT_SECONDS, RUN_LIMIT_SECONDS, FILE_MARGIN_SECONDS, FILE_LIMIT_MARK, FILE_LIMIT_AT, FILE_LIMIT_FAILED, fileLimit, rerunClean, rerunLimit, READ_LIMIT, RERUN_BUDGET_SECONDS, groupSpawnSync, leftInGroup, wslClean, commandResult, NO_TEST_TIMEOUT} = await import(MODULE);
 
 const folders = [];
 after(() => folders.forEach((f) => rmSync(f, {recursive: true, force: true})));
@@ -1595,6 +1595,60 @@ test('the WSL script stops a file that never ends at the time limit it is given'
   const part = spawnSync('/bin/sh', ['-c', LINUX_SCRIPT, 'sh', repo, '600000', fileLimit(3)], {input: 'p.test.mjs\0', encoding: 'utf8', env: env(`${dirname(process.execPath)}${delimiter}${process.env.PATH}`), timeout: 60_000, killSignal: 'SIGKILL'});
   assert.equal(part.status, 1, part.stderr);
   match(wslResult(part, () => '').lines, ['not ok: p.test.mjs', '  error: test failed', /^  duration_ms: \d+(\.\d+)?$/, "  type: 'test'", /^  location: '.+\/p\.test\.mjs:1:1'$/, "  failureType: 'testCodeFailure'", '  exitCode: ~', "  signal: 'SIGKILL'", "  code: 'ERR_TEST_FAILURE'", '  # PARTIAL', /^  # stopped by the release check after 3 seconds, its limit for a whole file: \/.+\/p[.]test[.]mjs$/, "the runner's stderr:", /^  node v\d+\.\d+\.\d+$/]);
+});
+
+// Codex's review of PR 53, on 5aa25d3: a node in WSL older than 20.11 has no
+// --test-timeout (Node's doc/api/cli.md: added in 21.2.0 and 20.11.0; Node
+// 18.19.1's src/node_options.cc has no such option), and Codex saw Node
+// 18.20.8 stop at it with "bad option" before any test ran. The script then
+// failed the whole WSL run. Here a stand-in node answers as such a node does
+// for --test-timeout, exit 9, and runs this test's own node for anything
+// else, so this checks the script's steps, not a real Node 18. The run must
+// go on without the flag, say so in the report's detail even when it passes,
+// and still stop a file that never ends at that file's own limit.
+test('the WSL script runs without --test-timeout on a node that has none, and says so', {skip: LINUX}, () => {
+  // The script puts NO_TEST_TIMEOUT inside "..." in an echo, so it must hold
+  // nothing sh reads there.
+  assert.doesNotMatch(NO_TEST_TIMEOUT, /["$`\\]/);
+  const bin = join(scratch(), 'bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'node'), ['#!/bin/sh', 'for a in "$@"; do case $a in --test-timeout*) echo "node: bad option: $a" >&2; exit 9;; esac; done', 'if [ "$1" = --version ]; then echo v18.19.1; exit 0; fi', `exec ${JSON.stringify(process.execPath)} "$@"`, ''].join('\n'), {mode: 0o755});
+  const old = env(`${bin}${delimiter}${process.env.PATH}`);
+  const repo = scriptRepo();
+  const run = (input, ...args) => spawnSync('/bin/sh', ['-c', LINUX_SCRIPT, 'sh', repo, ...args], {input, encoding: 'utf8', env: old, timeout: 60_000, killSignal: 'SIGKILL'});
+  const passed = run('a.test.mjs\0', '2000', fileLimit(4));
+  assert.equal(passed.status, 0, passed.stderr);
+  assert.equal(passed.stderr, `node v18.19.1\n${NO_TEST_TIMEOUT}\n`);
+  assert.deepEqual(wslResult(passed, () => ''), {status: 'PASS', detail: `WSL, v18.19.1: 1 pass, 0 fail, 0 skipped; ${NO_TEST_TIMEOUT}`, lines: []});
+  // With no limit asked for, the script doesn't ask node about it either.
+  const none = run('a.test.mjs\0');
+  assert.equal(none.status, 0, none.stderr);
+  assert.equal(none.stderr, 'node v18.19.1\n');
+  assert.equal(wslResult(none, () => '').detail, 'WSL, v18.19.1: 1 pass, 0 fail, 0 skipped');
+  // A file that never ends is still stopped at its own limit (fileLimit).
+  writeFileSync(join(repo, 'h.test.mjs'), "console.log('OLDNODEMARK'); setInterval(() => {}, 1000);\n");
+  const hung = run('h.test.mjs\0', '2000', fileLimit(4));
+  assert.equal(hung.status, 1, hung.stderr);
+  const t = wslResult(hung, () => '');
+  assert.equal(t.status, 'FAIL');
+  assert.ok(t.detail.endsWith(`; ${NO_TEST_TIMEOUT}`), t.detail);
+  const want = ['not ok: h.test.mjs', '  error: test failed', /^  duration_ms: \d+(\.\d+)?$/, "  type: 'test'", /^  location: '.+\/h\.test\.mjs:1:1'$/, "  failureType: 'testCodeFailure'", '  exitCode: ~', "  signal: 'SIGKILL'", "  code: 'ERR_TEST_FAILURE'", '  # OLDNODEMARK', /^  # stopped by the release check after 4 seconds, its limit for a whole file: \/.+\/h[.]test[.]mjs$/, "the runner's stderr:", '  node v18.19.1', `  ${NO_TEST_TIMEOUT}`];
+  assert.equal(t.lines.length, want.length, JSON.stringify(t.lines));
+  want.forEach((w, i) => (typeof w === 'string' ? assert.equal(t.lines[i], w) : assert.match(t.lines[i], w)));
+  // Only node's own "bad option: --test-timeout" means the flag is missing.
+  // A stand-in node whose check fails for another reason (BROKENMARK, exit 1)
+  // keeps the flag: the run gets --test-timeout=2000, and nothing says it had
+  // none. The stand-in writes the arguments of each node it runs to a file.
+  const bin2 = join(scratch(), 'bin');
+  mkdirSync(bin2);
+  const log = join(bin2, 'args.txt');
+  writeFileSync(join(bin2, 'node'), ['#!/bin/sh', 'for a in "$@"; do case $a in -e) echo BROKENMARK >&2; exit 1;; esac; done', `printf '%s\\n' "$*" >> ${JSON.stringify(log)}`, `exec ${JSON.stringify(process.execPath)} "$@"`, ''].join('\n'), {mode: 0o755});
+  const broken = spawnSync('/bin/sh', ['-c', LINUX_SCRIPT, 'sh', repo, '2000', fileLimit(4)], {input: 'a.test.mjs\0', encoding: 'utf8', env: env(`${bin2}${delimiter}${process.env.PATH}`), timeout: 60_000, killSignal: 'SIGKILL'});
+  assert.equal(broken.status, 0, broken.stderr);
+  assert.equal(broken.stderr, `node ${process.version}\n`);
+  assert.equal(wslResult(broken, () => '').detail, `WSL, ${process.version}: 1 pass, 0 fail, 0 skipped`);
+  const ran = readFileSync(log, 'utf8').split('\n');
+  assert.deepEqual(ran.filter((l) => l.includes('--test ')).map((l) => l.endsWith(' --test-timeout=2000')), [true], ran.join('\n'));
 });
 
 // Review round 8 (F1, F12): the release check's own node --test run, for

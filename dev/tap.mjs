@@ -678,12 +678,22 @@ export function commandResult(cmd, args, options = {}, run = spawnSync) {
 // text: the folder is its first argument, its second, when given, is node's
 // --test-timeout in milliseconds, and its third, when given, the module node
 // loads first in each test file (fileLimit), which needs Node 18.18.0 or
-// later in WSL. Only the TAP goes to stdout; the
-// script's own lines go to stderr. It looks for node first, so that nothing
-// it runs can print to stderr before "no node in WSL". With no node it still
-// reads all its stdin, with the shell's own read, before it exits: an exit
-// before the list is read stops spawnSync's write with EPIPE, and the run
-// would read as not run instead of a skip.
+// later in WSL. Node has --test-timeout only from 20.11.0 and 21.2.0 (Node's
+// doc/api/cli.md), and an older node stops at it ("bad option") before it
+// runs a test. So the script first asks the node in WSL whether it takes
+// --test-timeout. Only node's own "bad option: --test-timeout" (node.cc in
+// 18.19.1) counts as a no: a node that fails for another reason keeps the
+// flag, and its run fails as it would have. If it doesn't, the run goes on
+// without it, and the script
+// prints NO_TEST_TIMEOUT to stderr, which the report's detail then shows
+// (wslResult): each file still has its own limit, and the run its own.
+// Codex's review of PR 53 found this on Node 18.20.8. Only the TAP goes to
+// stdout; the script's own lines go to stderr. It looks for node first, so
+// that nothing it runs can print to stderr before "no node in WSL". With no
+// node it still reads all its stdin, with the shell's own read, before it
+// exits: an exit before the list is read stops spawnSync's write with EPIPE,
+// and the run would read as not run instead of a skip.
+export const NO_TEST_TIMEOUT = "this node has no --test-timeout, so no test has a time limit of its own; each test file still has its own limit, and the whole run has its limit";
 export const LINUX_SCRIPT = [
   'set -e',
   'command -v node >/dev/null || { while read -r _; do :; done; echo "no node in WSL" >&2; exit 127; }',
@@ -693,7 +703,9 @@ export const LINUX_SCRIPT = [
   'tar -cf - --null -T - | tar -xf - -C "$D"',
   'cd "$D"',
   'echo "node $(node --version)" >&2',
-  'node ${3:+"--import=$3"} --test --test-reporter=tap ${2:+"--test-timeout=$2"}',
+  'T=$2',
+  `if [ -n "$T" ]; then case "$(node --test-timeout=1 -e 0 2>&1 || :)" in *"bad option: --test-timeout"*) echo "${NO_TEST_TIMEOUT}" >&2; T= ;; esac; fi`,
+  'node ${3:+"--import=$3"} --test --test-reporter=tap ${T:+"--test-timeout=$T"}',
 ].join('\n');
 
 // The script WSL runs a crashed file again with, on its own: in the repo's
@@ -765,7 +777,10 @@ export function wslResult(r, save, rerun = null) {
   if (r.status === 127 && last === 'no node in WSL') return {status: 'SKIPPED', detail: 'no node in WSL', lines: []};
   const version = printable(stderr.match(/^node (v\S+)/m)?.[1] ?? 'node ?');
   const t = testResult(`WSL, ${version}: `, r, 'node-test-wsl.tap', save, {stdout: out.text, stderr}, rerun);
-  return {...t, detail: `${t.detail}${note}${early ? '; the script ended before it read the whole file list (EPIPE)' : ''}`, ...(early ? {status: 'FAIL'} : {})};
+  // The script's own line when the node in WSL has no --test-timeout
+  // (LINUX_SCRIPT): shown in the detail, so a run that passes says it too.
+  const noLimit = stderr.split('\n').includes(NO_TEST_TIMEOUT) ? `; ${NO_TEST_TIMEOUT}` : '';
+  return {...t, detail: `${t.detail}${noLimit}${note}${early ? '; the script ended before it read the whole file list (EPIPE)' : ''}`, ...(early ? {status: 'FAIL'} : {})};
 }
 
 // How long one test may run in the release check's node --test runs before

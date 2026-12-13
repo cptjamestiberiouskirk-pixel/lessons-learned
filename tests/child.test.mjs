@@ -2,10 +2,13 @@
 // start their child processes with.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {spawn as nodeSpawn, spawnSync as nodeSpawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
+import {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {spawnSync} from './child.mjs';
+import {setTimeout as pause} from 'node:timers/promises';
+import {spawn, spawnSync, watched} from './child.mjs';
 
 // The child says whether its stdin is a file, and what it read there.
 const REPORT = `const fs = require('node:fs');
@@ -47,4 +50,151 @@ test('a child killed at its time limit is named by its file, with how its input 
       },
     );
   }
+});
+
+// Codex's review of PR 53, on 5aa25d3: each child ran in a process group of
+// its own, so a kill sent to the test's group missed it, and killGroup never
+// ran once the test itself was killed. A child then outlived its test file
+// when a time limit stopped that file. Each child now starts under a watcher
+// in its own group (WATCH in child.mjs). These tests start a stand-in test
+// process that runs the helper, kill that process, and look for the child.
+const GROUPS = process.platform === 'win32' ? 'Windows has no process groups' : false;
+const CHILD = new URL('./child.mjs', import.meta.url).href;
+// A process counts as running until it is gone or has ended and waits to be
+// reaped (a zombie, state Z), which this container's first process can leave.
+const running = (pid) => {
+  const r = nodeSpawnSync('ps', ['-o', 'stat=', '-p', String(pid)], {encoding: 'utf8'});
+  return r.status === 0 && !r.stdout.trim().startsWith('Z');
+};
+// The processes in group `pgid` that are still running, as "pid stat".
+const inGroup = (pgid) => nodeSpawnSync('ps', ['-A', '-o', 'pid=,pgid=,stat='], {encoding: 'utf8'}).stdout.split('\n').map((l) => l.trim().split(/\s+/)).filter((f) => Number(f[1]) === pgid && f[2] && !f[2].startsWith('Z')).map((f) => `${f[0]} ${f[2]}`);
+const scratch = () => mkdtempSync(join(tmpdir(), 'child-test-'));
+async function waitForPid(file) {
+  for (let i = 0; i < 100 && !(existsSync(file) && readFileSync(file, 'utf8').trim()); i++) await pause(100);
+  return Number(readFileSync(file, 'utf8'));
+}
+async function gone(pid) {
+  // The watcher looks every 200 ms.
+  for (let i = 0; i < 30 && running(pid); i++) await pause(100);
+  return !running(pid);
+}
+// A stand-in for a test process: it runs one child with the helper named,
+// and waits on it. It has a group of its own, so the "group" kill below
+// reaches it and nothing of this test.
+const standIn = (body) => nodeSpawn(process.execPath, ['--input-type=module', '-e', `const {spawn, spawnSync} = await import(${JSON.stringify(CHILD)});\n${body}`], {stdio: 'ignore', detached: true});
+
+test('a child is stopped once its test process is killed, alone or with its group', {skip: GROUPS}, async () => {
+  for (const helper of ['spawnSync', 'spawn']) {
+    for (const how of ['test', 'group']) {
+      const dir = scratch();
+      const pidFile = join(dir, 'pid');
+      const child = `process.execPath, ['-e', ${JSON.stringify(`require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`)}]`;
+      const parent = standIn(helper === 'spawnSync' ? `spawnSync(${child});` : `await spawn(${child}).done;`);
+      const pid = await waitForPid(pidFile);
+      assert.equal(running(pid), true, `${helper}, ${how}: the child did not start`);
+      process.kill(how === 'test' ? parent.pid : -parent.pid, 'SIGKILL');
+      const ended = await gone(pid);
+      if (!ended) process.kill(pid, 'SIGKILL');
+      rmSync(dir, {recursive: true, force: true});
+      assert.equal(ended, true, `${helper}, ${how}: child ${pid} outlived its test process`);
+    }
+  }
+});
+
+// The child ends itself as soon as its test process is gone (its stdin, a
+// pipe from that process, closes), before the watcher looks again, and it
+// leaves a process running. The watcher then finds no parent number for the
+// child (ps can't find it once it is reaped) or another parent (while it
+// waits to be reaped), and stops the group either way.
+test('what a child left running is stopped when the child ends just after its test process was killed', {skip: GROUPS}, async () => {
+  const dir = scratch();
+  const pidFile = join(dir, 'pid');
+  const cmd = `const g = require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {stdio: 'ignore'});
+require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(g.pid));
+process.stdin.on('end', () => process.exit(0));
+process.stdin.resume();`;
+  const parent = standIn(`await spawn(process.execPath, ['-e', ${JSON.stringify(cmd)}]).done;`);
+  const left = await waitForPid(pidFile);
+  assert.equal(running(left), true, 'the process the child starts did not start');
+  process.kill(parent.pid, 'SIGKILL');
+  const ended = await gone(left);
+  if (!ended) process.kill(left, 'SIGKILL');
+  rmSync(dir, {recursive: true, force: true});
+  assert.equal(ended, true, `process ${left}, left by a child that ended, outlived the test process`);
+});
+
+test('a child under the watcher keeps its own pid, output, exit code and signals, and leaves nothing running', {skip: GROUPS}, async () => {
+  const r = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid)); process.exitCode = 7;'], {encoding: 'utf8'});
+  assert.deepEqual([r.status, r.signal, r.stdout], [7, null, String(r.pid)]);
+  assert.deepEqual(inGroup(r.pid), [], 'the watcher or the child is still running after it ended');
+  const term = spawnSync(process.execPath, ['-e', "process.kill(process.pid, 'SIGTERM')"]);
+  assert.deepEqual([term.status, term.signal], [null, 'SIGTERM']);
+  // A signal sent to the child reaches the command itself.
+  const {child, done} = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => { process.stdout.write('TERMMARK'); process.exit(5); }); process.stdout.write('READY'); setInterval(() => {}, 1000);"]);
+  await new Promise((resolve) => child.stdout.on('data', (d) => String(d).includes('READY') && resolve()));
+  child.kill('SIGTERM');
+  assert.deepEqual(await done, {status: 5, stdout: 'READYTERMMARK'});
+  assert.deepEqual(inGroup(child.pid), []);
+  // A command that can't be found: sh's 127 and message, not spawn's ENOENT.
+  const none = spawnSync(join(scratch(), 'no-such-command'), [], {encoding: 'utf8'});
+  assert.deepEqual([none.error, none.status], [undefined, 127]);
+  assert.match(none.stderr, /no-such-command: not found|No such file or directory/);
+});
+
+test('watched starts a child under the watcher only with a process group, no shell option and both tools', () => {
+  assert.deepEqual(watched('cmd', ['a'], {}, {sleep: null, ps: '/P'}), ['cmd', ['a']]);
+  assert.deepEqual(watched('cmd', ['a'], {}, {sleep: '/S', ps: null}), ['cmd', ['a']]);
+  assert.deepEqual(watched('cmd', ['a'], {shell: true}, {sleep: '/S', ps: '/P'}), ['cmd', ['a']]);
+  // A child with no group of its own gets no watcher: its kill would reach
+  // this test's own group.
+  assert.deepEqual(watched('cmd', ['a'], {detached: false}, {sleep: '/S', ps: '/P'}), ['cmd', ['a']]);
+  assert.equal(watched('cmd', ['a'], {detached: true}, {sleep: '/S', ps: '/P'})[0], process.platform === 'win32' ? 'cmd' : '/bin/sh');
+  const w = watched('cmd', ['a', 'b'], {}, {sleep: '/S', ps: '/P'});
+  if (process.platform === 'win32') {
+    assert.deepEqual(w, ['cmd', ['a', 'b']]);
+    return;
+  }
+  assert.equal(w[0], '/bin/sh');
+  assert.deepEqual([w[1][0], w[1].slice(2)], ['-c', ['sh', String(process.pid), '/S', '/P', 'cmd', 'a', 'b']]);
+  assert.match(w[1][1], /\nexec "\$@"$/);
+});
+
+// The watcher's own check, driven with a stand-in ps, so it doesn't hang on
+// how this machine's pid 1 treats a child whose parent ended. A ps that
+// prints nothing (the command ended, or ps itself failed) must stop the
+// command's group, within a second of the 200 ms check; a ps that prints this
+// process's pid must leave the command to end on its own.
+test('the watcher stops its child once ps finds no parent, and leaves it while its parent is this process', {skip: GROUPS}, async () => {
+  const dir = scratch();
+  const stub = (name, body) => {
+    const f = join(dir, name);
+    writeFileSync(f, `#!/bin/sh\n${body}\n`, {mode: 0o755});
+    return f;
+  };
+  const [sleep, realPs] = watched('x', [], {})[1]?.slice(4, 6) ?? [];
+  assert.ok(sleep && realPs, 'no system sleep or ps found');
+  // Nothing of the group is left: the watcher may take one more check.
+  const empty = async (pgid) => {
+    for (let i = 0; i < 30 && inGroup(pgid).length; i++) await pause(100);
+    assert.deepEqual(inGroup(pgid), []);
+  };
+  const cmd = [process.execPath, ['-e', "process.stdout.write('STARTMARK'); setTimeout(() => {}, 3000);"]];
+  const run = (ps) => {
+    const start = Date.now();
+    const r = nodeSpawnSync(...watched(...cmd, {}, {sleep, ps}), {encoding: 'utf8', detached: true, timeout: 20_000, killSignal: 'SIGKILL'});
+    return {r, ms: Date.now() - start};
+  };
+  for (const ps of [stub('ps-empty', 'exit 0'), stub('ps-fails', 'echo PSFAILMARK >&2; exit 1')]) {
+    const {r, ms} = run(ps);
+    assert.deepEqual([r.status, r.signal, r.stdout], [null, 'SIGKILL', 'STARTMARK'], `${ps}: ${r.stderr}`);
+    assert.ok(ms < 1500, `${ps}: stopped after ${ms} ms`);
+    await empty(r.pid);
+  }
+  // This ps says the parent is this process while the command runs, and
+  // prints nothing once it has ended, as the system's ps does.
+  const parent = stub('ps-parent', `case "$(${JSON.stringify(realPs)} -o stat= -p "$4")" in ''|Z*) exit 0;; esac\necho ${process.pid}`);
+  const {r, ms} = run(parent);
+  assert.deepEqual([r.status, r.signal, r.stdout, r.stderr], [0, null, 'STARTMARK', '']);
+  assert.ok(ms >= 3000, `ended after ${ms} ms`);
+  await empty(r.pid);
 });

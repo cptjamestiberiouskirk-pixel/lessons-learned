@@ -7,7 +7,7 @@
 // names the command, how its input came, and what it printed by then. The
 // slowest child in these tests takes about a second.
 import {spawn as nodeSpawn, spawnSync as nodeSpawnSync} from 'node:child_process';
-import {closeSync, mkdtempSync, openSync, rmSync, writeFileSync} from 'node:fs';
+import {closeSync, existsSync, mkdtempSync, openSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {isAbsolute, join} from 'node:path';
 
@@ -26,6 +26,46 @@ const killGroup = (pid) => {
     // The group has no process left.
   }
 };
+
+// A group of its own also puts the child out of reach of a kill sent to this
+// test's group, and killGroup runs only while this process lives. Codex's
+// review of PR 53 (5aa25d3) found that a child then outlived a test file that
+// a time limit stopped. So the child starts under WATCH: sh, given this
+// process's pid, the system's sleep and ps, then the command. In the child's
+// group, a subshell looks every 200 ms at the command's parent. It kills the
+// whole group with SIGKILL, itself with it, once the command's parent is no
+// longer this process (this process ended, and the command was given to
+// another parent), or once ps can't find the command (it ended, and this
+// process was gone before it could kill the group): ps then prints no number,
+// and `[` fails on it as it does on a parent that isn't this one. Then sh runs the command
+// in its own place (exec), so the command has the pid spawn gives, takes the
+// signals sent to the child, and ends the way the result says. One
+// difference: a command that can't be found is sh's exit 127 and its message
+// on stderr, not spawn's ENOENT. sleep and ps are taken by their full paths,
+// so a test's PATH can't take them away. Where either is missing, the child
+// starts with no watcher, as before.
+const WATCH = [
+  'p=$1; s=$2; ps=$3; shift 3',
+  '(',
+  '  while "$s" 0.2; do',
+  '    q=$("$ps" -o ppid= -p $$)',
+  '    [ $q -eq $p ] || kill -9 0',
+  '  done',
+  ') </dev/null >/dev/null 2>&1 &',
+  'exec "$@"',
+].join('\n');
+const system = (name) => ['/usr/bin', '/bin'].map((d) => join(d, name)).find((p) => existsSync(p)) ?? null;
+const TOOLS = GROUP ? {sleep: system('sleep'), ps: system('ps')} : {};
+// The command and arguments a child is started with: under WATCH where it has
+// a group of its own and both tools were found. A `shell` option is passed on
+// as it came. A caller that asks for no group of its own (detached false)
+// gets no watcher either: its kill would reach the caller's own group, the
+// test file and its runner with it (the fresh review of this fix found that
+// one). `tools` is for the tests of this.
+export function watched(cmd, args, options = {}, tools = TOOLS) {
+  if (!GROUP || options.shell || ('detached' in options && !options.detached) || !tools.sleep || !tools.ps) return [cmd, args];
+  return ['/bin/sh', ['-c', WATCH, 'sh', String(process.pid), tools.sleep, tools.ps, cmd, ...args]];
+}
 // An argument past 80 characters is cut: a path keeps its end, which names the
 // file, and anything else keeps its start.
 const cut = (a) => {
@@ -56,7 +96,7 @@ process.on('exit', () => {
 // `done` rejects with an error that names the command. The close listener is
 // attached at once, so a child that exits early is never missed.
 export function spawn(cmd, args = [], options = {}) {
-  const child = nodeSpawn(cmd, args, {stdio: ['pipe', 'pipe', 'pipe'], detached: GROUP, ...options});
+  const child = nodeSpawn(...watched(cmd, args, options), {stdio: ['pipe', 'pipe', 'pipe'], detached: GROUP, ...options});
   let stdout = '';
   child.stdout.on('data', (d) => (stdout += d));
   const done = new Promise((resolve, reject) => {
@@ -89,7 +129,7 @@ export function spawnSync(cmd, args = [], {stdinFile = FILE_INPUT, ...options} =
   }
   let r;
   try {
-    r = nodeSpawnSync(cmd, args, {timeout: LIMIT_MS, killSignal: 'SIGKILL', detached: GROUP, ...run});
+    r = nodeSpawnSync(...watched(cmd, args, run), {timeout: LIMIT_MS, killSignal: 'SIGKILL', detached: GROUP, ...run});
     killGroup(r.pid);
   } finally {
     if (fd !== null) closeSync(fd);
