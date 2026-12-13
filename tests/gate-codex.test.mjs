@@ -421,6 +421,34 @@ const onlyJson = (run, what) => {
 // clock, as Codex, like Claude Code, runs a call once the hook's timeout ends
 // it (0.172.0, in a live run; see tests/gate.test.mjs for Claude Code). At
 // 1 ms the deadline has passed before the gate reads its first command.
+// RS-A-untimed-root-lookups (PR 26, F1 and R2-2 in dev/release-state.md):
+// finding the repo of each file a patch names, or of each folder a command
+// names, read that repo's PLAYBOOK.md and never looked at the clock, so a
+// patch or command naming enough of them ran past Codex's 10 s timeout, which
+// then let the call through. Now the gate looks at the clock before each
+// lookup but the first. Here no command is read, so before the fix nothing
+// looked at the clock: the patch passed.
+test('codex: the gate looks at the clock between the repo lookups of a patch\'s files', () => {
+  const root = makeRepo({script: 'other'});
+  const two = patchOf(join(root, 'a.txt'), join(root, 'b.txt'));
+  const late = {LESSONS_GATE_DEADLINE_MS: '1'};
+  assert.equal(patch(root, (r) => r.say(LINE), {text: two}).deny, false, 'in time');
+  assert.equal(patch(root, (r) => r.say(LINE), {text: two, env: late}).reason, REASON_LATE, 'out of time');
+  assert.equal(patch(makeRepo({check: false}), () => {}, {env: late}).deny, false, 'one file in a repo without the check: one lookup, no look');
+});
+
+// RS-A-pwsh-line-escapes (PR 26, R5-1): see tests/gate.test.mjs. Codex runs a
+// command in PowerShell on Windows, so there the gate reads it as pwsh. On the
+// Codex hook before the fix, the earlier push with line feed output didn't
+// use up the line (29.6 ms in R5-1), and the current one passed.
+test('codex: git with a pwsh `r or `n between its letters is read', {skip: !WIN && 'Codex runs commands in PowerShell only on Windows'}, () => {
+  const root = makeRepo();
+  for (const cmd of ['cmd /c "gi`rt push"', 'bash -c "gi\\`nt push"']) {
+    assert.equal(command(root, cmd, () => {}).deny, true, `the current call: ${JSON.stringify(cmd)}`);
+    assert.equal(patch(root, (r) => ready(r).ran(cmd, {output: 'ok\n'})).reason, REASON_LOOKUP, `an earlier command: ${JSON.stringify(cmd)}`);
+  }
+});
+
 test('codex: a gate out of time denies the call', () => {
   const root = makeRepo();
   const late = {LESSONS_GATE_DEADLINE_MS: '1'};
