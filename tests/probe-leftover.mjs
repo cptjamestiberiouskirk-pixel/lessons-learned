@@ -187,6 +187,9 @@ const nice = nodeSpawnSync('ps', ['-o', 'nice=', '-p', String(process.pid)], {en
 const sw = nodeSpawnSync('sw_vers', [], {encoding: 'utf8'}).stdout?.trim().replace(/\s+/g, ' ') ?? '';
 console.log(`probe: node ${process.version} ${process.arch}, ${process.platform} ${release()} ${sw}`);
 console.log(`probe: this node is pid ${process.pid}, stat ${own?.stat}, nice ${nice}; ${N} runs of each of ${CASES.length} cases`);
+// How a detached child looks to ps while it runs (an "s" in stat: a session leader).
+const leader = nodeSpawnSync('/bin/sh', ['-c', 'ps -o pid=,pgid=,stat=,nice= -p $$'], {detached: true, encoding: 'utf8'}).stdout.trim();
+console.log(`probe: a detached child, as ps lists itself (pid pgid stat nice): ${leader}`);
 
 let rounds = 0;
 for (let i = 0; i < N && Date.now() < DEADLINE; i++, rounds++) {
