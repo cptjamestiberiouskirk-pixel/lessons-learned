@@ -20,6 +20,30 @@ A good entry: its rule says what to do next time, and someone who wasn't in the 
 
 A rule that a test or a hook can check is better checked than written again. When you add or promote a lesson, write that test or hook where one is possible, and name it in Enforced by, so a lookup shows it. A lesson is closed only with a test or hook there that checks its whole rule: `--check` reports a closed lesson whose Enforced by says hand. `node dev/lessons.mjs --review` proposes lessons to promote together and to close, and changes nothing.
 
+## 2026-12-13: A stand-in process id of 1 let a mutant kill every process, and the machine restarted three times before I looked
+- What went wrong: in round 12 on PR 53, the cloud machine restarted three times while I ran hand mutants of `dev/mutants.mjs`, each time as the mutant that made stopRuns call the real `process.kill` in place of the test's stand-in came up. The test gave its runs process ids 1, 2 and 3, so that mutant sent SIGKILL to -1, every process the test could signal. I reran it twice, taking the restarts for the environment's, before I read what it did.
+- Why: I picked stand-in ids for readability and didn't ask what the real call would do with them if the code under test ever reached it. After the first restart I looked at the machine, not at the mutant that was running.
+- Rule going forward: a test that gives a stand-in for a call that signals or ends processes by id gives it ids that no process can have, so code that reaches the real call by mistake stops nothing. When a run of mutants ends without output or the machine restarts during one, read what the mutant that was running does before running it again.
+- Enforced by: hand
+- Evidence: `tests/mutants.test.mjs`, search "the real process.kill would stop nothing. With 1, 2 and 3 it sent SIGKILL"
+- Status: open
+
+## 2026-12-13: Stopping my mutant script left its test run going
+- What went wrong: in round 12 on PR 53 I stopped my scratch mutant script (a python script that ran `tests/mutants.test.mjs` once for each hand mutant of `dev/mutants.mjs`) several times. Each time, its current test run and what that run had started kept going until I stopped them by pid or group.
+- Why: the script stopped what a run left only once the run had ended. It didn't stop the run when the run timed out or when the script itself was stopped, and at first it didn't give each run a group of its own to stop.
+- Rule going forward: a script that runs mutants or old code that starts processes starts each run in a group or session of its own, and stops what the run left when the run ends, when it times out and when the script itself is stopped, saying how many groups it stopped. This is the second time the rule of "My mutant runs and a probe left the test watcher running" was seen.
+- Enforced by: hand
+- Evidence: `PLAYBOOK.md`, search "the groups that the run's children made for themselves"
+- Status: promoted to PLAYBOOK "Running a test against old code"
+
+## 2026-12-13: The mutant runner left its stopped runs' temp folders, and its test passed only when the stop came early
+- What went wrong: CI on aa3d3da, pushed for PR 53, failed `tests/mutants.test.mjs` on Ubuntu Node 22 and macOS Node 24: `dev/mutants.mjs` stopped with SIGTERM left `tap-test-` folders that its run's tests had made in the runner's temp folder. The leak had been there since the runner's stop handler came in (4a5d118). Its test stopped the runner after a fixed 500 ms, so it passed whenever the run's tests had made no folder yet. A fresh review of my fix then found that the stop's folder removal could throw while a test's child still wrote in the folder; rmSync's own maxRetries doesn't cover that on Node 22, where it retries only the last rmdir and not what was made meanwhile. Two of my hand mutants of the fix also hung a new test for 300 s each: it waited on the stopped runner with no limit, and a synchronous removal ran against a writer that never stopped.
+- Why: the test waited a fixed time instead of for the state it was there to check, and the runner gave its runs no temp folder of their own, so nothing it owned held what a stopped test file couldn't remove.
+- Rule going forward: a test of a cleanup first waits, with a limit, until what is to be cleaned up is there, and fails if it never shows: never a fixed pause before the step it tests. Every wait in such a test has a limit. A program that stops a child mid-run gives it a temp folder inside one it removes. A removal that can race a writer is tried against a real writer on each CI Node version before it is relied on, and where a race can't show a part of it (a pause, a cap), a test gives it a stand-in that fails on purpose.
+- Enforced by: test: tests/mutants.test.mjs, the runner stopped with SIGTERM leaves no test run going and no folder
+- Evidence: `dev/mutants.mjs`, search "rmSync's own maxRetries tries again only to remove the emptied folder, not"
+- Status: open
+
 ## 2026-12-13: The watcher's test expected dash's exit 127, and macOS's sh gave 126
 - What went wrong: CI on 25e3bba, pushed for PR 53, failed one test on both macOS jobs. `tests/child.test.mjs` expected exit 127 for a missing command run under the new watcher in `tests/child.mjs`, and macOS's sh gave 126. I wrote the test and the code's comment from dash and bash 5, the only shells here.
 - Why: I took the exit code from dash and from the POSIX rule, and didn't read the new test for what each system CI runs does differently. The open lesson on CI's Windows jobs named paths, file names, signals and line ends, not what a system program like `sh` returns.
@@ -34,7 +58,7 @@ A rule that a test or a hook can check is better checked than written again. Whe
 - Rule going forward: a mutant runner for code that starts processes stops what each mutant left before the next one and says how many it stopped. Run a script that kills its own group only in a group of its own.
 - Enforced by: hand
 - Evidence: `tests/child.mjs`, search "whole group with SIGKILL, itself with it, once the command's parent is no"
-- Status: open
+- Status: promoted to PLAYBOOK "Running a test against old code"
 
 ## 2026-12-13: The WSL run passed --test-timeout to a node too old to have it
 - What went wrong: Codex's review of PR 53 on 5aa25d3 found that the WSL script always passed `--test-timeout`. Node has that option only from 20.11.0 and 21.2.0, and an older node stops at it with "bad option" before it runs a test. The owner's WSL runs Node 18.19.1, and the PLAYBOOK said the WSL run needs only 18.18. So the release check's WSL run would have failed on the owner's own machine. In round 7 I had checked that `--import` works on Node 18, but not `--test-timeout`, which commit 4a5d118 added to the same line.
