@@ -2918,7 +2918,7 @@ test('time: many here-docs opened on one line are read in linear time', (t2) => 
 // the quarter run was only about 10 to 60 ms past the fixed cost, and under
 // WSL the fixed cost itself moved from 148 to 261 ms between runs. A quarter
 // that landed at or below the fixed cost counted as FLOOR (20 ms), so a linear
-// hook whose full run was 160 ms or more past it failed. Three changes:
+// hook whose full run was 160 ms or more past it failed. The changes:
 // - The counts are 4,000 and 16,000. At 2,000 and 8,000 a slow copy that reads
 //   the word again from its start at each escape (scratch q225/gate-slow.mjs)
 //   gave 6.4 to 9.0 on the double-quoted string, $( ) and variable name
@@ -2932,6 +2932,12 @@ test('time: many here-docs opened on one line are read in linear time', (t2) => 
 // - Every shape is timed before the test asserts, so a failure shows all seven,
 //   and the full command must be denied for the lookup, which shows the hook
 //   read the whole word and found the commit after it.
+// - It also fails when the full run takes 4 or more times as long as the
+//   quarter. A read that costs a fixed time plus the same time per escape
+//   takes less than 4 times as long for 4 times the escapes, so this needs no
+//   floor and subtracts nothing. Under WSL the slow copy's variable name gave
+//   7.4 by the ratio past the fixed cost (quarter 241 ms, full 1,520 ms, fixed
+//   cost 180 ms) and 6.3 by this one. Each line prints both.
 test('time: a PowerShell word with many escapes after an expression is read in linear time', (t2) => {
   const root = makeRepo();
   const esc = (n, piece) => `\`\n${piece}`.repeat(n);
@@ -2954,9 +2960,10 @@ test('time: a PowerShell word with many escapes after an expression is read in l
     const b = best(run(16_000));
     const past = Math.max(0, b - base);
     const ratio = past / Math.max(FLOOR, base, a - base);
-    const shown = `${name}: quarter ${Math.round(a)} ms, full ${Math.round(b)} ms, fixed cost ${Math.round(base)} ms, ratio past it ${ratio.toFixed(1)} (with FLOOR alone ${(past / Math.max(FLOOR, a - base)).toFixed(1)})`;
+    const grew = b / a;
+    const shown = `${name}: quarter ${Math.round(a)} ms, full ${Math.round(b)} ms, fixed cost ${Math.round(base)} ms, ratio past it ${ratio.toFixed(1)} (with FLOOR alone ${(past / Math.max(FLOOR, a - base)).toFixed(1)}), full over quarter ${grew.toFixed(1)}`;
     t2.diagnostic(shown);
-    if (!(ratio < 8)) problems.push(shown);
+    if (!(ratio < 8) || !(grew < 4)) problems.push(shown);
     const reason = command(root, cmd(16_000), () => {}, {tool: 'PowerShell'}).reason;
     if (reason !== REASON_LOOKUP) problems.push(`${name}: the full command was not denied for the lookup: ${reason}`);
   }
