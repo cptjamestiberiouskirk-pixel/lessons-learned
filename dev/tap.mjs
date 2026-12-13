@@ -82,12 +82,17 @@ function splitLines(text) {
 // way: Node doesn't count it as a failure.
 //
 // A test file that crashed (a syntax error, or process.exit in a test) is one
-// top-level failing test named for the file, with an exitCode field in its
-// YAML and the error "test failed". A file that never ended (an open timer)
-// is one too once it is stopped: on Node 22, by --test-timeout, with the
-// failureType testTimeoutFailure and a location at line 1, column 1 of that
-// file; on Node 24, by fileLimit, as a file that exited, after
-// FILE_LIMIT_MARK's line (seen on Node 22.23.5 and 24.22.3). Its
+// top-level failing test named for the file, with an exitCode or a signal
+// field in its YAML and the error "test failed". Node 22 and 24 print both
+// fields, one of them ~; Node 18.19.1 prints only the one that is set, so a
+// file ended by a signal has a signal field and no exitCode (seen on Node
+// 18.19.1, 22.23.5 and 24.22.3; none of the three prints either field for a
+// test whose error has its own signal or exitCode property). A file that
+// never ended (an open timer) is one too once it is stopped: on Node 22, by
+// --test-timeout, with the failureType testTimeoutFailure and a location at
+// line 1, column 1 of that file; on Node 24, and on Node 18, which has no
+// --test-timeout, by fileLimit, as a file that exited, after
+// FILE_LIMIT_MARK's line (seen on Node 18.19.1, 22.23.5 and 24.22.3). Its
 // reason is what the file printed, which comes as top-level "#" lines before
 // that entry: before the file's own tests, or between them, but never after
 // the entry, as the file has ended. TAP doesn't say which file printed a "#"
@@ -170,7 +175,7 @@ export function readTap(text) {
       for (j++; j < lines.length && lines[j].startsWith(inner) && lines[j] !== `${inner}...`; j++) {
         const f = FIELD.exec(lines[j].slice(inner.length));
         if (f?.[1] === 'failureType') t.failureType = unquote(f[2]);
-        if (f?.[1] === 'exitCode') exited = true;
+        if (f?.[1] === 'exitCode' || f?.[1] === 'signal') exited = true;
         if (f?.[1] === 'location') location = unquote(f[2]);
         if (f?.[1] === 'duration_ms' && Number.isFinite(Number(f[2]))) t.took = Number(f[2]) / 1000;
         if (f?.[1] !== 'error' || t.error.length) {
@@ -282,9 +287,13 @@ function stoppedFiles(tap, stderr) {
 }
 
 // Whether a file's entry is one fileLimit stopped: the file its location
-// names is in `stopped` (stoppedFiles).
+// names is in `stopped` (stoppedFiles). An entry with no location is named
+// by the file's full path, which is then the one looked for: Node 18.18.0
+// prints no location field at all (seen 2026-12-13; 18.19.0 and 18.19.1 do),
+// and names a file's own entry by its full path, as stoppedFiles has it.
 function stoppedAtLimit(t, stopped) {
-  const at = locationFile(t.location ?? '');
+  if (!t.location) return stopped.has(t.name);
+  const at = locationFile(t.location);
   return at !== '' && stopped.has(at);
 }
 
@@ -694,6 +703,20 @@ export function commandResult(cmd, args, options = {}, run = spawnSync) {
 // exits: an exit before the list is read stops spawnSync's write with EPIPE,
 // and the run would read as not run instead of a skip.
 export const NO_TEST_TIMEOUT = "this node has no --test-timeout, so no test has a time limit of its own; each test file still has its own limit, and the whole run has its limit";
+// Whether `node` takes --test-timeout, asked the way LINUX_SCRIPT asks the
+// node in WSL: false only when node refuses the flag with its own "bad
+// option: --test-timeout" line, as a node older than 20.11.0 does (seen on
+// Node 18.19.1: exit 9, before it runs anything). Any other end, such as a
+// node that can't be started or fails for another reason, is a yes, so the
+// run keeps the flag and fails as it would have. `run` is spawnSync, or a
+// stand-in in a test. The release check's own run (localTestRun) and
+// dev/mutants.mjs ask this of the node they run in; before this, both passed
+// the flag to every node, and on Node 18.19.1 every run stopped at it.
+export function takesTestTimeout(node = process.execPath, run = spawnSync) {
+  const r = run(node, ['--test-timeout=1', '-e', '0'], {encoding: 'utf8', timeout: 60000});
+  return !String(r.stderr ?? '').includes('bad option: --test-timeout');
+}
+
 export const LINUX_SCRIPT = [
   'set -e',
   'command -v node >/dev/null || { while read -r _; do :; done; echo "no node in WSL" >&2; exit 127; }',
@@ -882,11 +905,17 @@ export function fileLimit(seconds) {
 // run again on its own may take, in seconds, and `fileSeconds` how long a
 // file may run in the run (fileLimit). Its stdout and stderr go into files
 // (capture), so no size stops it; the detail names one too long to read and
-// any process the run left running.
-export function localTestRun(root, save, run = groupSpawnSync, seconds = TEST_TIMEOUT_SECONDS, limit = RUN_LIMIT_SECONDS, again = 60, fileSeconds = seconds + FILE_MARGIN_SECONDS) {
-  const c = capture(run, process.execPath, [`--import=${fileLimit(fileSeconds)}`, '--test', '--test-reporter=tap', `--test-timeout=${seconds * 1000}`], {cwd: root, timeout: limit * 1000, killSignal: 'SIGKILL'}, false);
+// any process the run left running. `timeoutFlag` says whether this node
+// takes --test-timeout (takesTestTimeout); without it the run goes on with
+// each file's own limit and the run's, and the detail says so.
+export function localTestRun(root, save, run = groupSpawnSync, seconds = TEST_TIMEOUT_SECONDS, limit = RUN_LIMIT_SECONDS, again = 60, fileSeconds = seconds + FILE_MARGIN_SECONDS, timeoutFlag = takesTestTimeout()) {
+  const args = [`--import=${fileLimit(fileSeconds)}`, '--test', '--test-reporter=tap'];
+  if (timeoutFlag) args.push(`--test-timeout=${seconds * 1000}`);
+  const c = capture(run, process.execPath, args, {cwd: root, timeout: limit * 1000, killSignal: 'SIGKILL'}, false);
   const t = localResult({...c.r, stdout: c.texts[0], stderr: c.texts[1]}, save, localRerun(root, again, run));
-  return {...t, detail: `${t.detail}${c.r.left ?? ''}${c.notes.join('')}`};
+  // As in wslResult: a run with no --test-timeout says so in its detail.
+  const noLimit = timeoutFlag ? '' : `; ${NO_TEST_TIMEOUT}`;
+  return {...t, detail: `${t.detail}${noLimit}${c.r.left ?? ''}${c.notes.join('')}`};
 }
 
 // The release check's node --test run under WSL, from a copy of `repo`'s

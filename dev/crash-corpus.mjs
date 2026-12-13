@@ -31,7 +31,9 @@ import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
-const ROOT = resolve(import.meta.dirname, '..');
+// From import.meta.url, not import.meta.dirname, which Node has only from
+// 20.11.0: on Node 18.19.1 it is undefined, and importing this file failed.
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(ROOT, 'tests', 'crash-corpus.json');
 const HEAD = "import {test} from 'node:test';\nimport assert from 'node:assert/strict';\n";
 

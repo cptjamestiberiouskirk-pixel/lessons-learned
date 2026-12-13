@@ -29,9 +29,16 @@ import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:
 import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {fileLimit, takesTestTimeout} from './tap.mjs';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TAP = join(REPO, 'dev', 'tap.mjs');
+// How long one test file may run in a mutant's run on a node with no
+// --test-timeout (runOne). The two files take under 4 minutes on Linux
+// (2026-12-11), so a file still running at 30 minutes is taken as hung.
+const FILE_SECONDS = 1800;
+// What the runner prints first on such a node.
+export const NO_TIMEOUT_LINE = `-- this node has no --test-timeout, so each test file is stopped after ${FILE_SECONDS} seconds instead`;
 
 // [name, what it breaks, text in tap.mjs, what it becomes].
 export const MUTANTS = [
@@ -86,7 +93,7 @@ export const MUTANTS = [
   ['linux_no_timeout_note', 'the WSL run leaves --test-timeout out and says nothing', '*) echo "${NO_TEST_TIMEOUT}" >&2; T= ;;', '*) T= ;;'],
   ['wsl_no_timeout_detail', "the report's detail doesn't say the WSL run had no --test-timeout", "? `; ${NO_TEST_TIMEOUT}` : '';", "? '' : '';"],
   ['local_no_file_limit', 'the local run has no limit for a whole file', "[`--import=${fileLimit(fileSeconds)}`, '--test',", "['--test',"],
-  ['local_no_file_margin', "the local run's limit for a whole file is a test's", 'again = 60, fileSeconds = seconds + FILE_MARGIN_SECONDS)', 'again = 60, fileSeconds = seconds)'],
+  ['local_no_file_margin', "the local run's limit for a whole file is a test's", 'again = 60, fileSeconds = seconds + FILE_MARGIN_SECONDS, timeoutFlag', 'again = 60, fileSeconds = seconds, timeoutFlag'],
   ['wsl_no_file_margin', "the WSL run's limit for a whole file is a test's", 'limit = RUN_LIMIT_SECONDS, fileSeconds = seconds + FILE_MARGIN_SECONDS)', 'limit = RUN_LIMIT_SECONDS, fileSeconds = seconds)'],
   ['file_limit_in_runner', "the limit for a whole file starts in any node given the module, not only a file the runner started",`"if (isMainThread && process.env.NODE_TEST_CONTEXT === 'child-v8') {",`, `"if (isMainThread) {",`],
   ['file_limit_any_thread', "the limit for a whole file starts in a file's own workers too", `"if (isMainThread && process.env.NODE_TEST_CONTEXT`, `"if (true && process.env.NODE_TEST_CONTEXT`],
@@ -101,6 +108,8 @@ export const MUTANTS = [
   ['file_limit_no_top', 'fileLimit takes seconds past what setTimeout can wait for', ' && seconds * 1000 <= 2 ** 31 - 1)) throw', ')) throw'],
   ['file_limit_no_bottom', 'fileLimit takes 0 or fewer seconds', 'seconds > 0 && ', ''],
   ['stopped_any_mark', 'a file is read as stopped at its limit on any mark', "return at !== '' && stopped.has(at);", "return at !== '' && stopped.size > 0;"],
+  ['stopped_no_name_fallback', 'an entry with no location is never read as stopped', '  if (!t.location) return stopped.has(t.name);\n', ''],
+  ['stopped_any_mark_no_location', 'an entry with no location is read as stopped on any mark', 'if (!t.location) return stopped.has(t.name);', 'if (!t.location) return stopped.size > 0;'],
   ['stopped_own_lines_only', "a file's mark is looked for only in its own entry's lines", "return at !== '' && stopped.has(at);", "return at !== '' && t.diagnostics.some((l) => l.startsWith(FILE_LIMIT_MARK) && l.endsWith(FILE_LIMIT_AT + at));"],
   ['stopped_no_mark_check', 'any line naming a whole-file limit reads as a mark', 'mark >= 0 ? l.indexOf(FILE_LIMIT_AT, mark) : -1', 'l.indexOf(FILE_LIMIT_AT)'],
   ['stopped_mark_at_start', 'a mark after other text on its line is not read', 'mark >= 0 ? l.indexOf(FILE_LIMIT_AT, mark) : -1', 'mark === 0 ? l.indexOf(FILE_LIMIT_AT, mark) : -1'],
@@ -116,12 +125,21 @@ export const MUTANTS = [
   ['spawnerror_no_lines', 'a run stopped at its limit shows nothing it printed', "lines: everything(read.stdout, read.stderr, readTap(read.stdout ?? ''), rerun)};", 'lines: []};'],
   ['spawnerror_no_rerun', 'a run stopped at its limit does not run a crashed file again', "readTap(read.stdout ?? ''), rerun)};", "readTap(read.stdout ?? ''), null)};"],
   ['localresult_no_rerun_on_error', 'localResult does not pass the rerun on a stopped run', "if (r.error) return spawnError('', r, file, save, rerun);", "if (r.error) return spawnError('', r, file, save);"],
-  ['local_no_test_timeout', 'the local run has no --test-timeout', ", `--test-timeout=${seconds * 1000}`], {cwd: root", '], {cwd: root'],
+  ['local_no_test_timeout', 'the local run has no --test-timeout', 'if (timeoutFlag) args.push(`--test-timeout=${seconds * 1000}`);', ''],
+  // The Supervisor's WSL check of PR 53 at 878ef75: Node 18.19.1 has no
+  // --test-timeout, and the local run passed it anyway.
+  ['local_timeout_always', 'the local run passes --test-timeout to a node that has none', 'if (timeoutFlag) args.push(`--test-timeout', 'if (true) args.push(`--test-timeout'],
+  ['local_no_timeout_note', "the local run leaves --test-timeout out and its detail doesn't say so", "const noLimit = timeoutFlag ? '' : `; ${NO_TEST_TIMEOUT}`;", "const noLimit = '';"],
+  ['takes_any_failure_is_no', 'any failure of the check reads as no --test-timeout', "return !String(r.stderr ?? '').includes('bad option: --test-timeout');", 'return r.status === 0;'],
+  ['takes_any_bad_option', 'any bad option reads as no --test-timeout', "includes('bad option: --test-timeout');", "includes('bad option');"],
+  ['takes_always', 'every node reads as taking --test-timeout', "return !String(r.stderr ?? '').includes('bad option: --test-timeout');", 'return true;'],
+  ['takes_wrong_args', 'the check asks node about another option', "run(node, ['--test-timeout=1', '-e', '0']", "run(node, ['-e', '0']"],
+  ['signal_not_a_file', 'a file ended by a signal with no exitCode field, as on Node 18, is not read as a file', "if (f?.[1] === 'exitCode' || f?.[1] === 'signal') exited = true;", "if (f?.[1] === 'exitCode') exited = true;"],
   ['local_run_no_sigkill', 'the local run is not killed at its limit', "{cwd: root, timeout: limit * 1000, killSignal: 'SIGKILL'}, false);", '{cwd: root, timeout: limit * 1000}, false);'],
   ['local_run_no_rerun', 'the local run does not run a crashed file again', 'save, localRerun(root, again, run));', 'save, null);'],
   ['local_run_spawnsync', 'the local run leaves its processes running', 'export function localTestRun(root, save, run = groupSpawnSync,', 'export function localTestRun(root, save, run = spawnSync,'],
-  ['local_left_dropped', 'the processes a local run left are not named', "detail: `${t.detail}${c.r.left ?? ''}${c.notes.join('')}`", "detail: `${t.detail}${c.notes.join('')}`"],
-  ['local_notes_dropped', 'an output the local run could not read is not named', "detail: `${t.detail}${c.r.left ?? ''}${c.notes.join('')}`", "detail: `${t.detail}${c.r.left ?? ''}`"],
+  ['local_left_dropped', 'the processes a local run left are not named', "detail: `${t.detail}${noLimit}${c.r.left ?? ''}${c.notes.join('')}`", "detail: `${t.detail}${noLimit}${c.notes.join('')}`"],
+  ['local_notes_dropped', 'an output the local run could not read is not named', "detail: `${t.detail}${noLimit}${c.r.left ?? ''}${c.notes.join('')}`", "detail: `${t.detail}${noLimit}${c.r.left ?? ''}`"],
   // The release check passes its own run to localRerun (localTestRun), so
   // the mutant is there: localRerun's own default is used only by tests.
   ['rerun_spawnsync', 'a file run again leaves its processes running', 'localRerun(root, again, run));', 'localRerun(root, again, spawnSync));'],
@@ -230,7 +248,13 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
 // failed}, failed being the name of each test that did not pass. Once the run
 // ends it removes the run's folder, and prints a line if it could not. A test
 // gives files to run in place of the two, and remove in place of rmSync.
-export function runOne([name, , from, to], files = ['tests/tap.test.mjs', 'tests/crash-corpus.test.mjs'], remove = rmSync) {
+// `timeoutFlag` says whether this node takes --test-timeout
+// (takesTestTimeout, from dev/tap.mjs as it is, not the mutant's copy). A
+// node older than 20.11.0 stops at the flag before it runs a test (seen on
+// Node 18.19.1), so there the run goes without it, and each test file is
+// stopped after `fileSeconds` instead (fileLimit), so that a mutant that
+// makes a test hang still ends its run, as a failure.
+export function runOne([name, , from, to], files = ['tests/tap.test.mjs', 'tests/crash-corpus.test.mjs'], remove = rmSync, timeoutFlag = takesTestTimeout(), fileSeconds = FILE_SECONDS) {
   const dir = mkdtempSync(join(tmpdir(), 'tap-mutant-'));
   const file = join(dir, 'tap.mjs');
   writeFileSync(file, readFileSync(TAP, 'utf8').replace(from, () => to));
@@ -240,7 +264,8 @@ export function runOne([name, , from, to], files = ['tests/tap.test.mjs', 'tests
   mkdirSync(temp);
   const env = {...process.env, TAP_SCRIPT: file, TMPDIR: temp, TMP: temp, TEMP: temp};
   delete env.NODE_TEST_CONTEXT;
-  const child = spawn(process.execPath, ['--test', '--test-reporter=tap', '--test-timeout=120000', ...files], {cwd: REPO, env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32'});
+  const limit = timeoutFlag ? ['--test-timeout=120000'] : [`--import=${fileLimit(fileSeconds)}`];
+  const child = spawn(process.execPath, ['--test', '--test-reporter=tap', ...limit, ...files], {cwd: REPO, env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32'});
   const run = {pid: child.pid, dir};
   running.add(run);
   let out = '';
@@ -278,7 +303,9 @@ async function main(args) {
   // last ones still run: a mutant counts as caught only if this passes both
   // times, so a test that fails under load is not taken for a catch.
   const control = ['unchanged', 'nothing', '', ''];
-  const first = await runOne(control);
+  const flag = takesTestTimeout();
+  if (!flag) console.log(NO_TIMEOUT_LINE);
+  const first = await runOne(control, undefined, undefined, flag);
   console.log(`control before: ${first.how}${first.failed.map((f) => `\n  failed: ${f}`).join('')}`);
   if (first.caught) {
     console.log('-- the tests fail on tap.mjs unchanged, so no mutant was run');
@@ -289,7 +316,7 @@ async function main(args) {
   let next = 0;
   const worker = async () => {
     while (next < todo.length) {
-      const r = await runOne(todo[next++]);
+      const r = await runOne(todo[next++], undefined, undefined, flag);
       if (r.name === 'unchanged') {
         results.push(r);
         continue;

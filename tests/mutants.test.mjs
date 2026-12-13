@@ -4,8 +4,13 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {MUTANTS, misplaced} from '../dev/mutants.mjs';
+import {MUTANTS, NO_TIMEOUT_LINE, misplaced} from '../dev/mutants.mjs';
 import {spawn, spawnSync} from './child.mjs';
+
+// Whether the node these tests run on has --test-timeout: from 20.11.0 and
+// 21.2.0 (Node's doc/api/cli.md); Node 18.19.1 refuses it, exit 9.
+const [NODE_MAJOR, NODE_MINOR] = process.versions.node.split('.').map(Number);
+const HAS_TEST_TIMEOUT = NODE_MAJOR > 21 || (NODE_MAJOR === 21 && NODE_MINOR >= 2) || (NODE_MAJOR === 20 && NODE_MINOR >= 11);
 
 test('each mutant changes text that is in dev/tap.mjs exactly once', () => {
   assert.deepEqual(misplaced(), []);
@@ -317,6 +322,38 @@ test('a run gives its tests a temp folder inside its own, removes both once it e
   }
 });
 
+// The Supervisor's WSL check of PR 53 at 878ef75 (2026-12-13): a run passed
+// --test-timeout to every node, and on Node 18.19.1, which has none, each run
+// stopped at it, exit 9. A run told the node has none goes without it, and
+// each file has a limit of its own instead (fileLimit), so a test that hangs
+// still ends its run, as a failure. Told the node has it, a run passes it:
+// on a node that has none, such as this one on Node 18, that run stops at it.
+test('a run on a node with no --test-timeout goes without it, and a file that hangs is stopped at its own limit', async () => {
+  const {runOne} = await import('../dev/mutants.mjs');
+  const {mkdtempSync, rmSync, writeFileSync} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const here = mkdtempSync(join(tmpdir(), 'run-one-'));
+  try {
+    const pass = join(here, 'pass.test.mjs');
+    writeFileSync(pass, "import {test} from 'node:test';\ntest('passes', () => {});\n");
+    const hang = join(here, 'hang.test.mjs');
+    writeFileSync(hang, "import {test} from 'node:test';\ntest('HANGMARK hangs', () => new Promise(() => { setInterval(() => {}, 1000); }));\n");
+    assert.deepEqual(await runOne(['passes', 'nothing', '', ''], [pass], undefined, false, 2), {name: 'passes', caught: false, how: 'exit 0, 1 pass, 0 fail, 0 cancelled', failed: []});
+    const start = Date.now();
+    const hung = await runOne(['hangs', 'nothing', '', ''], [hang], undefined, false, 2);
+    assert.ok(Date.now() - start < 30_000, `took ${Date.now() - start} ms`);
+    assert.equal(hung.caught, true, JSON.stringify(hung));
+    assert.match(hung.how, /^exit 1, 0 pass, 1 fail, 0 cancelled$/);
+    const told = await runOne(['passes', 'nothing', '', ''], [pass], undefined, true, 2);
+    assert.deepEqual(told, HAS_TEST_TIMEOUT
+      ? {name: 'passes', caught: false, how: 'exit 0, 1 pass, 0 fail, 0 cancelled', failed: []}
+      : {name: 'passes', caught: true, how: 'exit 9, ? pass, ? fail, ? cancelled', failed: []});
+  } finally {
+    rmSync(here, {recursive: true, force: true});
+  }
+});
+
 // The runner stopped with SIGTERM while a test run goes stops that run and
 // every process it started, and removes its folder, so nothing is left. It is
 // stopped once the run's tests have made a folder of their own (tap.test.mjs's
@@ -374,7 +411,8 @@ test('the runner stopped with SIGTERM leaves no test run going and no folder', {
     if (process.platform === 'linux') assert.notDeepEqual(left(join(temp, 'tap-mutant-')), [], 'the run is seen running before the stop');
     runner.kill('SIGTERM');
     assert.deepEqual(await within(end, 30000), {status: 130, signal: null});
-    assert.equal(out, '', 'the runner printed nothing, so it removed every folder');
+    // On a node with no --test-timeout it prints that first, and nothing else.
+    assert.equal(out, HAS_TEST_TIMEOUT ? '' : `${NO_TIMEOUT_LINE}\n`, 'the runner printed no other line, so it removed every folder');
     assert.deepEqual(readdirSync(temp), []);
     // The test watcher stops a child in a group of its own within about 200
     // ms of its run ending.

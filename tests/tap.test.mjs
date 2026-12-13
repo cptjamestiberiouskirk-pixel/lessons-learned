@@ -17,7 +17,43 @@ import {spawn as nodeSpawn, spawnSync as nodeSpawnSync} from 'node:child_process
 import {spawnSync} from './child.mjs';
 
 const MODULE = process.env.TAP_SCRIPT ? pathToFileURL(resolve(process.env.TAP_SCRIPT)).href : new URL('../dev/tap.mjs', import.meta.url).href;
-const {readTap, tapRecord, printable, runSaver, testResult, localResult, wslResult, LINUX_SCRIPT, localRerun, wslRerun, RERUN_SCRIPT, localTestRun, wslTestRun, TEST_TIMEOUT_SECONDS, RUN_LIMIT_SECONDS, FILE_MARGIN_SECONDS, FILE_LIMIT_MARK, FILE_LIMIT_AT, FILE_LIMIT_FAILED, fileLimit, rerunClean, rerunLimit, READ_LIMIT, RERUN_BUDGET_SECONDS, groupSpawnSync, leftInGroup, wslClean, commandResult, NO_TEST_TIMEOUT} = await import(MODULE);
+const {readTap, tapRecord, printable, runSaver, testResult, localResult, wslResult, LINUX_SCRIPT, localRerun, wslRerun, RERUN_SCRIPT, localTestRun, wslTestRun, TEST_TIMEOUT_SECONDS, RUN_LIMIT_SECONDS, FILE_MARGIN_SECONDS, FILE_LIMIT_MARK, FILE_LIMIT_AT, FILE_LIMIT_FAILED, fileLimit, rerunClean, rerunLimit, READ_LIMIT, RERUN_BUDGET_SECONDS, groupSpawnSync, leftInGroup, wslClean, commandResult, NO_TEST_TIMEOUT, takesTestTimeout} = await import(MODULE);
+
+// The node these tests run on, and what its TAP looks like, so that each
+// test that runs Node for real expects that node's own output. Worked out
+// from the version, not from takesTestTimeout, which is under test. Node has
+// --test-timeout from 20.11.0 and 21.2.0 (Node's doc/api/cli.md); an older
+// node refuses it, "bad option", exit 9 (seen on Node 18.19.1). Node 18's
+// runner (seen on 18.18.0 and 18.19.1, 2026-12-13; no Node 19 or 20 has been tried)
+// names a file's own entry by its full path, not from the run's folder;
+// prints no type field; and of exitCode and signal prints only the one that
+// is set, where Node 22 and 24 print both, one of them ~. Node 18.18.0
+// prints no location field at all; 18.19.0 and 18.19.1 do (all three seen
+// 2026-12-13).
+const [NODE_MAJOR, NODE_MINOR] = process.versions.node.split('.').map(Number);
+const HAS_TEST_TIMEOUT = NODE_MAJOR > 21 || (NODE_MAJOR === 21 && NODE_MINOR >= 2) || (NODE_MAJOR === 20 && NODE_MINOR >= 11);
+const NODE18_TAP = NODE_MAJOR === 18;
+const HAS_LOCATION = NODE_MAJOR > 18 || (NODE_MAJOR === 18 && NODE_MINOR >= 19);
+// A location line, or none on a node that prints none.
+const locLine = (line) => (HAS_LOCATION ? [line] : []);
+// A file entry's type line, and its exitCode and signal lines for a file that
+// exited with `code` or was ended by `signal`, as this node prints them.
+const TYPE_LINE = NODE18_TAP ? [] : ["  type: 'test'"];
+const endLines = (code, signal = null) => {
+  if (!NODE18_TAP) return [`  exitCode: ${code ?? '~'}`, `  signal: ${signal === null ? '~' : `'${signal}'`}`];
+  return code !== null ? [`  exitCode: ${code}`] : [`  signal: '${signal}'`];
+};
+// A file fileLimit ended: Windows has no signals, and there libuv ends a
+// process sent SIGKILL with exit code 1, as GitHub's Windows runner showed
+// for SIGTERM.
+const KILLED_LINES = process.platform === 'win32' ? endLines(1) : endLines(null, 'SIGKILL');
+// What the release check's own run adds to its detail on a node with no
+// --test-timeout (localTestRun, which asks the node it runs in).
+const NO_FLAG_NOTE = HAS_TEST_TIMEOUT ? '' : `; ${NO_TEST_TIMEOUT}`;
+// The "not ok" line of a file's own entry, `name` being its path from the
+// run's folder, with / between parts: on Node 18, its full path, which ends
+// with that name.
+const fileEntry = (name) => (NODE18_TAP ? new RegExp(`^not ok: .+[/\\\\]${name.split('/').map((p) => p.replace(/[.]/g, '[.]')).join('[/\\\\]')}$`) : `not ok: ${name}`);
 
 const folders = [];
 after(() => folders.forEach((f) => rmSync(f, {recursive: true, force: true})));
@@ -427,6 +463,112 @@ test('a crashed file is shown with every "#" line printed before its entry', () 
     '  # Node.js v22.23.5',
     'other "#" lines in the run, each shown here only:',
     '  # printed by c file',
+  ]);
+});
+
+// The Supervisor's WSL check of PR 53 at 878ef75 (2026-12-13): Node 18.19.1
+// prints only the one of exitCode and signal that is set, so a file
+// fileLimit ended with SIGKILL has a signal field and no exitCode. Read as a
+// test, not a file, it was not run again, and what it printed, its marker
+// and the limit's own line, went under "other" lines. The TAP below is what
+// Node 18.19.1 printed for the release check's run of a passing file, a
+// failing test, a file that exits 4 and a file that never ends, stopped at
+// 6 seconds (the folder written as /x, the stack lines in Node's own files
+// cut). Node 18 names a file's own entry by its full path and gives no type
+// field.
+const NODE18_RUN_TAP = tap(
+  '# Subtest: fine', 'ok 1 - fine', '  ---', '  duration_ms: 1.02521', '  ...',
+  '# Subtest: wrong', 'not ok 2 - wrong', '  ---', '  duration_ms: 0.748146', "  location: 'file:///x/tests/b-fail.test.mjs:2:1'", "  failureType: 'testCodeFailure'", "  error: 'BMARK wrong'", "  code: 'ERR_TEST_FAILURE'", '  stack: |-', '    TestContext.<anonymous> (file:///x/tests/b-fail.test.mjs:2:29)', '  ...',
+  '# CMARK reason',
+  '# Subtest: /x/tests/c-crash.test.mjs', 'not ok 3 - /x/tests/c-crash.test.mjs', '  ---', '  duration_ms: 113.33484', "  location: '/x/tests/c-crash.test.mjs:1:1'", "  failureType: 'testCodeFailure'", '  exitCode: 4', "  error: 'test failed'", "  code: 'ERR_TEST_FAILURE'", '  ...',
+  '# DMARK hang',
+  '# stopped by the release check after 6 seconds, its limit for a whole file: /x/tests/d-hang.test.mjs',
+  '# Subtest: /x/tests/d-hang.test.mjs', 'not ok 4 - /x/tests/d-hang.test.mjs', '  ---', '  duration_ms: 6132.94573', "  location: '/x/tests/d-hang.test.mjs:1:1'", "  failureType: 'testCodeFailure'", "  signal: 'SIGKILL'", "  error: 'test failed'", "  code: 'ERR_TEST_FAILURE'", '  ...',
+  '1..4', '# tests 4', '# suites 0', '# pass 1', '# fail 3', '# cancelled 0', '# skipped 0', '# todo 0', '# duration_ms 6248.408892',
+);
+
+test('a file Node 18 ended with a signal, with no exitCode field, is read as a file and run again', () => {
+  const stop = `${FILE_LIMIT_MARK}6 seconds${FILE_LIMIT_AT}/x/tests/d-hang.test.mjs`;
+  assert.deepEqual(readTap(NODE18_RUN_TAP).failing.map((t) => [t.name, t.file, t.diagnostics]), [
+    ['wrong', false, ['CMARK reason']],
+    ['/x/tests/c-crash.test.mjs', true, ['CMARK reason']],
+    ['/x/tests/d-hang.test.mjs', true, ['DMARK hang', stop]],
+  ]);
+  const asked = [];
+  const r = tapRecord(NODE18_RUN_TAP, 1, '', null, (name, location, seconds) => {
+    asked.push([name, location, seconds]);
+    return {how: 'RERUNMARK', lines: []};
+  });
+  assert.equal(r.detail, '1 pass, 3 fail, 0 skipped (exit 1)');
+  // The file that exited is run again for twice the time it ran; the file
+  // fileLimit stopped for the plain rerun limit (null), as on Node 22 and 24.
+  assert.deepEqual(asked.map(([name, location, seconds]) => [name, location, seconds === null ? null : typeof seconds]), [
+    ['/x/tests/c-crash.test.mjs', '/x/tests/c-crash.test.mjs:1:1', 'number'],
+    ['/x/tests/d-hang.test.mjs', '/x/tests/d-hang.test.mjs:1:1', null],
+  ]);
+  const hang = r.lines.indexOf('not ok: /x/tests/d-hang.test.mjs');
+  assert.deepEqual(r.lines.slice(hang), [
+    'not ok: /x/tests/d-hang.test.mjs',
+    '  error: test failed',
+    '  duration_ms: 6132.94573',
+    "  location: '/x/tests/d-hang.test.mjs:1:1'",
+    "  failureType: 'testCodeFailure'",
+    "  signal: 'SIGKILL'",
+    "  code: 'ERR_TEST_FAILURE'",
+    '  # DMARK hang',
+    `  # ${stop}`,
+    '  run again on its own: RERUNMARK',
+  ]);
+});
+
+// The same run on Node 18.18.0, the oldest node the PLAYBOOK names for the
+// WSL run (2026-12-13; the folder written as /x, the stack lines in Node's
+// own files cut): no entry has a location field. A file's own entry is still
+// named by its full path, which is the path fileLimit's line names, so the
+// file it stopped is found by its name. Before, an entry with no location
+// was never read as stopped, and d-hang was run again for twice the time it
+// ran instead of for the plain rerun limit.
+const NODE1818_RUN_TAP = tap(
+  '# Subtest: fine', 'ok 1 - fine', '  ---', '  duration_ms: 0.604961', '  ...',
+  '# Subtest: wrong', 'not ok 2 - wrong', '  ---', '  duration_ms: 0.6822', "  failureType: 'testCodeFailure'", "  error: 'BMARK wrong'", "  code: 'ERR_TEST_FAILURE'", '  stack: |-', '    TestContext.<anonymous> (file:///x/tests/b-fail.test.mjs:2:29)', '  ...',
+  '# CMARK reason',
+  '# Subtest: /x/tests/c-crash.test.mjs', 'not ok 3 - /x/tests/c-crash.test.mjs', '  ---', '  duration_ms: 111.583753', "  failureType: 'testCodeFailure'", '  exitCode: 4', "  error: 'test failed'", "  code: 'ERR_TEST_FAILURE'", '  ...',
+  '# DMARK hang',
+  '# stopped by the release check after 6 seconds, its limit for a whole file: /x/tests/d-hang.test.mjs',
+  '# Subtest: /x/tests/d-hang.test.mjs', 'not ok 4 - /x/tests/d-hang.test.mjs', '  ---', '  duration_ms: 6155.230288', "  failureType: 'testCodeFailure'", "  signal: 'SIGKILL'", "  error: 'test failed'", "  code: 'ERR_TEST_FAILURE'", '  ...',
+  '1..4', '# tests 4', '# suites 0', '# pass 1', '# fail 3', '# cancelled 0', '# skipped 0', '# todo 0', '# duration_ms 6280.435177',
+);
+
+test('a file Node 18.18 stopped at its limit, with no location field, is run again for the plain rerun limit', () => {
+  const stop = `${FILE_LIMIT_MARK}6 seconds${FILE_LIMIT_AT}/x/tests/d-hang.test.mjs`;
+  assert.deepEqual(readTap(NODE1818_RUN_TAP).failing.map((t) => [t.name, t.file, t.diagnostics]), [
+    ['wrong', false, ['CMARK reason']],
+    ['/x/tests/c-crash.test.mjs', true, ['CMARK reason']],
+    ['/x/tests/d-hang.test.mjs', true, ['DMARK hang', stop]],
+  ]);
+  const asked = [];
+  const r = tapRecord(NODE1818_RUN_TAP, 1, '', null, (name, location, seconds) => {
+    asked.push([name, location, seconds]);
+    return {how: 'RERUNMARK', lines: []};
+  });
+  assert.equal(r.detail, '1 pass, 3 fail, 0 skipped (exit 1)');
+  // The file that exited is not one fileLimit stopped, so it is run again
+  // for twice the time it ran; the stopped file for the plain limit (null).
+  assert.deepEqual(asked.map(([name, location, seconds]) => [name, location, seconds === null ? null : typeof seconds]), [
+    ['/x/tests/c-crash.test.mjs', '', 'number'],
+    ['/x/tests/d-hang.test.mjs', '', null],
+  ]);
+  const hang = r.lines.indexOf('not ok: /x/tests/d-hang.test.mjs');
+  assert.deepEqual(r.lines.slice(hang), [
+    'not ok: /x/tests/d-hang.test.mjs',
+    '  error: test failed',
+    '  duration_ms: 6155.230288',
+    "  failureType: 'testCodeFailure'",
+    "  signal: 'SIGKILL'",
+    "  code: 'ERR_TEST_FAILURE'",
+    '  # DMARK hang',
+    `  # ${stop}`,
+    '  run again on its own: RERUNMARK',
   ]);
 });
 
@@ -1547,20 +1689,24 @@ test('the WSL script that ends early at a folder it can\'t enter is a failure th
 // --test-timeout, and its third as the module each file loads first
 // (fileLimit), so a file that never ends is stopped and reported: by Node at
 // 2 seconds up to Node 22, and by fileLimit at 4 from Node 24, which applies
-// --test-timeout to each test only.
+// --test-timeout to each test only. A node with no --test-timeout, such as
+// Node 18.19.1 in WSL, runs without it, and fileLimit stops the file at 4
+// (seen on Node 18.19.1, 2026-12-13).
 test('the WSL script stops a file that never ends at the time limit it is given', {skip: LINUX}, () => {
   const repo = scratch();
   writeFileSync(join(repo, 'h.test.mjs'), "console.log('HANGMARK'); setInterval(() => {}, 1000);\n");
   const r = spawnSync('/bin/sh', ['-c', LINUX_SCRIPT, 'sh', repo, '2000', fileLimit(4)], {input: 'h.test.mjs\0', encoding: 'utf8', env: env(`${dirname(process.execPath)}${delimiter}${process.env.PATH}`), timeout: 60_000, killSignal: 'SIGKILL'});
   assert.equal(r.status, 1, r.stderr);
   const t = wslResult(r, () => '');
-  const perTest = Number(process.versions.node.split('.')[0]) >= 24;
-  const stopped = (seconds) => ['  error: test failed', /^  duration_ms: \d+(\.\d+)?$/, "  type: 'test'", /^  location: '.+\/h\.test\.mjs:1:1'$/, "  failureType: 'testCodeFailure'", '  exitCode: ~', "  signal: 'SIGKILL'", "  code: 'ERR_TEST_FAILURE'", '  # HANGMARK', new RegExp(`^  # stopped by the release check after ${seconds} seconds, its limit for a whole file: /.+/h[.]test[.]mjs$`)];
-  const how = perTest
+  const perTest = NODE_MAJOR >= 24;
+  const stopped = (seconds) => ['  error: test failed', /^  duration_ms: \d+(\.\d+)?$/, ...TYPE_LINE, ...locLine(/^  location: '.+\/h\.test\.mjs:1:1'$/), "  failureType: 'testCodeFailure'", ...endLines(null, 'SIGKILL'), "  code: 'ERR_TEST_FAILURE'", '  # HANGMARK', new RegExp(`^  # stopped by the release check after ${seconds} seconds, its limit for a whole file: /.+/h[.]test[.]mjs$`)];
+  // The script's own line on a node with no --test-timeout (LINUX_SCRIPT).
+  const runnerLines = ["the runner's stderr:", /^  node v\d+\.\d+\.\d+$/, ...(HAS_TEST_TIMEOUT ? [] : [`  ${NO_TEST_TIMEOUT}`])];
+  const how = perTest || !HAS_TEST_TIMEOUT
     ? stopped(4)
     : ['  error: test timed out after 2000ms', /^  duration_ms: \d+(\.\d+)?$/, "  type: 'test'", /^  location: '.+\/h\.test\.mjs:1:1'$/, "  failureType: 'testTimeoutFailure'", "  code: 'ERR_TEST_FAILURE'", '  # HANGMARK'];
   const check = (lines, rows) => {
-    const want = ['not ok: h.test.mjs', ...rows, "the runner's stderr:", /^  node v\d+\.\d+\.\d+$/];
+    const want = [fileEntry('h.test.mjs'), ...rows, ...runnerLines];
     assert.equal(lines.length, want.length, JSON.stringify(lines));
     want.forEach((w, i) => (typeof w === 'string' ? assert.equal(lines[i], w) : assert.match(lines[i], w)));
   };
@@ -1574,27 +1720,30 @@ test('the WSL script stops a file that never ends at the time limit it is given'
   // checked on Node 24 too. Node 22 stops its whole file at 2 seconds and
   // names no test; Node 24 names the test at 2 seconds, and fileLimit then
   // stops the file at 4, its mark coming under that test (seen on Node
-  // 22.23.5 and 24.22.3). With no --test-timeout, each version shows the
-  // file stopped at 4 seconds instead.
+  // 22.23.5 and 24.22.3). With no --test-timeout, the file is stopped at 4
+  // seconds instead, and Node 18.19.1 names neither the test nor its own
+  // time limit, as the file ended before the test did.
   writeFileSync(join(repo, 't.test.mjs'), "import {test} from 'node:test';\nconsole.log('TMARK');\ntest('hangs', () => new Promise(() => { setInterval(() => {}, 1000); }));\n");
   const each = spawnSync('/bin/sh', ['-c', LINUX_SCRIPT, 'sh', repo, '2000', fileLimit(4)], {input: 't.test.mjs\0', encoding: 'utf8', env: env(`${dirname(process.execPath)}${delimiter}${process.env.PATH}`), timeout: 60_000, killSignal: 'SIGKILL'});
   assert.equal(each.status, 1, each.stderr);
   const tMark = /^  # stopped by the release check after 4 seconds, its limit for a whole file: \/.+\/t[.]test[.]mjs$/;
-  const eachWant = perTest
+  const eachWant = !HAS_TEST_TIMEOUT
+    ? [fileEntry('t.test.mjs'), '  error: test failed', /^  duration_ms: \d+(\.\d+)?$/, ...TYPE_LINE, ...locLine(/^  location: '.+\/t\.test\.mjs:1:1'$/), "  failureType: 'testCodeFailure'", ...endLines(null, 'SIGKILL'), "  code: 'ERR_TEST_FAILURE'", '  # TMARK', tMark]
+    : perTest
     ? ['not ok: hangs', '  error: test timed out after 2000ms', /^  duration_ms: \d+(\.\d+)?$/, "  type: 'test'", /^  location: '.+\/t\.test\.mjs:3:1'$/, "  failureType: 'testTimeoutFailure'", "  code: 'ERR_TEST_FAILURE'", tMark, 'other "#" lines in the run, each shown here only:', '  # TMARK']
     : ['not ok: t.test.mjs', '  error: test timed out after 2000ms', /^  duration_ms: \d+(\.\d+)?$/, "  type: 'test'", /^  location: '.+\/t\.test\.mjs:1:1'$/, "  failureType: 'testTimeoutFailure'", "  code: 'ERR_TEST_FAILURE'", '  # TMARK'];
   const match = (lines, want) => {
     assert.equal(lines.length, want.length, JSON.stringify(lines));
     want.forEach((w, i) => (typeof w === 'string' ? assert.equal(lines[i], w) : assert.match(lines[i], w)));
   };
-  match(wslResult(each, () => '').lines, [...eachWant, "the runner's stderr:", /^  node v\d+\.\d+\.\d+$/]);
+  match(wslResult(each, () => '').lines, [...eachWant, ...runnerLines]);
   // Review round 7 (finding 1): a file that wrote to stderr with no newline
   // at the end just before its limit. The mark still gets a line of its own
   // (seen on Node 22.23.5 and 24.22.3).
   writeFileSync(join(repo, 'p.test.mjs'), "process.stderr.write('PARTIAL');\nsetInterval(() => {}, 1000);\n");
   const part = spawnSync('/bin/sh', ['-c', LINUX_SCRIPT, 'sh', repo, '600000', fileLimit(3)], {input: 'p.test.mjs\0', encoding: 'utf8', env: env(`${dirname(process.execPath)}${delimiter}${process.env.PATH}`), timeout: 60_000, killSignal: 'SIGKILL'});
   assert.equal(part.status, 1, part.stderr);
-  match(wslResult(part, () => '').lines, ['not ok: p.test.mjs', '  error: test failed', /^  duration_ms: \d+(\.\d+)?$/, "  type: 'test'", /^  location: '.+\/p\.test\.mjs:1:1'$/, "  failureType: 'testCodeFailure'", '  exitCode: ~', "  signal: 'SIGKILL'", "  code: 'ERR_TEST_FAILURE'", '  # PARTIAL', /^  # stopped by the release check after 3 seconds, its limit for a whole file: \/.+\/p[.]test[.]mjs$/, "the runner's stderr:", /^  node v\d+\.\d+\.\d+$/]);
+  match(wslResult(part, () => '').lines, [fileEntry('p.test.mjs'), '  error: test failed', /^  duration_ms: \d+(\.\d+)?$/, ...TYPE_LINE, ...locLine(/^  location: '.+\/p\.test\.mjs:1:1'$/), "  failureType: 'testCodeFailure'", ...endLines(null, 'SIGKILL'), "  code: 'ERR_TEST_FAILURE'", '  # PARTIAL', /^  # stopped by the release check after 3 seconds, its limit for a whole file: \/.+\/p[.]test[.]mjs$/, ...runnerLines]);
 });
 
 // Codex's review of PR 53, on 5aa25d3: a node in WSL older than 20.11 has no
@@ -1632,7 +1781,8 @@ test('the WSL script runs without --test-timeout on a node that has none, and sa
   const t = wslResult(hung, () => '');
   assert.equal(t.status, 'FAIL');
   assert.ok(t.detail.endsWith(`; ${NO_TEST_TIMEOUT}`), t.detail);
-  const want = ['not ok: h.test.mjs', '  error: test failed', /^  duration_ms: \d+(\.\d+)?$/, "  type: 'test'", /^  location: '.+\/h\.test\.mjs:1:1'$/, "  failureType: 'testCodeFailure'", '  exitCode: ~', "  signal: 'SIGKILL'", "  code: 'ERR_TEST_FAILURE'", '  # OLDNODEMARK', /^  # stopped by the release check after 4 seconds, its limit for a whole file: \/.+\/h[.]test[.]mjs$/, "the runner's stderr:", '  node v18.19.1', `  ${NO_TEST_TIMEOUT}`];
+  // The entry is in the shape of the node the stand-in runs: this test's own.
+  const want = [fileEntry('h.test.mjs'), '  error: test failed', /^  duration_ms: \d+(\.\d+)?$/, ...TYPE_LINE, ...locLine(/^  location: '.+\/h\.test\.mjs:1:1'$/), "  failureType: 'testCodeFailure'", ...endLines(null, 'SIGKILL'), "  code: 'ERR_TEST_FAILURE'", '  # OLDNODEMARK', /^  # stopped by the release check after 4 seconds, its limit for a whole file: \/.+\/h[.]test[.]mjs$/, "the runner's stderr:", '  node v18.19.1', `  ${NO_TEST_TIMEOUT}`];
   assert.equal(t.lines.length, want.length, JSON.stringify(t.lines));
   want.forEach((w, i) => (typeof w === 'string' ? assert.equal(t.lines[i], w) : assert.match(t.lines[i], w)));
   // Only node's own "bad option: --test-timeout" means the flag is missing.
@@ -1644,9 +1794,18 @@ test('the WSL script runs without --test-timeout on a node that has none, and sa
   const log = join(bin2, 'args.txt');
   writeFileSync(join(bin2, 'node'), ['#!/bin/sh', 'for a in "$@"; do case $a in -e) echo BROKENMARK >&2; exit 1;; esac; done', `printf '%s\\n' "$*" >> ${JSON.stringify(log)}`, `exec ${JSON.stringify(process.execPath)} "$@"`, ''].join('\n'), {mode: 0o755});
   const broken = spawnSync('/bin/sh', ['-c', LINUX_SCRIPT, 'sh', repo, '2000', fileLimit(4)], {input: 'a.test.mjs\0', encoding: 'utf8', env: env(`${bin2}${delimiter}${process.env.PATH}`), timeout: 60_000, killSignal: 'SIGKILL'});
-  assert.equal(broken.status, 0, broken.stderr);
-  assert.equal(broken.stderr, `node ${process.version}\n`);
-  assert.equal(wslResult(broken, () => '').detail, `WSL, ${process.version}: 1 pass, 0 fail, 0 skipped`);
+  if (HAS_TEST_TIMEOUT) {
+    assert.equal(broken.status, 0, broken.stderr);
+    assert.equal(broken.stderr, `node ${process.version}\n`);
+    assert.equal(wslResult(broken, () => '').detail, `WSL, ${process.version}: 1 pass, 0 fail, 0 skipped`);
+  } else {
+    // This test's own node has no --test-timeout either, so the run it is
+    // given the flag fails at it, as any such run would have before the
+    // script asked (seen on Node 18.19.1).
+    assert.equal(broken.status, 9, broken.stderr);
+    assert.equal(broken.stderr, `node ${process.version}\n${process.execPath}: bad option: --test-timeout=2000\n`);
+    assert.equal(wslResult(broken, () => '').detail, `WSL, ${process.version}: no result: no "# pass N" line in its output (exit 9)`);
+  }
   const ran = readFileSync(log, 'utf8').split('\n');
   assert.deepEqual(ran.filter((l) => l.includes('--test ')).map((l) => l.endsWith(' --test-timeout=2000')), [true], ran.join('\n'));
 });
@@ -1655,7 +1814,9 @@ test('the WSL script runs without --test-timeout on a node that has none, and sa
 // real on a small repo: a failing test, a crashed file and a file that never
 // ends, each crashed or stopped file run again. Up to Node 22, Node's
 // --test-timeout stops the file that never ends, at 3 seconds; from Node 24,
-// which applies it to each test only, fileLimit does, at 6. A stand-in for spawnSync
+// which applies it to each test only, fileLimit does, at 6, and so it does on
+// a node with no --test-timeout, which the run then goes without and says so
+// (seen on Node 18.19.1, 2026-12-13). A stand-in for spawnSync
 // takes out NODE_TEST_CONTEXT, which this test's own runner sets. It is Node's
 // own spawnSync, as the one in child.mjs throws at a child's time limit, and
 // here the file run again is meant to reach its limit. The limits passed in
@@ -1673,9 +1834,10 @@ test('the release check\'s node --test run stops a file that never ends, and run
   const start = Date.now();
   const r = localTestRun(root, () => '; saved', run, 3, 120, 4, 6);
   assert.ok(Date.now() - start < 60_000, `took ${Date.now() - start} ms`);
-  const perTest = Number(process.versions.node.split('.')[0]) >= 24;
+  // Whether fileLimit, not Node's own --test-timeout, stops d-hang.test.mjs.
+  const byFile = NODE_MAJOR >= 24 || !HAS_TEST_TIMEOUT;
   assert.equal(r.status, 'FAIL');
-  assert.equal(r.detail, perTest ? '1 pass, 3 fail, 0 skipped (exit 1); saved' : '1 pass, 2 fail, 1 cancelled, 0 skipped (exit 1); saved');
+  assert.equal(r.detail, `${byFile ? '1 pass, 3 fail, 0 skipped (exit 1); saved' : '1 pass, 2 fail, 1 cancelled, 0 skipped (exit 1); saved'}${NO_FLAG_NOTE}`);
   // Review round 4, third review (finding 14): the whole report, with only
   // what changes from run to run or between Node versions put in a fixed
   // form: each duration, the scratch folder, and the run of stack lines in
@@ -1691,6 +1853,8 @@ test('the release check\'s node --test run stops a file that never ends, and run
   const file = (p) => p.split('/').join(sep);
   const quoted = (p) => file(p).split(B).join(B + B);
   const forms = [realpathSync(root), root].flatMap((p) => [[pathToFileURL(p).href, 'file://ROOT'], [p.split(B).join(B + B), 'ROOT'], [p, 'ROOT']]);
+  // A file's own entry, which Node 18 names by its full path.
+  const own = (p) => (NODE18_TAP ? `ROOT${file(`/${p}`)}` : file(p));
   const fixed = [];
   for (const l of r.lines) {
     const line = forms.reduce((s, [from, to]) => s.split(from).join(to), l.replace(/duration_ms: [\d.]+$/, 'duration_ms: N'));
@@ -1701,36 +1865,34 @@ test('the release check\'s node --test run stops a file that never ends, and run
     'not ok: wrong',
     '  error: BMARK wrong',
     '  duration_ms: N',
-    "  type: 'test'",
-    `  location: 'ROOT${quoted('/tests/b-fail.test.mjs')}:2:1'`,
+    ...TYPE_LINE,
+    // Node 18 gives a test's location as a file URL.
+    ...locLine(NODE18_TAP ? "  location: 'file://ROOT/tests/b-fail.test.mjs:2:1'" : `  location: 'ROOT${quoted('/tests/b-fail.test.mjs')}:2:1'`),
     "  failureType: 'testCodeFailure'",
     "  code: 'ERR_TEST_FAILURE'",
     '  stack: |-',
     '    TestContext.<anonymous> (file://ROOT/tests/b-fail.test.mjs:2:29)',
     "    (stack lines in Node's own files)",
     '  # CMARK reason',
-    `not ok: ${file('tests/c-crash.test.mjs')}`,
+    `not ok: ${own('tests/c-crash.test.mjs')}`,
     '  error: test failed',
     '  duration_ms: N',
-    "  type: 'test'",
-    `  location: 'ROOT${quoted('/tests/c-crash.test.mjs')}:1:1'`,
+    ...TYPE_LINE,
+    ...locLine(`  location: 'ROOT${quoted('/tests/c-crash.test.mjs')}:1:1'`),
     "  failureType: 'testCodeFailure'",
-    '  exitCode: 4',
-    '  signal: ~',
+    ...endLines(4),
     "  code: 'ERR_TEST_FAILURE'",
     '  # CMARK reason',
     `  run again on its own: node ${file('tests/c-crash.test.mjs')}, exit 4`,
     '  | CMARK reason',
-    `not ok: ${file('tests/d-hang.test.mjs')}`,
-    ...(perTest ? [
+    `not ok: ${own('tests/d-hang.test.mjs')}`,
+    ...(byFile ? [
       '  error: test failed',
       '  duration_ms: N',
-      "  type: 'test'",
-      `  location: 'ROOT${quoted('/tests/d-hang.test.mjs')}:1:1'`,
+      ...TYPE_LINE,
+      ...locLine(`  location: 'ROOT${quoted('/tests/d-hang.test.mjs')}:1:1'`),
       "  failureType: 'testCodeFailure'",
-      // Windows has no signals: there libuv ends a process sent SIGKILL with
-      // exit code 1, as GitHub's Windows runner showed for SIGTERM.
-      ...(process.platform === 'win32' ? ['  exitCode: 1', '  signal: ~'] : ['  exitCode: ~', "  signal: 'SIGKILL'"]),
+      ...KILLED_LINES,
       "  code: 'ERR_TEST_FAILURE'",
       '  # DMARK hang',
       `  # stopped by the release check after 6 seconds, its limit for a whole file: ROOT${file('/tests/d-hang.test.mjs')}`,
@@ -1755,7 +1917,8 @@ test('the release check\'s node --test run stops a file that never ends, and run
 // before they end. A file that ends, one that starts a worker of its own and
 // a test that takes a while but less than the limit all pass, and the run
 // itself is not stopped: the runner doesn't load the module, only each file
-// it starts does.
+// it starts does. A node with no --test-timeout (Node 18.19.1) is given
+// none, and names each file's own entry by its full path.
 test('fileLimit stops each test file that runs past its limit, and only such a file', () => {
   const root = scratch();
   writeFileSync(join(root, 'busy.test.mjs'), "console.log('BUSYMARK');\nfor (;;) {}\n");
@@ -1768,7 +1931,7 @@ test('fileLimit stops each test file that runs past its limit, and only such a f
   const clean = {...process.env};
   delete clean.NODE_TEST_CONTEXT;
   const start = Date.now();
-  const r = nodeSpawnSync(process.execPath, [`--import=${fileLimit(3)}`, '--test', '--test-reporter=tap', '--test-timeout=600000'], {cwd: root, env: clean, encoding: 'utf8', timeout: 120_000, killSignal: 'SIGKILL'});
+  const r = nodeSpawnSync(process.execPath, [`--import=${fileLimit(3)}`, '--test', '--test-reporter=tap', ...(HAS_TEST_TIMEOUT ? ['--test-timeout=600000'] : [])], {cwd: root, env: clean, encoding: 'utf8', timeout: 120_000, killSignal: 'SIGKILL'});
   const took = Date.now() - start;
   assert.equal(r.error, undefined, String(r.error));
   assert.ok(took >= 3000 && took < 60_000, `took ${took} ms`);
@@ -1780,14 +1943,16 @@ test('fileLimit stops each test file that runs past its limit, and only such a f
   assert.equal(t.detail, '2 pass, 2 fail, 0 skipped (exit 1)', r.stdout);
   // Each stopped file is run again for the plain rerun limit (null), as a
   // file Node stopped is, not for twice the time it ran.
-  assert.deepEqual(asked, [['busy.test.mjs', null], ['timer.test.mjs', null]]);
-  const killed = process.platform === 'win32' ? ['  exitCode: 1', '  signal: ~'] : ['  exitCode: ~', "  signal: 'SIGKILL'"];
+  // The name of a file's own entry: on Node 18, its full path, from the
+  // folder's path or its real path.
+  const named = (name, as) => (NODE18_TAP ? [join(root, name), join(realpathSync(root), name)].includes(as) : as === name);
+  assert.deepEqual(asked.map(([n, seconds]) => [['busy.test.mjs', 'timer.test.mjs'].find((f) => named(f, n)) ?? n, seconds]), [['busy.test.mjs', null], ['timer.test.mjs', null]]);
   for (const [name, mark] of [['busy.test.mjs', null], ['timer.test.mjs', '  # TIMERMARK']]) {
-    const at = t.lines.indexOf(`not ok: ${name}`);
+    const at = t.lines.findIndex((l) => l.startsWith('not ok: ') && named(name, l.slice('not ok: '.length)));
     assert.ok(at >= 0, JSON.stringify(t.lines));
     const end = t.lines.indexOf('  run again on its own: not run here', at);
     const entry = t.lines.slice(at, end);
-    for (const l of [...killed, '  error: test failed']) assert.ok(entry.includes(l), `${l} in ${JSON.stringify(entry)}`);
+    for (const l of [...KILLED_LINES, '  error: test failed']) assert.ok(entry.includes(l), `${l} in ${JSON.stringify(entry)}`);
     // The busy file never yields, so what it printed with console.log may
     // never be written; the timer file's line is.
     if (mark) assert.ok(entry.includes(mark), JSON.stringify(entry));
@@ -1795,7 +1960,7 @@ test('fileLimit stops each test file that runs past its limit, and only such a f
     assert.deepEqual(limits.map((l) => l.replace(/: .*$/s, '')), [`  # ${FILE_LIMIT_MARK}3 seconds, its limit for a whole file`]);
     assert.ok([join(root, name), join(realpathSync(root), name)].some((p) => limits[0] === `  # ${FILE_LIMIT_MARK}3 seconds, its limit for a whole file: ${p}`), limits[0]);
   }
-  assert.deepEqual(t.lines.filter((l) => /^not ok: (?!busy|timer)/.test(l)), []);
+  assert.deepEqual(t.lines.filter((l) => l.startsWith('not ok: ') && !named('busy.test.mjs', l.slice(8)) && !named('timer.test.mjs', l.slice(8))), []);
 });
 
 // Review round 5: fileLimit starts its worker only in the main thread of a
@@ -1991,7 +2156,9 @@ test('the release check\'s WSL run passes its time limit and file list, and runs
 });
 
 // The release check's local run passes --test-timeout and a time limit of
-// its own, past it, that kills with SIGKILL.
+// its own, past it, that kills with SIGKILL. Left to itself, it asks the node
+// it runs in whether it takes --test-timeout, and on one that doesn't, such
+// as Node 18.19.1, leaves the flag out and says so.
 test('the release check\'s node --test run passes its time limit', () => {
   let call;
   const r = localTestRun('/r', () => '', (cmd, args, options) => {
@@ -1999,10 +2166,10 @@ test('the release check\'s node --test run passes its time limit', () => {
     writeSync(options.stdio[1], tap(passing(1, 'a'), summary(1, 0)));
     return {status: 0, signal: null, stdout: null, stderr: null};
   });
-  assert.deepEqual(r, {status: 'PASS', detail: '1 pass, 0 fail, 0 skipped', lines: []});
+  assert.deepEqual(r, {status: 'PASS', detail: `1 pass, 0 fail, 0 skipped${NO_FLAG_NOTE}`, lines: []});
   assert.equal(call.cmd, process.execPath);
   // Each file's limit is a minute past a test's: 1860 seconds (fileLimit).
-  assert.deepEqual(call.args, [`--import=${fileLimit(1860)}`, '--test', '--test-reporter=tap', `--test-timeout=${TEST_TIMEOUT_SECONDS * 1000}`]);
+  assert.deepEqual(call.args, [`--import=${fileLimit(1860)}`, '--test', '--test-reporter=tap', ...(HAS_TEST_TIMEOUT ? [`--test-timeout=${TEST_TIMEOUT_SECONDS * 1000}`] : [])]);
   assert.equal(call.options.cwd, '/r');
   assert.equal(call.options.killSignal, 'SIGKILL');
   assert.ok(call.options.timeout > TEST_TIMEOUT_SECONDS * 1000);
@@ -2014,6 +2181,55 @@ test('the release check\'s node --test run passes its time limit', () => {
   assert.notEqual(call.options.stdio[1], call.options.stdio[2]);
   assert.deepEqual([TEST_TIMEOUT_SECONDS, RUN_LIMIT_SECONDS, READ_LIMIT, RERUN_BUDGET_SECONDS], [1800, 5400, 64 * 1024 * 1024, 1800]);
   assert.equal(call.options.timeout, RUN_LIMIT_SECONDS * 1000);
+});
+
+// The Supervisor's WSL check of PR 53 at 878ef75 (2026-12-13): the release
+// check's own run passed --test-timeout to every node, and on Node 18.19.1,
+// which has none, every run stopped at it, exit 9, before any test ran.
+// takesTestTimeout asks a node the way LINUX_SCRIPT asks the node in WSL:
+// only node's own "bad option: --test-timeout" line is a no. A node that
+// fails for another reason, refuses another option or can't be started is a
+// yes, so the run keeps the flag and fails as it would have.
+test('takesTestTimeout asks node about --test-timeout, and only its own "bad option" line is a no', () => {
+  const calls = [];
+  const ask = (answer) => takesTestTimeout('/n/node', (cmd, args, options) => {
+    calls.push({cmd, args, options});
+    return answer;
+  });
+  assert.equal(ask({status: 9, signal: null, stdout: '', stderr: '/n/node: bad option: --test-timeout=1\n'}), false);
+  assert.deepEqual(calls[0].cmd, '/n/node');
+  assert.deepEqual(calls[0].args, ['--test-timeout=1', '-e', '0']);
+  assert.equal(calls[0].options.encoding, 'utf8');
+  assert.ok(calls[0].options.timeout > 0, String(calls[0].options.timeout));
+  assert.equal(ask({status: 0, signal: null, stdout: '', stderr: ''}), true);
+  assert.equal(ask({status: 1, signal: null, stdout: '', stderr: 'BROKENMARK\n'}), true);
+  assert.equal(ask({status: 9, signal: null, stdout: '', stderr: '/n/node: bad option: --test-only\n'}), true);
+  assert.equal(ask({error: new Error('spawnSync /n/node ENOENT'), status: null, signal: null}), true);
+  // The node these tests run on, asked for real.
+  assert.equal(takesTestTimeout(), HAS_TEST_TIMEOUT);
+  // A real stand-in that answers as Node 18.19.1 does.
+  if (process.platform !== 'win32') {
+    const old = join(scratch(), 'node');
+    writeFileSync(old, ['#!/bin/sh', 'echo "$0: bad option: $1" >&2', 'exit 9', ''].join('\n'), {mode: 0o755});
+    assert.equal(takesTestTimeout(old), false);
+  }
+});
+
+// The release check's own run on a node with no --test-timeout leaves the
+// flag out, and its detail says so, before anything else the detail names; on
+// a node that has it, the flag is passed and nothing is said. Both are
+// checked on every node, through a stand-in run.
+test('the release check\'s node --test run leaves --test-timeout out on a node that has none, and says so', () => {
+  for (const flag of [false, true]) {
+    let call;
+    const r = localTestRun('/r', () => '', (cmd, args, options) => {
+      call = {cmd, args};
+      writeSync(options.stdio[1], tap(passing(1, 'a'), summary(1, 0)));
+      return {status: 0, signal: null, stdout: null, stderr: null, left: '; LEFTMARK'};
+    }, 30, 120, 60, 90, flag);
+    assert.deepEqual(call.args, [`--import=${fileLimit(90)}`, '--test', '--test-reporter=tap', ...(flag ? ['--test-timeout=30000'] : [])]);
+    assert.deepEqual(r, {status: 'PASS', detail: `1 pass, 0 fail, 0 skipped${flag ? '' : `; ${NO_TEST_TIMEOUT}`}; LEFTMARK`, lines: []});
+  }
 });
 
 // Review round 4, third review (finding 13): a test file can start a process
@@ -2103,7 +2319,7 @@ test('the release check\'s node --test run stops a process a test file left runn
   } finally {
     if (context !== undefined) process.env.NODE_TEST_CONTEXT = context;
   }
-  assert.equal(r.detail, '1 pass, 0 fail, 0 skipped; 1 process it started was still running when it ended, and stopped: sleep');
+  assert.equal(r.detail, `1 pass, 0 fail, 0 skipped${NO_FLAG_NOTE}; 1 process it started was still running when it ended, and stopped: sleep`);
   assert.equal(alive(Number(readFileSync(pidFile, 'utf8'))), false);
 });
 
@@ -2197,7 +2413,9 @@ test('wslClean takes out NUL and a CR before a newline only, and counts them', (
 // Run for real on four tests that print the fields Node 22.23.5 writes for a
 // thrown error, assert.equal, assert.deepStrictEqual and an error with a
 // code. The fields shown for each test are its YAML block as Node printed
-// it, less the error, which is shown first, line by line.
+// it, less the error, which is shown first, line by line. Node 18.19.1
+// prints no type field, and its deepStrictEqual message has no newline at its
+// end, so its error block has no blank last line (seen 2026-12-13).
 test('every YAML field of a failing test is shown, in order, and every line of its error', () => {
   const root = scratch();
   writeFileSync(join(root, 'y.test.mjs'), [
@@ -2230,15 +2448,17 @@ test('every YAML field of a failing test is shown, in order, and every line of i
   const errors = {
     blank: ['YMARK1 first', '', 'third', '  ', 'fifth'],
     eq: ['Expected values to be strictly equal:', '', '1 !== 2', ''],
-    deep: ['Expected values to be strictly deep-equal:', '+ actual - expected', '', '  {', '    a: 1,', '    b: [', '      1,', '+     2', '-     3', '    ]', '  }', ''],
+    deep: ['Expected values to be strictly deep-equal:', '+ actual - expected', '', '  {', '    a: 1,', '    b: [', '      1,', '+     2', '-     3', '    ]', '  }', ...(NODE18_TAP ? [] : [''])],
     code: ['YMARK2 with code'],
   };
   const want = blocks.flatMap(([name, before, after]) => [`not ok: ${name}`, ...errors[name].map((l) => `  error: ${l}`), ...before, ...after]);
   assert.deepEqual(tapRecord(run.stdout, 1).lines, want);
   // The fields each kind of failure has, so a field left out is seen.
   const fields = (name) => blocks.find(([n]) => n === name).slice(1).flat().filter((l) => /^  [a-z_]+:/i.test(l)).map((l) => l.split(':')[0].trim());
-  assert.deepEqual(fields('eq'), ['duration_ms', 'type', 'location', 'failureType', 'code', 'name', 'expected', 'actual', 'operator', 'stack']);
-  assert.deepEqual(fields('code'), ['duration_ms', 'type', 'location', 'failureType', 'code', 'stack']);
+  const type = NODE18_TAP ? [] : ['type'];
+  const location = HAS_LOCATION ? ['location'] : [];
+  assert.deepEqual(fields('eq'), ['duration_ms', ...type, ...location, 'failureType', 'code', 'name', 'expected', 'actual', 'operator', 'stack']);
+  assert.deepEqual(fields('code'), ['duration_ms', ...type, ...location, 'failureType', 'code', 'stack']);
   assert.ok(want.includes('    b:') && want.includes('      1: 3') && want.includes('      1: 2'), JSON.stringify(want));
 });
 
@@ -2316,7 +2536,7 @@ test('the release check stops and names a process a crashed file left, in its ru
     if (context !== undefined) process.env.NODE_TEST_CONTEXT = context;
   }
   const left = '; 1 process it started was still running when it ended, and stopped: sleep';
-  assert.equal(r.detail, `0 pass, 1 fail, 0 skipped (exit 1); saved${left}`);
+  assert.equal(r.detail, `0 pass, 1 fail, 0 skipped (exit 1); saved${NO_FLAG_NOTE}${left}`);
   assert.ok(r.lines.includes(`  run again on its own: node tests/crash.test.mjs, exit 3${left}`), JSON.stringify(r.lines));
   assert.ok(r.lines.includes('  | LEFTMARK'), JSON.stringify(r.lines));
   const pids = readFileSync(pidFile, 'utf8').trim().split(' ').map(Number);
@@ -2333,7 +2553,8 @@ test('the release check names a run output too long to read, and saves no empty 
     ftruncateSync(options.stdio[1], READ_LIMIT + 1);
     return {status: 0, signal: null, stdout: null, stderr: null};
   });
-  const m = /^no result: no "# pass N" line in its output \(exit 0\); its stdout \((\d+) bytes\) is not read here \(over the 67108864 bytes the report reads\), so it is kept in (.+)$/s.exec(r.detail);
+  const note = NO_FLAG_NOTE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const m = new RegExp(`^no result: no "# pass N" line in its output \\(exit 0\\)${note}; its stdout \\((\\d+) bytes\\) is not read here \\(over the 67108864 bytes the report reads\\), so it is kept in (.+)$`, 's').exec(r.detail);
   assert.ok(m, r.detail);
   folders.push(dirname(m[2]));
   assert.equal(Number(m[1]), READ_LIMIT + 1);
