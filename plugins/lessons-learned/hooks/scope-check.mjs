@@ -52,8 +52,9 @@ const reason = (sentence, where) =>
 // ---- Finding the sentence -----------------------------------------------------
 //
 // Text is read a line at a time, and a line a sentence at a time (split after
-// . ! or ? and a space). A line that is a `git` or `gh` command (after a list
-// mark, a quote mark or a prompt) is an exact command. A sentence is flagged
+// . ! or ? and a space). A line that is a `git` or `gh` command, alone or
+// after list marks, block-quote marks (>) or a prompt ($, PS>), is an exact
+// command. A sentence is flagged
 // when it holds an action word used as a verb and an object word, outside
 // code spans, with no negation in the 60 characters before the action and no
 // article or possessive right before it (a noun, not a verb), and
