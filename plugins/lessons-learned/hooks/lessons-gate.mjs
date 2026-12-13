@@ -119,9 +119,10 @@ const WAIT_UNTIL = lowered('LESSONS_GATE_WAIT_MS', POLL_UNTIL);
 // the call is Claude Code's.
 let LIMIT = lowered('LESSONS_GATE_DEADLINE_MS', CODEX_DEADLINE);
 const LATE = new Error('out of time');
-// Called as the gate reads commands, as it waits for the call's record in
-// Claude Code's transcript, and as it looks there for the session's records;
-// not as it reads the turn there or in a Codex rollout. Past the deadline it
+// Called as the gate reads commands, before each repo lookup but the first,
+// as it waits for the call's record in Claude Code's transcript, and as it
+// looks there for the session's records; not as it reads the turn there or
+// in a Codex rollout. Past the deadline it
 // throws, and main() denies the call.
 const inTime = () => {
   if (performance.now() > LIMIT) throw LATE;
@@ -1762,7 +1763,7 @@ function mayNameGit(text) {
   const t = String(text).toLowerCase();
   if (t.includes('git') || t.includes('`u{')) return true;
   const named = (s) => s.replace(NOT_ALNUM, '').includes('git') || s.replace(JSON_ESC, '').replace(NOT_ALNUM, '').includes('git');
-  return named(t) || (t.includes('`') && named(t.replace(PS_LINE_ESC, '')));
+  return named(t) || ((t.includes('`r') || t.includes('`n')) && named(t.replace(PS_LINE_ESC, '')));
 }
 // A transcript line is also read if it holds a CR (JSON's \r after an even
 // run of backslashes), as main's reading read it, so the lines read are

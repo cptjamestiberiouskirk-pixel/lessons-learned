@@ -25,9 +25,9 @@ import {closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, read
 import {basename, dirname, isAbsolute, join, resolve, sep} from 'node:path';
 
 const HEADING = '## Text for the user or a session';
-// Fixed text, so nothing from the repo reaches the agent through the hook. The
-// one piece of the call's own text it quotes is the sentence it found,
-// cleaned (shown).
+// Fixed text but for two pieces: the edited file's own name, for an edit
+// (ASCII letters, digits, '.', '_' and '-' only: FILE_NAME), and the sentence
+// of the call's own text it found, cleaned (shown).
 const DENY_MARK = 'Scope check (PLAYBOOK.md';
 const OFF = ' To turn this check off: LESSONS_SCOPE_CHECK=off (see the lessons-learned README).';
 const MAX_DENIES = 2; // denies in a turn, after which the text passes
@@ -76,13 +76,54 @@ const NEGATION = new RegExp(`\\b(?:not|never|no|nor|without|don${APOS}t|doesn${A
 const SCOPE = /\b(?:local|locally|origin|remote|remotes|remotely|upstream|github|pr|prs|pull request|pull requests|fork)\b/;
 // `git branch -d x`, `git -C <dir> push`, `gh pr merge`, in code or not.
 const COMMAND = /\b(?:git|gh)\s+-{0,2}[a-z]/;
-const CODE_SPAN = /(`+)([^]*?)\1/g;
 const COMMAND_LINE = /^\s*(?:(?:[-*+>]|\d+[.)]|\$|PS>)\s*)*(?:git|gh)\s/i;
 
-// Control, format and line or paragraph separator characters: shown as a space.
-const hidden = (c) => c < 0x20 || (c >= 0x7f && c <= 0x9f) || (c >= 0x200b && c <= 0x200f) || (c >= 0x2028 && c <= 0x202e) || (c >= 0x2060 && c <= 0x206f) || c === 0xfeff;
+// `s` with each code span (a run of backticks, up to the next run of the same
+// length) put as one space. One pass, and each run's next run of its length
+// is found by a pointer that only moves forward, so the time is linear: a
+// regex with a back-reference took quadratic time on a line of backticks.
+function codeless(s) {
+  const runs = [];
+  for (let i = 0; i < s.length; ) {
+    if (s.charCodeAt(i) !== 96) {
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < s.length && s.charCodeAt(j) === 96) j++;
+    runs.push([i, j - i]);
+    i = j;
+  }
+  if (runs.length === 0) return s;
+  const byLen = new Map();
+  runs.forEach(([, len], k) => {
+    if (!byLen.has(len)) byLen.set(len, []);
+    byLen.get(len).push(k);
+  });
+  const next = new Map();
+  let out = '';
+  let from = 0;
+  for (let k = 0; k < runs.length; k++) {
+    const [start, len] = runs[k];
+    const list = byLen.get(len);
+    let p = next.get(len) ?? 0;
+    while (p < list.length && list[p] <= k) p++;
+    next.set(len, p);
+    if (p === list.length) continue;
+    out += `${s.slice(from, start)} `;
+    from = runs[list[p]][0] + len;
+    k = list[p];
+  }
+  return out + s.slice(from);
+}
+
+// Control and format characters (bidi marks, zero-width characters, the BOM,
+// Unicode tag characters), every other default-ignorable code point and the
+// line and paragraph separators: shown as a space. The class is the
+// template's (templates/lessons.mjs, HIDDEN_CANDIDATE).
+const HIDDEN = /^[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]$/u;
 const shown = (s) => {
-  const t = Array.from(s, (ch) => (hidden(ch.codePointAt(0)) ? ' ' : ch)).join('').replace(/\s+/g, ' ').trim();
+  const t = Array.from(s, (ch) => (HIDDEN.test(ch) ? ' ' : ch)).join('').replace(/\s+/g, ' ').trim();
   return t.length > 200 ? `${t.slice(0, 200)}...` : t;
 };
 
@@ -101,7 +142,7 @@ export function unscoped(text) {
 function flagged(sentence) {
   const all = sentence.toLowerCase();
   if (SCOPE.test(all) || COMMAND.test(all)) return false;
-  const prose = all.replace(CODE_SPAN, ' ');
+  const prose = codeless(all);
   if (!OBJECT.test(prose)) return false;
   ACTION.lastIndex = 0;
   for (let m; (m = ACTION.exec(prose)); ) {

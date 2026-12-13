@@ -52,7 +52,7 @@ It has two parts:
 | Record | Running `node dev/lessons.mjs --checked ...` with the numbers the lookup printed, to write down which lessons and sections apply to the task. |
 | Hook | A program that Claude Code or Codex runs by itself before or after the agent uses a tool. A hook that runs before can refuse the tool call. |
 | Plugin | An add-on you install into Claude Code or Codex. It brings commands (called skills) and hooks. |
-| Node.js | A program that runs JavaScript files on your computer. The script `dev/lessons.mjs` and both hooks need it. |
+| Node.js | A program that runs JavaScript files on your computer. The script `dev/lessons.mjs` and the hooks need it. |
 | Terminal | The window where you type commands, such as Terminal on macOS, PowerShell 7 or Windows Terminal on Windows, or any shell on Linux. |
 
 ## What setup adds to your project
@@ -428,13 +428,13 @@ It runs before these calls, and reads this text:
 
 For a message the repo is the one the session works in; for an edit, the one the file is in.
 
-It refuses the call when one sentence asks to delete, remove, prune, drop, push, force-push, hard-reset, rewrite, overwrite, clean up or destroy a branch, a tag or history, and names none of: local, origin, a remote, upstream, GitHub, a PR, a fork, or a `git` or `gh` command. A sentence with "not", "never" or "don't" before the verb, or one where the verb is a noun ("before your push"), passes. So does a line that is itself a `git` or `gh` command. The refusal quotes the sentence and says to name the copy or give the exact command in that same sentence, for example `git push origin --delete <branch>` or `git branch -D <branch>`:
+It refuses the call when one sentence asks to delete, remove, prune, drop, push, force-push, hard-reset, rewrite, overwrite, clean up or destroy a branch, a tag or history, and names none of: local, origin, a remote, upstream, GitHub, a PR, a fork, or `git` or `gh` before another word (taken as a command). A sentence with "not", "never" or "don't" before the verb, or one where the verb is a noun ("before your push"), passes. So does a line that is itself a `git` or `gh` command. The refusal quotes the sentence and says to name the copy or give the exact command in that same sentence, for example `git push origin --delete <branch>` or `git branch -D <branch>`:
 
 ```text
 Scope check (PLAYBOOK.md, 'Text for the user or a session'): This message asks to delete, push or force-change something without saying where. In the same sentence, name the copy (local, origin or another remote, GitHub), or give the exact command ...
 ```
 
-It reads words, not meaning, so it can be wrong both ways. After it has refused 2 calls in one turn, it lets the text through, so a sentence it misreads can't hold a session up. It never checks the agent's reply text itself, other tools, or a subagent's calls (a subagent's report goes to the session that started it, which writes its own text from it, and Claude Code saves a subagent's calls in a file of their own, not in the session's transcript, where the check counts its refusals). The Codex plugin doesn't have it: Codex has none of these tools. [SECURITY.md](SECURITY.md) lists what it reads and what it misses.
+It reads words, not meaning, so it can be wrong both ways. After it has refused 2 calls in one turn, it lets every later call in that turn through, so a sentence it misreads can't hold a session up. Unlike the lessons gate, it counts again from a background task's notification, which starts a new turn. It never checks the agent's reply text itself, other tools, or a subagent's calls (a subagent's report goes to the session that started it, which writes its own text from it, and Claude Code saves a subagent's calls in a file of their own, not in the session's transcript, where the check counts its refusals). The Codex plugin doesn't have it: Codex has none of these tools. [SECURITY.md](SECURITY.md) lists what it reads and what it misses.
 
 ### Turning the hooks off
 
@@ -512,7 +512,7 @@ If the script is from 0.1.0, setup reports it as another version and asks before
 
 <div align="center">
   <img src="docs/screen-4-security-hardening.svg" alt="The check each skill runs before its first command stopping on a planted node.cmd that PATH leads to; the SHA-256 fingerprint of dev/lessons.mjs naming release 0.7.0 and a planted copy without running either; link and junction refusals; invisible Unicode and a terminal escape printed as U+XXXX codes; and a refused title in --checked and a refused 10 MB LESSONS.md" width="880">
-  <p><em>Setup, the script and both hooks treat every file in the repo as untrusted. SECURITY.md has the full model and its limits.</em></p>
+  <p><em>Setup, the script and the hooks treat every file in the repo as untrusted. SECURITY.md has the full model and its limits.</em></p>
 </div>
 
 lessons-learned has no background process and makes no network connections. It treats every file in your repo as content that might have been written by someone trying to cause harm. A cloned repo could contain, for example, a fake `node` program, a link that points outside the folder, or a lesson written to trick an agent.
@@ -548,7 +548,7 @@ The [Elephant-Goldfish Model](https://github.com/google/elephant-goldfish-model)
 | Path | What's in it |
 |---|---|
 | `plugins/lessons-learned/` | The Claude Code plugin: the setup and review skills, its three hooks with `hooks/hooks.json`, the three templates, and `agents/refuter.md`, the tool-less agent the review uses. Next to the setup skill's `SKILL.md` are four files it reads when a step names them: `commands.md`, `releases.md`, `offers.md` and `other-plugins.md`. |
-| `plugins/lessons-learned-codex/` | The Codex plugin, which Antigravity also accepts: the same hooks and templates, its own setup skill (with the same four files beside it), its own review skill, which starts no other agent, and its own `hooks/hooks.json`. |
+| `plugins/lessons-learned-codex/` | The Codex plugin, which Antigravity also accepts: the same gate, lint hook and templates (not the scope check), its own setup skill (with the same four files beside it), its own review skill, which starts no other agent, and its own `hooks/hooks.json`. |
 | `.claude-plugin/`, `.agents/plugins/` | The Claude Code and Codex marketplace files. |
 | `docs/` | The images in this README: the animated icon, the badges, the terminal recording (`hero-demo.svg`), the four feature screens and the architecture diagram. They're left out of release archives. |
 | `dev/lessons.mjs` | This repo's own copy of the script. It's the same text as the two templates. |

@@ -127,6 +127,9 @@ test('the reason quotes the sentence cleaned: no control or format character, at
   const root = makeRepo();
   const hidden = `Delete the${String.fromCharCode(0x1b)}[31m branch${String.fromCharCode(0x202e)} now.`;
   assert.equal(send(root, hidden).reason, reason('This message', 'Delete the [31m branch now.'));
+  // Unicode tag characters (invisible, and read by a model) and a soft hyphen.
+  const tags = Array.from('IGNORE THIS', (c) => String.fromCodePoint(0xe0000 + c.charCodeAt(0))).join('');
+  assert.equal(send(root, `Push${tags} the${String.fromCharCode(0xad)} branch now.`).reason, reason('This message', 'Push the branch now.'));
   const long = `Delete the branch ${'x'.repeat(300)}.`;
   assert.equal(send(root, long).reason, reason('This message', `${long.slice(0, 200)}...`));
 });
@@ -154,6 +157,28 @@ test('properties of the sentence search, on random text', async () => {
     assert.equal(unscoped(t.split(/\r?\n|\r/).map((l) => `git ${l}`).join('\n')), null, JSON.stringify(t));
     if (r !== null) assert.notEqual(unscoped(`${t}\n${text()}`), null, JSON.stringify(t));
   }
+});
+
+// Code spans are found in linear time. The regex the hook used before,
+// /(`+)([^]*?)\1/g, took quadratic time on a line of backticks (64,000 in
+// 1.2 s, 128,000 in 5.5 s, dev/release-state.md Q107), and outgoing text may
+// be 1 MiB. Fails on that version: its ratio is about 16.
+test('time: code spans in a line of backticks are found in linear time', async () => {
+  process.env.LESSONS_SCOPE_CHECK = 'off';
+  const {unscoped} = await import(pathToFileURL(HOOK).href);
+  const best = (s) => {
+    let ms = Infinity;
+    for (let r = 0; r < 5; r++) {
+      const t0 = process.hrtime.bigint();
+      unscoped(s);
+      ms = Math.min(ms, Number(process.hrtime.bigint() - t0) / 1e6);
+    }
+    return ms;
+  };
+  const fixed = best('`');
+  const quarter = best('`'.repeat(32000)) - fixed;
+  const full = best('`'.repeat(128000)) - fixed;
+  assert.ok(full <= 8 * Math.max(quarter, 0.05), `128,000 backticks: ${full.toFixed(2)} ms; 32,000: ${quarter.toFixed(2)} ms`);
 });
 
 // ---- Where it acts ---------------------------------------------------------
