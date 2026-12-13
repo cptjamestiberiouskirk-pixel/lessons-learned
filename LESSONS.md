@@ -24,8 +24,8 @@ A rule that a test or a hook can check is better checked than written again. Whe
 - What went wrong: in Q249 (branch `claude/q249-wsl-bash-tests-dd5370`) I ran the lookup and the `--checked` record, then made the first Edit with no `Lessons checked:` line in the reply. The installed gate denied it: the record doesn't count when "that repo's dev/lessons.mjs isn't this plugin's". I wrote the line and retried.
 - Why: I read PLAYBOOK "Working with the lessons gate" step 1 as "with a gate newer than 0.4.0 the record is enough". A gate counts the record only when the repo's script hashes to a release it knows. Main's `dev/lessons.mjs` is newer than every installed release (0.4.0 to 0.7.0 in the plugin cache), so no installed gate knows it.
 - Rule going forward: in this repo, while main's script differs from the installed plugin's release, write the `Lessons checked:` line in the reply's text before the first gated call of a turn, as well as the record.
-- Evidence: `plugins/lessons-learned/hooks/lessons-gate.mjs`, search "that repo's dev/lessons.mjs isn't this plugin's"
-- Status: open
+- Evidence: `plugins/lessons-learned/hooks/lessons-gate.mjs`, search "that repo's dev/lessons.mjs isn't this plugin's". Seen again in the same session: the first Edit after a new turn began, made after a record with no line, was denied the same way.
+- Status: promoted to PLAYBOOK "Working with the lessons gate"
 
 ## 2026-12-02: A wait for a PR bot's answer stopped at once on items older than the request
 - What went wrong: on PR 44 (Q143) my scratch PowerShell wait for Codex's answer to "@codex review" (posted 02:32:26Z) reported FOUND two seconds after it started, on a +1 from 02:08:45Z and a comment from 02:05:29Z. It printed them as `12/03/2026 02:08:45`: pwsh's `ConvertFrom-Json` had made the dates DateTime values, and `[datetimeoffset]::Parse` of that text read them as local time (EST), five hours late. A second version would also have stopped on Codex's in-progress `eyes` reaction.
