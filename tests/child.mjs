@@ -40,12 +40,23 @@ const killGroup = (pid) => {
 // and `[` fails on it as it does on a parent that isn't this one. Then sh runs the command
 // in its own place (exec), so the command has the pid spawn gives, takes the
 // signals sent to the child, and ends the way the result says. One
-// difference: a command that can't be found is sh's exit 127 and its message
-// on stderr, not spawn's ENOENT. sleep and ps are taken by their full paths,
-// so a test's PATH can't take them away. Where either is missing, the child
-// starts with no watcher, as before.
+// difference: a command that can't be run is an exit code and a message on
+// stderr, not spawn's error. A path (a command with a slash) where `[ -e ]`
+// finds nothing (nothing there, or a folder on the way that is a file or
+// can't be searched) is exit 127 and "<path>: not found", which WATCH writes
+// itself before it starts the watcher: macOS's sh gave 126 for exec of a
+// missing path in CI (Node 22 and 24, PR 53), where dash and bash 5 give 127.
+// Its sh is bash 3.2, whose exec is thought to give 126 for any file it can't
+// run, a missing one too; its source wasn't read here. A name with no slash
+// that PATH doesn't find is sh's own 127 and message. A file or folder that
+// is there but can't be run is sh's own 126. A script whose #! program is
+// missing is sh's own 127 on dash and bash 5 (the fresh review of this fix
+// ran it), and no test here checks it on macOS. sleep and ps are taken by their full paths, so a
+// test's PATH can't take them away. Where either is missing, the child starts
+// with no watcher, as before.
 const WATCH = [
   'p=$1; s=$2; ps=$3; shift 3',
+  'case $1 in */*) [ -e "$1" ] || { printf \'%s: not found\\n\' "$1" >&2; exit 127; } ;; esac',
   '(',
   '  while "$s" 0.2; do',
   '    q=$("$ps" -o ppid= -p $$)',

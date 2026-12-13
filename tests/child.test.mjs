@@ -135,10 +135,41 @@ test('a child under the watcher keeps its own pid, output, exit code and signals
   child.kill('SIGTERM');
   assert.deepEqual(await done, {status: 5, stdout: 'READYTERMMARK'});
   assert.deepEqual(inGroup(child.pid), []);
-  // A command that can't be found: sh's 127 and message, not spawn's ENOENT.
-  const none = spawnSync(join(scratch(), 'no-such-command'), [], {encoding: 'utf8'});
-  assert.deepEqual([none.error, none.status], [undefined, 127]);
-  assert.match(none.stderr, /no-such-command: not found|No such file or directory/);
+  // A command that can't be run is an exit code and a message, not spawn's
+  // error. A path to nothing: WATCH's own 127 and "<path>: not found", the
+  // same on every sh (macOS's sh gave 126 for it when exec was left to find
+  // out, in CI on Node 22 and 24).
+  // Each leaves nothing running in its group.
+  const dir = scratch();
+  try {
+    const nowhere = join(dir, 'no-such-command');
+    const none = spawnSync(nowhere, [], {encoding: 'utf8'});
+    assert.deepEqual([none.error, none.status, none.signal, none.stdout, none.stderr], [undefined, 127, null, '', `${nowhere}: not found\n`]);
+    assert.deepEqual(inGroup(none.pid), []);
+    // A name that PATH doesn't find: sh's own 127 and its "exec: <name>: not found".
+    const unnamed = spawnSync('no-such-command-of-child-test', [], {encoding: 'utf8', env: {...process.env, PATH: dir}});
+    assert.deepEqual([unnamed.error, unnamed.status, unnamed.signal, unnamed.stdout], [undefined, 127, null, '']);
+    assert.match(unnamed.stderr, /exec: no-such-command-of-child-test: not found\n$/);
+    assert.deepEqual(inGroup(unnamed.pid), []);
+    // A file that is there and can't be run: sh's own 126, not WATCH's 127.
+    const plain = join(dir, 'not-runnable');
+    writeFileSync(plain, '#!/bin/sh\necho RANMARK\n', {mode: 0o644});
+    const refused = spawnSync(plain, [], {encoding: 'utf8'});
+    assert.deepEqual([refused.error, refused.status, refused.signal, refused.stdout], [undefined, 126, null, '']);
+    assert.match(refused.stderr, /not-runnable: Permission denied/);
+    assert.deepEqual(inGroup(refused.pid), []);
+    // A path on through that file finds nothing: WATCH's own 127.
+    const through = join(plain, 'x');
+    const past = spawnSync(through, [], {encoding: 'utf8'});
+    assert.deepEqual([past.error, past.status, past.signal, past.stdout, past.stderr], [undefined, 127, null, '', `${through}: not found\n`]);
+    // A folder is there too: sh's own 126 and a message that names it, as
+    // dash ("Permission denied") and bash ("Is a directory") each word it.
+    const folder = spawnSync(dir, [], {encoding: 'utf8'});
+    assert.deepEqual([folder.error, folder.status, folder.signal, folder.stdout], [undefined, 126, null, '']);
+    assert.ok(folder.stderr.includes(`${dir}: `), folder.stderr);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
 });
 
 test('watched starts a child under the watcher only with a process group, no shell option and both tools', () => {
