@@ -159,11 +159,14 @@ test('properties of the sentence search, on random text', async () => {
   }
 });
 
-// Code spans are found in linear time. The regex the hook used before,
-// /(`+)([^]*?)\1/g, took quadratic time on a line of backticks (64,000 in
-// 1.2 s, 128,000 in 5.5 s, dev/release-state.md Q107), and outgoing text may
-// be 1 MiB. Fails on that version: its ratio is about 16.
-test('time: code spans in a line of backticks are found in linear time', async () => {
+// Code spans are found in linear time, on a line of backticks (one run) and
+// on many runs of one length (`a`a...). The regex the hook used before,
+// /(`+)([^]*?)\1/g, took quadratic time on the first (64,000 in 1.2 s,
+// 128,000 in 5.5 s, dev/release-state.md Q107), and outgoing text may be
+// 1 MiB. Fails on that version (ratio about 16), and on the second input
+// with codeless() starting each run's search for its partner at the first
+// run of that length (ratio about 19).
+test('time: code spans are found in linear time', async () => {
   process.env.LESSONS_SCOPE_CHECK = 'off';
   const {unscoped} = await import(pathToFileURL(HOOK).href);
   const best = (s) => {
@@ -176,9 +179,11 @@ test('time: code spans in a line of backticks are found in linear time', async (
     return ms;
   };
   const fixed = best('`');
-  const quarter = best('`'.repeat(32000)) - fixed;
-  const full = best('`'.repeat(128000)) - fixed;
-  assert.ok(full <= 8 * Math.max(quarter, 0.05), `128,000 backticks: ${full.toFixed(2)} ms; 32,000: ${quarter.toFixed(2)} ms`);
+  for (const [name, unit] of [['backticks', '`'], ['`a pairs', '`a']]) {
+    const quarter = best(unit.repeat(32000 / unit.length)) - fixed;
+    const full = best(unit.repeat(128000 / unit.length)) - fixed;
+    assert.ok(full <= 8 * Math.max(quarter, 0.05), `${name}, 128,000 characters: ${full.toFixed(2)} ms; 32,000: ${quarter.toFixed(2)} ms`);
+  }
 });
 
 // ---- Where it acts ---------------------------------------------------------

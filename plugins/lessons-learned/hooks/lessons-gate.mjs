@@ -2080,8 +2080,8 @@ async function main() {
   // spelling, and with no look the gate could run past the tool's timeout,
   // which lets the call through (dev/release-state.md, PR 26
   // RS-A-untimed-root-lookups). The first is free, so a call that needs only
-  // one lookup, such as an edit in a repo without the check, still passes
-  // whatever the clock says.
+  // one lookup, such as a Claude Code edit, or a Codex patch of one file, in a
+  // repo without the check, still passes whatever the clock says.
   let lookups = 0;
   const nextLookup = () => {
     if (lookups++ > 0) inTime();

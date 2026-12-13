@@ -3,7 +3,8 @@
 // Claude Code. In a repo whose PLAYBOOK.md has "## Text for the user or a
 // session", it denies outgoing text that asks to delete, push or force-change
 // a branch, a tag or history without naming where: local, origin or another
-// remote, GitHub, a PR, or an exact `git` or `gh` command.
+// remote, GitHub, a PR, a fork, upstream, or `git` or `gh` before another
+// word (taken as a command).
 //
 // The text it reads: a SendMessage message, an mcp__ccd_session_mgmt__send_message
 // message, an mcp__ccd_session__start_session prompt and background, and the
@@ -12,9 +13,10 @@
 // session's folder's for a message, and the file's for an edit.
 //
 // A nudge, not a security boundary: other tools and the reply's own text get
-// past it. It reads the repo's PLAYBOOK.md, the file an edit changes, and,
-// only before a deny, the session transcript, to count its own denies in the
-// turn: after MAX_DENIES it lets the text through, so a sentence it misreads
+// past it. It reads the repo's PLAYBOOK.md, the file a Write replaces, and,
+// only when it has found a sentence to deny, the session transcript, to count
+// its own denies in the turn: after MAX_DENIES it lets every later call of
+// the turn through, so a sentence it misreads
 // can't hold a session up. It writes nothing, starts no program and opens no
 // network connection. Every error lets the call through, and so does Claude
 // Code when the hook runs past its timeout. LESSONS_SCOPE_CHECK=off in its
@@ -30,7 +32,7 @@ const HEADING = '## Text for the user or a session';
 // of the call's own text it found, cleaned (shown).
 const DENY_MARK = 'Scope check (PLAYBOOK.md';
 const OFF = ' To turn this check off: LESSONS_SCOPE_CHECK=off (see the lessons-learned README).';
-const MAX_DENIES = 2; // denies in a turn, after which the text passes
+const MAX_DENIES = 2; // denies in a turn, after which every later call passes
 const MAX_FILE = 1024 * 1024; // bytes of PLAYBOOK.md or an edited file read
 const MAX_TEXT = 1024 * 1024; // characters of outgoing text looked at; a longer one passes
 const MAX_PATH = 4096;
