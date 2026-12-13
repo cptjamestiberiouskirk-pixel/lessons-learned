@@ -1,0 +1,35 @@
+name: probe-killgroup
+
+# A probe for PR 53's macOS fix in tests/child.mjs (killGroup), run on its own
+# branch and never merged. It runs only tests/probe-killgroup.mjs; see the top
+# of that file for what it prints and when it fails.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: probe, ${{ matrix.os }}, Node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+        node: ['22', '24']
+    steps:
+      # The same pinned actions as tests.yml.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Probe
+        env:
+          PROBE_ITERATIONS: '300'
+          PROBE_DEADLINE_S: '600'
+        run: node tests/probe-killgroup.mjs
