@@ -8,7 +8,7 @@ import {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
-import {spawn, spawnSync, watched} from './child.mjs';
+import {killGroup, spawn, spawnSync, watched} from './child.mjs';
 
 // The child says whether its stdin is a file, and what it read there.
 const REPORT = `const fs = require('node:fs');
@@ -162,14 +162,107 @@ test('a child under the watcher keeps its own pid, output, exit code and signals
     const through = join(plain, 'x');
     const past = spawnSync(through, [], {encoding: 'utf8'});
     assert.deepEqual([past.error, past.status, past.signal, past.stdout, past.stderr], [undefined, 127, null, '', `${through}: not found\n`]);
+    assert.deepEqual(inGroup(past.pid), []);
     // A folder is there too: sh's own 126 and a message that names it, as
     // dash ("Permission denied") and bash ("Is a directory") each word it.
     const folder = spawnSync(dir, [], {encoding: 'utf8'});
     assert.deepEqual([folder.error, folder.status, folder.signal, folder.stdout], [undefined, 126, null, '']);
     assert.ok(folder.stderr.includes(`${dir}: `), folder.stderr);
+    assert.deepEqual(inGroup(folder.pid), []);
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }
+});
+
+// killGroup driven with a stand-in kill and clock, so each answer the kernel
+// can give comes on every system. The stand-in group answers kill(-pid, 0)
+// with `checks` in turn (null: there; a code: that error) and then ESRCH;
+// SIGKILL to it throws `sigkill` if given. Each case states ahead of time the
+// result and how many SIGKILLs, checks and 1 ms waits it takes. killGroup
+// catches what the stand-in throws, so a wrong target or a run past 1000
+// calls is recorded in `problems` and checked after it returns; past 1000
+// calls the stand-in answers ESRCH so that killGroup stops. A limit left out,
+// or a group with defaultGroup, is killGroup's own default.
+const STANDIN_PID = 4194305;
+const standInKill = (checks = [], sigkill = null) => {
+  const seen = {sigkill: 0, check: 0, wait: 0};
+  const problems = [];
+  let calls = 0;
+  const kill = (target, signal) => {
+    if (++calls >= 1000) {
+      if (calls === 1000) problems.push('killGroup did not stop');
+      throw Object.assign(new Error('ESRCH'), {code: 'ESRCH'});
+    }
+    if (target !== -STANDIN_PID) problems.push(`target ${target}`);
+    if (signal === 'SIGKILL') {
+      seen.sigkill++;
+      if (sigkill) throw Object.assign(new Error(sigkill), {code: sigkill});
+      return true;
+    }
+    if (signal !== 0) problems.push(`signal ${signal}`);
+    const answer = seen.check < checks.length ? checks[seen.check] : 'ESRCH';
+    seen.check++;
+    if (answer) throw Object.assign(new Error(answer), {code: answer});
+    return true;
+  };
+  return {seen, problems, kill};
+};
+test('killGroup kills the group again every millisecond until it is gone, at least twice, for at most its limit', () => {
+  const PID = STANDIN_PID;
+  const run = ({checks = [], sigkill = null, limitMs, group = true, defaultGroup = false, pid = PID} = {}) => {
+    const {seen, problems, kill} = standInKill(checks, sigkill);
+    let clock = 0;
+    const wait = (ms) => {
+      if (ms !== 1) problems.push(`wait ${ms}`);
+      seen.wait++;
+      clock += 1;
+    };
+    const options = {kill, wait, now: () => clock, ...(defaultGroup ? {} : {group}), ...(limitMs === undefined ? {} : {limitMs})};
+    const result = killGroup(pid, options);
+    assert.deepEqual(problems, []);
+    return {result, ...seen};
+  };
+  // Found empty at once: killed once more a millisecond later all the same.
+  assert.deepEqual(run(), {result: 'gone', sigkill: 2, check: 2, wait: 1});
+  // A process the first kill passed over: killed until the group is empty.
+  assert.deepEqual(run({checks: [null, null, null]}), {result: 'gone', sigkill: 4, check: 4, wait: 3});
+  // EPERM from the check counts as still there.
+  assert.deepEqual(run({checks: ['EPERM', 'EPERM', null]}), {result: 'gone', sigkill: 4, check: 4, wait: 3});
+  // SIGKILL's own ESRCH: the group is empty, no check needed, still twice.
+  assert.deepEqual(run({sigkill: 'ESRCH'}), {result: 'gone', sigkill: 2, check: 0, wait: 1});
+  // SIGKILL's EPERM is not "empty": the check decides.
+  assert.deepEqual(run({sigkill: 'EPERM', checks: [null]}), {result: 'gone', sigkill: 2, check: 2, wait: 1});
+  // Never empty: stops at the limit, by default 10 ms after the first kill.
+  assert.deepEqual(run({checks: Array(100).fill(null)}), {result: 'left', sigkill: 11, check: 11, wait: 10});
+  assert.deepEqual(run({checks: Array(100).fill(null), limitMs: 10}), {result: 'left', sigkill: 11, check: 11, wait: 10});
+  assert.deepEqual(run({checks: Array(100).fill(null), limitMs: 3}), {result: 'left', sigkill: 4, check: 4, wait: 3});
+  // Empty at the last kill before the limit: gone, not left.
+  assert.deepEqual(run({checks: Array(10).fill(null)}), {result: 'gone', sigkill: 11, check: 11, wait: 10});
+  // A limit already past at the first kill still allows the second.
+  assert.deepEqual(run({limitMs: 0}), {result: 'gone', sigkill: 2, check: 2, wait: 1});
+  assert.deepEqual(run({limitMs: 0, checks: [null]}), {result: 'gone', sigkill: 2, check: 2, wait: 1});
+  assert.deepEqual(run({limitMs: 0, checks: [null, null]}), {result: 'left', sigkill: 2, check: 2, wait: 1});
+  // No group (Windows), or no pid (the child never started): nothing is sent.
+  assert.deepEqual(run({group: false}), {result: 'none', sigkill: 0, check: 0, wait: 0});
+  assert.deepEqual(run({pid: 0}), {result: 'none', sigkill: 0, check: 0, wait: 0});
+  // Left to its default, the group is used everywhere but Windows.
+  const fallback = process.platform === 'win32' ? {result: 'none', sigkill: 0, check: 0, wait: 0} : {result: 'gone', sigkill: 2, check: 2, wait: 1};
+  assert.deepEqual(run({defaultGroup: true}), fallback);
+});
+
+// The same with killGroup's own clock and wait: each wait lasts at least
+// 1 ms, so a group that is never empty takes at least the limit, with at most
+// one kill more than the limit's milliseconds.
+test('killGroup waits at least a millisecond between kills and stops at its limit by the clock', () => {
+  const {seen, problems, kill} = standInKill(Array(1000).fill(null));
+  const start = performance.now();
+  const result = killGroup(STANDIN_PID, {group: true, kill, limitMs: 5});
+  const took = performance.now() - start;
+  assert.deepEqual(problems, []);
+  assert.equal(result, 'left');
+  assert.equal(seen.sigkill, seen.check);
+  assert.ok(seen.sigkill >= 2 && seen.sigkill <= 6, `${seen.sigkill} kills`);
+  assert.ok(took >= 5, `${took} ms`);
 });
 
 test('watched starts a child under the watcher only with a process group, no shell option and both tools', () => {
