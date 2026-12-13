@@ -1,0 +1,34 @@
+name: probe-pr53
+
+# A probe for PR 53's macOS failure of tests/child.test.mjs:126, run on its
+# own branch and never merged. It runs only tests/probe-leftover.mjs; see the
+# top of that file for what it prints.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: probe, macos-latest, Node ${{ matrix.node }}
+    runs-on: macos-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22', '24']
+    steps:
+      # The same pinned actions as tests.yml.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Probe
+        env:
+          PROBE_ITERATIONS: '300'
+          PROBE_DEADLINE_S: '480'
+        run: node tests/probe-leftover.mjs
