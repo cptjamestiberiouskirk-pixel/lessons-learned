@@ -2846,8 +2846,8 @@ test('property: the line on its own line passes after any text, and a quoted one
 });
 
 // Timing tests compare growth, not seconds (dev/TESTING.md): each times the
-// full input and a quarter of it, and fails when the full run takes more than
-// 8 times as long. What is compared is the time past the fixed cost of the
+// full input and a quarter of it, and fails when the full run takes 8 or more
+// times as long. What is compared is the time past the fixed cost of the
 // path it measures (Node's start, loading the hook, reading its payload,
 // finding the repo, reading its script), which would otherwise hide the
 // growth: `fixed` is the same call on the smallest input. A quarter that

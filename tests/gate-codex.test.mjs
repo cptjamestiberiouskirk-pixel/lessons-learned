@@ -579,8 +579,8 @@ test('codex: hooks.json starts the lint hook after apply_patch, from PLUGIN_ROOT
 
 // Timing tests compare growth, not seconds (PLAYBOOK "Writing a timing
 // test"): the full input against a quarter of it, past the fixed cost of the
-// same call on the smallest input; fail past 8 times. Each size is timed once
-// in each of three rounds, in turn, and keeps its best, as in
+// same call on the smallest input; fail at 8 times or more. Each size is
+// timed once in each of three rounds, in turn, and keeps its best, as in
 // tests/gate.test.mjs (Q250; its load result is under Q250 in
 // dev/release-state.md).
 const FLOOR = 20;
