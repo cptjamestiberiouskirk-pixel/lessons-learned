@@ -13,7 +13,7 @@ Run `node dev/release-check.mjs`. Every check must pass and none may be skipped,
 
 ## 2. A change to the script, a hook or the tests
 
-The script is `plugins/lessons-learned/templates/lessons.mjs`, with its copies in the Codex folder and `dev/`. `LESSONS_SCRIPT` swaps it in for the lessons, hardening, property, stale and lint tests only. The gate tests (`tests/gate.test.mjs`, `tests/gate-codex.test.mjs`) take the old gate from `LESSONS_GATE_SCRIPT`, and `tests/lint-hook.test.mjs` takes the old lint hook from `LESSONS_LINT_HOOK`. A change to anything else (a skill, a template, a dev script) runs the tests in a copy of the whole repo, as `PLAYBOOK.md` "Running a test against old code" step 3 says.
+The script is `plugins/lessons-learned/templates/lessons.mjs`, with its copies in the Codex folder and `dev/`. `LESSONS_SCRIPT` swaps it in for the lessons, hardening, property, stale, lint and review tests only. The gate tests (`tests/gate.test.mjs`, `tests/gate-codex.test.mjs`) take the old gate from `LESSONS_GATE_SCRIPT`, `tests/lint-hook.test.mjs` takes the old lint hook from `LESSONS_LINT_HOOK`, and `tests/scope-check.test.mjs` takes the old scope check from `LESSONS_SCOPE_SCRIPT`. A change to anything else (a skill, a template, a dev script) runs the tests in a copy of the whole repo, as `PLAYBOOK.md` "Running a test against old code" step 3 says.
 
 - Copy the version before the change as `PLAYBOOK.md` "Running a test against old code" says.
 - In pwsh, run `$env:LESSONS_SCRIPT = '<that copy>'; node --test`, then `$env:LESSONS_SCRIPT = $null`. Each new or changed test for a fix must fail there and pass on the new script. A test that passes on both doesn't prove the fix: say so, or change its input until it fails on the old one.
