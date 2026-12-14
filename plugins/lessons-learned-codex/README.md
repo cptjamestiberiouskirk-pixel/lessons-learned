@@ -85,7 +85,7 @@ For each section the lookup names, it runs `node dev/lessons.mjs --section <numb
 
 Once trusted, the gate runs before each `apply_patch` call and each shell command. In a repo whose `PLAYBOOK.md` has `## The lessons check`, it denies an `apply_patch` edit, and a shell command that runs `git commit` or `git push`, until Codex has done the check in this turn, after its last commit or push to that repo.
 
-- **In the session's own repo,** where `dev/lessons.mjs` is this release's or an earlier release's (0.2.0 to 0.7.0), it needs a lookup with that script, then either a record made with it (`node dev/lessons.mjs --checked section <number> lesson <number>`, or `--checked none`) or a visible `Lessons checked:` line. A lookup or record made with the plugin's own `templates/lessons.mjs`, named by its real path with one `--dir` at that repo's top folder, counts too: the two skills use that, so they never run the repo's script.
+- **In the session's own repo,** where `dev/lessons.mjs` is this release's or an earlier release's (0.2.0 to 0.8.0), it needs a lookup with that script, then either a record made with it (`node dev/lessons.mjs --checked section <number> lesson <number>`, or `--checked none`) or a visible `Lessons checked:` line. A lookup or record made with the plugin's own `templates/lessons.mjs`, named by its real path with one `--dir` at that repo's top folder, counts too: the two skills use that, so they never run the repo's script.
 - **Elsewhere,** it needs the visible line.
 
 In Codex, the own repo of a shell command is the one the command runs in, which is not always the one the session started in. Codex gives the hook the folder the command runs in as its `cwd`, so a command run with another `workdir` is judged by the repo of that folder.

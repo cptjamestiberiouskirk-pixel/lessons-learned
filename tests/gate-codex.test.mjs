@@ -579,13 +579,20 @@ test('codex: hooks.json starts the lint hook after apply_patch, from PLUGIN_ROOT
 
 // Timing tests compare growth, not seconds (PLAYBOOK "Writing a timing
 // test"): the full input against a quarter of it, past the fixed cost of the
-// same call on the smallest input, best of three each; fail past 8 times.
-const best = (f) => Math.min(f(), f(), f());
+// same call on the smallest input; fail at 8 times or more. Each size is
+// timed once in each of three rounds, in turn, and keeps its best, as in
+// tests/gate.test.mjs (Q250; its load result is under Q250 in
+// dev/release-state.md).
 const FLOOR = 20;
 const growth = (small, full, fixed) => {
-  const base = best(fixed);
-  const a = best(small);
-  const b = best(full);
+  let base = Infinity;
+  let a = Infinity;
+  let b = Infinity;
+  for (let r = 0; r < 3; r++) {
+    base = Math.min(base, fixed());
+    a = Math.min(a, small());
+    b = Math.min(b, full());
+  }
   const ratio = Math.max(0, b - base) / Math.max(FLOOR, a - base);
   return {ratio, shown: `quarter ${Math.round(a)} ms, full ${Math.round(b)} ms, fixed cost ${Math.round(base)} ms, ratio past it ${ratio.toFixed(1)}`};
 };
