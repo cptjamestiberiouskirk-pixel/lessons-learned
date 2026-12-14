@@ -288,6 +288,17 @@ test('watched starts a child under the watcher only with a process group, no she
 // prints nothing (the command ended, or ps itself failed) must stop the
 // command's group, within a second of the 200 ms check; a ps that prints this
 // process's pid must leave the command to end on its own.
+// Each such ps is tried two ways. The first answers so from its first check,
+// so the stop must come within a second of that check whenever the command
+// starts, and the command may not have written its mark yet. The second says
+// this process is the command's parent until the command has written its mark
+// and then a file, and only then answers as tested, so the command must have
+// written its mark, and the stop must come within a second of when its code
+// began (after Node itself had started). In a WSL release check on 5e5e788
+// (2026-12-13, CPU 82 to 100% for the whole run), the test that checked the
+// mark against a ps of the first kind failed with no output at 221 ms. That
+// is read as Node not having written the mark by the first check, 200 ms in:
+// a command made to start 400 ms late fails the same way here.
 test('the watcher stops its child once ps finds no parent, and leaves it while its parent is this process', {skip: GROUPS}, async () => {
   const dir = scratch();
   const stub = (name, body) => {
@@ -302,16 +313,37 @@ test('the watcher stops its child once ps finds no parent, and leaves it while i
     for (let i = 0; i < 30 && inGroup(pgid).length; i++) await pause(100);
     assert.deepEqual(inGroup(pgid), []);
   };
-  const cmd = [process.execPath, ['-e', "process.stdout.write('STARTMARK'); setTimeout(() => {}, 3000);"]];
+  // The command writes its mark, then the file that holds when its code
+  // began: under another name, then renamed, so a ps that sees the file sees
+  // all of it. writeSync, so the mark is written before the file on any system.
+  const cmd = (started) => {
+    const [tmp, done] = [`${started}.tmp`, started].map((f) => JSON.stringify(f));
+    return [process.execPath, ['-e', `const fs = require('fs'); const t = Date.now(); fs.writeSync(1, 'STARTMARK'); fs.writeFileSync(${tmp}, String(t)); fs.renameSync(${tmp}, ${done}); setTimeout(() => {}, 3000);`]];
+  };
+  // The file's name is the stand-in ps's own path with .started added, so a
+  // stand-in finds it as "$0.started" and no path is written into its text.
   const run = (ps) => {
     const start = Date.now();
-    const r = nodeSpawnSync(...watched(...cmd, {}, {sleep, ps}), {encoding: 'utf8', detached: true, timeout: 20_000, killSignal: 'SIGKILL'});
-    return {r, ms: Date.now() - start};
+    const r = nodeSpawnSync(...watched(...cmd(`${ps}.started`), {}, {sleep, ps}), {encoding: 'utf8', detached: true, timeout: 20_000, killSignal: 'SIGKILL'});
+    const end = Date.now();
+    return {r, ms: end - start, end};
   };
-  for (const ps of [stub('ps-empty', 'exit 0'), stub('ps-fails', 'echo PSFAILMARK >&2; exit 1')]) {
+  const stops = [['ps-empty', 'exit 0'], ['ps-fails', 'echo PSFAILMARK >&2; exit 1']];
+  for (const [name, body] of stops) {
+    const ps = stub(name, body);
     const {r, ms} = run(ps);
-    assert.deepEqual([r.status, r.signal, r.stdout], [null, 'SIGKILL', 'STARTMARK'], `${ps}: ${r.stderr}`);
+    assert.deepEqual([r.status, r.signal], [null, 'SIGKILL'], `${ps}: ${r.stderr}`);
+    assert.ok(['', 'STARTMARK'].includes(r.stdout), `${ps}: wrote ${JSON.stringify(r.stdout)}`);
     assert.ok(ms < 1500, `${ps}: stopped after ${ms} ms`);
+    await empty(r.pid);
+  }
+  for (const [name, body] of stops) {
+    const ps = stub(`${name}-once-started`, `[ -e "$0.started" ] || { echo ${process.pid}; exit 0; }\n${body}`);
+    const {r, end} = run(ps);
+    assert.deepEqual([r.status, r.signal, r.stdout], [null, 'SIGKILL', 'STARTMARK'], `${ps}: ${r.stderr}`);
+    assert.ok(existsSync(`${ps}.started`), `${ps}: the command never wrote ${ps}.started`);
+    const ms = end - Number(readFileSync(`${ps}.started`, 'utf8'));
+    assert.ok(ms < 1500, `${ps}: stopped ${ms} ms after the command's code began`);
     await empty(r.pid);
   }
   // This ps says the parent is this process while the command runs, and
