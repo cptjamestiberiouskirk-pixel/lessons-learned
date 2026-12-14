@@ -2853,15 +2853,23 @@ test('property: the line on its own line passes after any text, and a quoted one
 // growth: `fixed` is the same call on the smallest input. A quarter that
 // takes less than FLOOR ms past it counts as FLOOR (the test of a PowerShell
 // word with many escapes counts it as the fixed cost instead, and says why
-// in its comment). The best of three runs is
-// taken for each. Each test names the slow version it fails on; PLAYBOOK
-// "Writing a timing test" says how that was checked.
-const best = (f) => Math.min(f(), f(), f());
+// in its comment, and adds a second rule). Each size is timed once in each of
+// three rounds, in turn, and keeps its best, as the escapes test does (Q250).
+// Under a load that starts and stops, this order and the old one, all fixed
+// runs then all quarters then all fulls, failed about as often: still open,
+// under Q250 in dev/release-state.md. Each test
+// names the slow version it fails on; PLAYBOOK "Writing a timing test" says
+// how that was checked.
 const FLOOR = 20;
 const growth = (small, full, fixed) => {
-  const base = best(fixed);
-  const a = best(small);
-  const b = best(full);
+  let base = Infinity;
+  let a = Infinity;
+  let b = Infinity;
+  for (let r = 0; r < 3; r++) {
+    base = Math.min(base, fixed());
+    a = Math.min(a, small());
+    b = Math.min(b, full());
+  }
   const ratio = Math.max(0, b - base) / Math.max(FLOOR, a - base);
   return {ratio, shown: `quarter ${Math.round(a)} ms, full ${Math.round(b)} ms, fixed cost ${Math.round(base)} ms, ratio past it ${ratio.toFixed(1)}`};
 };
@@ -3001,9 +3009,8 @@ test('time: a PowerShell word with many escapes after an expression is read in l
   for (const [name, word] of Object.entries(words)) {
     const cmd = (n) => `echo ${word(n)}\ngit commit -m x`;
     const run = (n) => () => command(root, cmd(n), () => {}, {tool: 'PowerShell'}).ms;
-    // Best of three each, as `growth` takes them, but the sizes in turn in each
-    // round, so a load that starts or stops partway falls on all three sizes.
-    // The fixed cost is the floor.
+    // Best of three each, the sizes in turn in each round, as `growth` takes
+    // them. The fixed cost is the floor.
     let base = Infinity;
     let a = Infinity;
     let b = Infinity;
