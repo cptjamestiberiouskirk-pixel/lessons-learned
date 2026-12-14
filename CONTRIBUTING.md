@@ -11,7 +11,7 @@ Do not open a public issue or pull request for a security vulnerability (anythin
 - **Node.js 22 or later** (shipped code uses only built-in `node:` modules).
 - **Git** and **PowerShell 7 (`pwsh`)** on Windows (never Windows PowerShell 5.1).
 - **WSL on Windows** if running the Linux half of `node dev/release-check.mjs` locally.
-- **ESLint (dev-only):** Run `npm ci --ignore-scripts` once if you change JavaScript files, then run `node node_modules/eslint/bin/eslint.js .`. Nothing that ships imports an npm package.
+- **ESLint (dev-only):** Run `npm ci --ignore-scripts` once in each checkout or worktree. Without it, `node dev/release-check.mjs` reports ESLint as SKIPPED, and a skipped check fails the run unless `--allow-skip` is given. `node node_modules/eslint/bin/eslint.js .` runs ESLint by itself. Nothing that ships imports an npm package.
 
 ## Repository Layout and Sync Rules
 
@@ -24,7 +24,7 @@ Everything else (`dev/`, `tests/`, `.claude/`, `.github/`, `CLAUDE.md`, `LESSONS
 
 Several files are shared across both plugin copies and this repository. Tests fail if any pair drifts apart:
 
-1. `templates/lessons.mjs` in both plugin folders and `dev/lessons.mjs` must stay byte-for-byte identical. If you change the template script, copy it to all three places, update the SHA-256 hash under "The script's fingerprint" in both `SKILL.md` files and `FINGERPRINT` in `plugins/lessons-learned/hooks/lessons-gate.mjs`, and copy the hook to `plugins/lessons-learned-codex/hooks/`.
+1. `templates/lessons.mjs` in both plugin folders and `dev/lessons.mjs` must stay byte-for-byte identical. If you change the template script, copy it to all three places, update the SHA-256 hash after "This plugin's version prints" in all four `SKILL.md` files (both setup skills, under "The script's fingerprint", and both review skills) and `FINGERPRINT` in `plugins/lessons-learned/hooks/lessons-gate.mjs`, and copy the hook to `plugins/lessons-learned-codex/hooks/`.
 2. `LICENSE`, `templates/LESSONS.md`, `templates/PLAYBOOK.md`, `hooks/lessons-gate.mjs`, and `hooks/lessons-lint.mjs` must stay byte-for-byte identical in both plugin folders.
 3. If a step in `plugins/lessons-learned/templates/PLAYBOOK.md` changes, update `SHIPPED_STEPS` in `templates/lessons.mjs` as printed by the test suite.
 4. `plugins/lessons-learned-codex/plugin.json` and `plugins/lessons-learned-codex/.codex-plugin/plugin.json` must stay identical.
@@ -37,7 +37,7 @@ Several files are shared across both plugin copies and this repository. Tests fa
    node dev/lessons.mjs <2-4 topic words>
    ```
    Follow every matching rule and `node dev/lessons.mjs --section <number>` checklist.
-2. **Test fixes against old code first:** Any test added for a bug fix must fail on the code before the fix (`LESSONS_SCRIPT=<old copy> node --test`) and pass after it. See [dev/TESTING.md](dev/TESTING.md) and "Running a test against old code" in [PLAYBOOK.md](PLAYBOOK.md).
+2. **Test fixes against old code first:** Any test added for a bug fix must fail on the code before the fix and pass after it. `LESSONS_SCRIPT=<old copy> node --test` swaps in an old script for the script's tests only. The hooks' tests take an old hook from `LESSONS_GATE_SCRIPT`, `LESSONS_LINT_HOOK` or `LESSONS_SCOPE_SCRIPT`. Any other change runs in a copy of the whole repo. See [dev/TESTING.md](dev/TESTING.md) and "Running a test against old code" in [PLAYBOOK.md](PLAYBOOK.md).
 3. **Plain, direct prose:** Keep documentation, skills, and comments concise with short sentences. Use no em dashes or en dashes. Shipped skills, hooks, and Codex manifests and READMEs must stay plain 7-bit ASCII.
 4. **User-visible changes:** Add an entry under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md) when behavior or user-facing documentation changes.
 
