@@ -20,6 +20,20 @@ A good entry: its rule says what to do next time, and someone who wasn't in the 
 
 A rule that a test or a hook can check is better checked than written again. When you add or promote a lesson, write that test or hook where one is possible, and name it in Enforced by, so a lookup shows it. A lesson is closed only with a test or hook there that checks its whole rule: `--check` reports a closed lesson whose Enforced by says hand. `node dev/lessons.mjs --review` proposes lessons to promote together and to close, and changes nothing.
 
+## 2026-12-14: PR 53's watcher test checked a child's output against a stand-in that could stop it first, and failed on a busy PC
+- What went wrong: the owner's WSL release check of 5e5e788 (2026-12-13, Node 18.19.1, CPU 82 to 100% for the whole run) failed "the watcher stops its child once ps finds no parent": the stand-in ps said "no parent" from the watcher's first check, 200 ms in, and the child was stopped with no output where the test expected STARTMARK. A fresh review of my first fix then found that it tested a stop at the first check only when Node started fast.
+- Why: the test checked output that the child writes when it starts against a stop that didn't wait for that start. Here, a command made to start 400 ms late fails the old test the same way, at about 216 ms.
+- Rule going forward: a test that checks what a child did before a stop has the stop wait, with a limit, until a file the child writes says it has done it, and keeps a run that stops the child at once and checks only the stop. This is the second time the rule of "The mutant runner left its stopped runs' temp folders, and its test passed only when the stop came early" was seen.
+- Evidence: `tests/child.test.mjs`, search "-once-started"
+- Status: promoted to PLAYBOOK "Starting a child process in a test"
+
+## 2026-12-14: My runner for the watcher's mutants left the watchers they started
+- What went wrong: the script that ran six mutants of the watcher in `tests/child.mjs` killed, after each run, only the groups whose command line named its copy's folder. The mutants that don't stop their group left six watcher loops running, whose command lines name the test's `child-test-` folders instead. `ps` found them after the run, and I killed them.
+- Why: the script didn't do what "Running a test against old code" step 5 says: look for the test's temp folders too.
+- Rule going forward: a runner's cleanup looks for both its copy's folder and the test's temp folders, and `ps` is read after the last run to check that none is left. This is the third time the rule of "My mutant runs and a probe left the test watcher running" was seen.
+- Evidence: `PLAYBOOK.md`, search "the test's temp folders (such as `tap-mutant-`)"
+- Status: promoted to PLAYBOOK "Running a test against old code"
+
 ## 2026-12-13: The fix for Node 18's missing --test-timeout was never run on Node 18, and 11 of PR 53's tests failed there
 - What went wrong: the owner's WSL check of PR 53 at 878ef75, on Node 18.19.1, failed 11 tests the PR added. The release check's own run and `dev/mutants.mjs` still passed `--test-timeout`, `dev/crash-corpus.mjs` used `import.meta.dirname`, and a file Node 18 ended with a signal has no exitCode field, so it was not read as a file. On Node 18.18.0, which prints no location field, a stopped file was run again for the wrong time. The rest expected Node 22 and 24's TAP.
 - Why: the suite ran only on Node 22 and 24, here and in CI. The lesson before says no Node 18 could be run here, but builds from nodejs.org, SHA-256 checked, run here.
@@ -58,7 +72,7 @@ A rule that a test or a hook can check is better checked than written again. Whe
 - Rule going forward: a test of a cleanup first waits, with a limit, until what is to be cleaned up is there, and fails if it never shows: never a fixed pause before the step it tests. Every wait in such a test has a limit. A program that stops a child mid-run gives it a temp folder inside one it removes. A removal that can race a writer is tried against a real writer on each CI Node version before it is relied on, and where a race can't show a part of it (a pause, a cap), a test gives it a stand-in that fails on purpose.
 - Enforced by: test: tests/mutants.test.mjs, the runner stopped with SIGTERM leaves no test run going and no folder
 - Evidence: `dev/mutants.mjs`, search "rmSync's own maxRetries tries again only to remove the emptied folder, not"
-- Status: open
+- Status: promoted to PLAYBOOK "Starting a child process in a test"
 
 ## 2026-12-13: The watcher's test expected dash's exit 127, and macOS's sh gave 126
 - What went wrong: CI on 25e3bba, pushed for PR 53, failed one test on both macOS jobs. `tests/child.test.mjs` expected exit 127 for a missing command run under the new watcher in `tests/child.mjs`, and macOS's sh gave 126. I wrote the test and the code's comment from dash and bash 5, the only shells here.

@@ -112,6 +112,7 @@ Run it before you report a change as done, and before a commit. A claim that som
 ## Starting a child process in a test
 
 1. A test starts a child process through `tests/child.mjs`, never straight from `node:child_process`: its `spawnSync`, or its `spawn` when the test must act while the child runs. Both kill the child after 60 seconds and fail the test with the command named. `spawn` listens for the child's exit at once.
+2. When a test checks a state that a child or a stop leaves, it waits for that state with a limit and fails when the limit runs out, never after a fixed time. When it checks what the child did before it is stopped, the test holds back the stop, with a limit, until it sees that the child has done it: the thing itself, such as a folder it made, or a file the child writes once it has, such as after its output. A separate run stops the child at once and checks only the stop, so a stop that comes before the child has started is still tested.
 
 ## Writing a timing test
 
