@@ -384,8 +384,8 @@ Claude Code's current list of tools doesn't name `MultiEdit`. The gate still che
 
 When one of these calls comes, the gate reads the session's transcript (the file where Claude Code or Codex saves the conversation) back to the start of the current turn. It looks for what "The lessons check" asks for, after the last commit or push. What counts depends on where the call is:
 
-- In the repo the session is working in, if its `dev/lessons.mjs` is a released version of the script (any release from 0.2.0 to 0.8.0) or the version on `main`, the gate wants a lookup run with that script, and also either the record (`--checked`) or a line starting with `Lessons checked:` in the agent's reply. It doesn't check which of the two came first.
-- A lookup or record made with the plugin's own copy of the script, `templates/lessons.mjs`, also counts there, when the command names it by the hook's own path and gives one `--dir` pointing at the repo's top folder. The plugin's skills use this, so they never have to run the repo's script. (New on `main`.)
+- In the repo the session is working in, if its `dev/lessons.mjs` is a released version of the script (any release from 0.2.0 to 0.8.0) or the installed plugin's own version, the gate wants a lookup run with that script, and also either the record (`--checked`) or a line starting with `Lessons checked:` in the agent's reply. It doesn't check which of the two came first.
+- A lookup or record made with the plugin's own copy of the script, `templates/lessons.mjs`, also counts there, when the command names it by the hook's own path and gives one `--dir` pointing at the repo's top folder. The plugin's skills use this, so they never have to run the repo's script. (New in 0.8.0.)
 - Anywhere else (another repo, or a repo whose script isn't one of those versions), the gate wants a line starting with `Lessons checked:` in the text of the agent's reply.
 
 In Codex, "the repo the session is working in" means the repo of the folder the shell command runs in. If a command runs with a different working folder, it's judged by that folder's repo.
