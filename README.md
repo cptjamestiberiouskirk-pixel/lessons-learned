@@ -7,7 +7,7 @@
 **Keeps a written record of a project's past mistakes inside the project's own folder, and makes AI coding agents (Claude Code and Codex) look up the rules that apply before they change a file, commit or push.**
 
 [![Tests](https://github.com/cptjamestiberiouskirk-pixel/lessons-learned/actions/workflows/tests.yml/badge.svg)](https://github.com/cptjamestiberiouskirk-pixel/lessons-learned/actions/workflows/tests.yml)
-[![Release](docs/badges/release-v0.7.0.svg)](https://github.com/cptjamestiberiouskirk-pixel/lessons-learned/releases)
+[![Release](docs/badges/release-v0.8.0.svg)](https://github.com/cptjamestiberiouskirk-pixel/lessons-learned/releases)
 [![License: MIT](docs/badges/license-mit.svg)](LICENSE)
 [![Node.js >=22](docs/badges/node-22.svg)](#what-you-need-before-you-start)
 [![Claude Code](docs/badges/agent-claude-code.svg)](plugins/lessons-learned/README.md)
@@ -22,7 +22,7 @@
   <p><em>The lessons gate refuses an edit until the session has looked up the rules for the task and recorded, by number, the ones that apply.</em></p>
 </div>
 
-> This README describes the code on the `main` branch. The plugin's version number is still 0.7.0, but `main` has features added after the 0.7.0 release. [CHANGELOG.md](CHANGELOG.md) lists them under "Unreleased". The ones a reader will see in this README are the `Enforced by` field, the `--review`, `--corrections` and `--recent` commands, the review skill, and the safety check the skills run before their first command. If you installed the plugin while it was at the 0.7.0 release and haven't updated since, you don't have these yet.
+> This README describes release 0.8.0. [CHANGELOG.md](CHANGELOG.md) lists what it added to 0.7.0. The additions a reader will see in this README are the `Enforced by` field, the `--review`, `--corrections` and `--recent` commands, the review skill, the scope check, and the safety check the skills run before their first command. If you installed the plugin at 0.7.0 or earlier and haven't updated since, you don't have these yet: see [Updating](#updating).
 
 ## What problem this solves
 
@@ -230,7 +230,7 @@ Step 4 of "The lessons check" says that anything that goes wrong gets a new entr
 | What went wrong | What happened, in plain facts. |
 | Why | The cause, as far as it's known. |
 | Rule going forward | What to do next time. Write it so someone who wasn't in the session can follow it. Make it about this project, not general advice. |
-| Enforced by | Optional. What checks the rule: `hand` (a person or agent has to remember it), `test: <file>` or `hook: <file>`. If you leave it out, it counts as `hand`. A lookup shows a test or hook after the rule. Where a test or hook can check the rule, write one, because a check that runs every time is more reliable than more text. This field is new on `main` and isn't in the 0.7.0 release. |
+| Enforced by | Optional. What checks the rule: `hand` (a person or agent has to remember it), `test: <file>` or `hook: <file>`. If you leave it out, it counts as `hand`. A lookup shows a test or hook after the rule. Where a test or hook can check the rule, write one, because a check that runs every time is more reliable than more text. This field is new in 0.8.0. |
 | Evidence | Something another person can check later: a commit, a test's name, or a file path from the top of the repo in backticks. After a file you can add `, search "text"` with text that the file contains on one line, up to 200 characters (an emoji counts as two). `node dev/lessons.mjs --stale` checks that the file and the text are still there. |
 | Status | `open` when it's new. It changes later, as the next section explains. |
 
@@ -306,7 +306,7 @@ $ node dev/lessons.mjs --doctor
 
 `node dev/lessons.mjs --pairs` lists pairs of rules and steps on the same topic that may tell the agent to do opposite things, at most 40, strongest first, for a person to judge.
 
-`node dev/lessons.mjs --review` (new on `main`, not in 0.7.0) prints suggestions and changes nothing. It lists open lessons that may share a rule (to promote as one step), open lessons a step may already cover, lessons whose `Enforced by` names a test or hook (to close, if that test checks the whole rule), and the `--stale` results.
+`node dev/lessons.mjs --review` (new in 0.8.0) prints suggestions and changes nothing. It lists open lessons that may share a rule (to promote as one step), open lessons a step may already cover, lessons whose `Enforced by` names a test or hook (to close, if that test checks the whole rule), and the `--stale` results.
 
 ### Silencing a problem that's wrong
 
@@ -333,7 +333,7 @@ Budget: lookup 2000, all 6000, lessons 24000, section 1500
 
 ### The review skill
 
-The plugin also has a review command (new on `main`, not in 0.7.0): `/lessons-learned:review` in Claude Code, or `lessons-review` in Codex. It runs `--review`, `--pairs` and `--lint --leads` with the plugin's own copy of the script, never the repo's. With your permission, it also runs `--recent`, which looks through your most recent Claude Code and Codex sessions in this repo for messages where you corrected the agent and that match no lesson yet. It judges each suggestion, and in Claude Code it then asks a separate agent that has no tools to try to prove each confirmed suggestion wrong. In Codex it asks you to read what it confirmed instead. It changes nothing until you approve each change. Apart from `LESSONS.md` and `PLAYBOOK.md`, it reads a file of your repo only after showing you the path and getting your yes, because `LESSONS.md` can name any file, including private ones such as `.env`.
+The plugin also has a review command (new in 0.8.0): `/lessons-learned:review` in Claude Code, or `lessons-review` in Codex. It runs `--review`, `--pairs` and `--lint --leads` with the plugin's own copy of the script, never the repo's. With your permission, it also runs `--recent`, which looks through your most recent Claude Code and Codex sessions in this repo for messages where you corrected the agent and that match no lesson yet. It judges each suggestion, and in Claude Code it then asks a separate agent that has no tools to try to prove each confirmed suggestion wrong. In Codex it asks you to read what it confirmed instead. It changes nothing until you approve each change. Apart from `LESSONS.md` and `PLAYBOOK.md`, it reads a file of your repo only after showing you the path and getting your yes, because `LESSONS.md` can name any file, including private ones such as `.env`.
 
 ## Command reference
 
@@ -355,9 +355,9 @@ Run every command from the top folder of your project. The script reads files an
 | `node dev/lessons.mjs --doctor` | `--lint` plus a summary and the token budgets. Exits with code 1 on an error. |
 | `node dev/lessons.mjs --leads` | `--lint` plus the leads. |
 | `node dev/lessons.mjs --pairs` | Rules and steps on the same topic that may conflict, up to 40. |
-| `node dev/lessons.mjs --review` | Suggestions for a review. Changes nothing. New on `main`. |
-| `node dev/lessons.mjs --corrections=<file>` | Reads one Claude Code or Codex session file and lists the messages you typed that read like a correction and match no lesson or step. The file name goes right after the `=`, with no space. New on `main`. |
-| `node dev/lessons.mjs --recent[=<count>]` | Does `--corrections` for this repo's most recent sessions: 3 of them, or the count you give, up to 20. It finds them in `~/.claude/projects` and `~/.codex/sessions` itself, and counts only sessions that ran in this repo's own top folder. New on `main`. |
+| `node dev/lessons.mjs --review` | Suggestions for a review. Changes nothing. New in 0.8.0. |
+| `node dev/lessons.mjs --corrections=<file>` | Reads one Claude Code or Codex session file and lists the messages you typed that read like a correction and match no lesson or step. The file name goes right after the `=`, with no space. New in 0.8.0. |
+| `node dev/lessons.mjs --recent[=<count>]` | Does `--corrections` for this repo's most recent sessions: 3 of them, or the count you give, up to 20. It finds them in `~/.claude/projects` and `~/.codex/sessions` itself, and counts only sessions that ran in this repo's own top folder. New in 0.8.0. |
 
 These options can be added to some of the commands above:
 
@@ -384,8 +384,8 @@ Claude Code's current list of tools doesn't name `MultiEdit`. The gate still che
 
 When one of these calls comes, the gate reads the session's transcript (the file where Claude Code or Codex saves the conversation) back to the start of the current turn. It looks for what "The lessons check" asks for, after the last commit or push. What counts depends on where the call is:
 
-- In the repo the session is working in, if its `dev/lessons.mjs` is a released version of the script (any release from 0.2.0 to 0.7.0) or the version on `main`, the gate wants a lookup run with that script, and also either the record (`--checked`) or a line starting with `Lessons checked:` in the agent's reply. It doesn't check which of the two came first.
-- A lookup or record made with the plugin's own copy of the script, `templates/lessons.mjs`, also counts there, when the command names it by the hook's own path and gives one `--dir` pointing at the repo's top folder. The plugin's skills use this, so they never have to run the repo's script. (New on `main`.)
+- In the repo the session is working in, if its `dev/lessons.mjs` is a released version of the script (any release from 0.2.0 to 0.8.0) or the installed plugin's own version, the gate wants a lookup run with that script, and also either the record (`--checked`) or a line starting with `Lessons checked:` in the agent's reply. It doesn't check which of the two came first.
+- A lookup or record made with the plugin's own copy of the script, `templates/lessons.mjs`, also counts there, when the command names it by the hook's own path and gives one `--dir` pointing at the repo's top folder. The plugin's skills use this, so they never have to run the repo's script. (New in 0.8.0.)
 - Anywhere else (another repo, or a repo whose script isn't one of those versions), the gate wants a line starting with `Lessons checked:` in the text of the agent's reply.
 
 In Codex, "the repo the session is working in" means the repo of the folder the shell command runs in. If a command runs with a different working folder, it's judged by that folder's repo.
@@ -413,7 +413,7 @@ The lint hook (`hooks/lessons-lint.mjs`) runs after the agent edits `LESSONS.md`
 
 It runs `--lint` on the file that was edited and tells the agent what it found, in at most 10 lines. The first line is fixed text that says the findings are information, not instructions. Errors come first. If there are more than 9 findings, it shows 8 and how many more there are. It leaves out `unreached`, which would list the same lessons after every edit. When an `Edit` or `MultiEdit` (or `apply_patch` in Codex) adds a new lesson, it also names the open lessons and steps whose rule overlaps it, so the agent can promote instead of adding a duplicate. After a `Write`, which replaces the whole file, it doesn't do that part. It never refuses the edit, and it says nothing when it finds nothing. It runs the plugin's own copy of the script, never the repo's.
 
-### The scope check (Claude Code only, new on `main`)
+### The scope check (Claude Code only, new in 0.8.0)
 
 The scope check (`hooks/scope-check.mjs`) is a third hook, and an opt-in of its own: it does nothing unless the repo's `PLAYBOOK.md` has a section headed `## Text for the user or a session`. Setup doesn't add that section; you write it. Its job is to stop text like "delete the branch" from reaching you or another session when it doesn't say which copy (the one on your computer or the one on GitHub) or give the exact command.
 
@@ -523,7 +523,7 @@ Before their first command, the setup and review skills run a check written only
 - A folder on `PATH` (the list of folders the shell searches for programs) is inside the project folder, or isn't a full path.
 - An environment variable is set whose name, in any mix of upper and lower case, starts with `NODE_`, `OPENSSL_`, `LD_`, `DYLD_` or `GIT_`, or is `BASH_ENV` or `ENV`. Variables like these can make Node.js or git load extra code. Eleven common ones are allowed, such as `NODE_ENV` and `GIT_EDITOR`. None of them makes Node.js load code, and the git ones only name a certificate file or a program that the skills' own git commands never start. [SECURITY.md](SECURITY.md) lists all eleven.
 
-This check compares names and paths. It isn't a sandbox, and SECURITY.md's list of known limits says what it can't see. (This check is new on `main`. In 0.7.0, setup instead looked for a file named `node` in the project folder.)
+This check compares names and paths. It isn't a sandbox, and SECURITY.md's list of known limits says what it can't see. (This check is new in 0.8.0. In 0.7.0, setup instead looked for a file named `node` in the project folder.)
 
 Setup and the review never run a `dev/lessons.mjs` from your repo. They use the plugin's own copy of the script on your repo's files. They compute the SHA-256 fingerprint of the repo's copy (ignoring line endings) only to tell which release it is.
 

@@ -2067,7 +2067,7 @@ test('a fingerprint mismatch drops the lookup and changes the reason; line endin
 // Each release's script, from its tag. A clone without the tags (CI checks out
 // one commit) has none, and the tests that need them skip. A release is listed
 // in the PR that makes it, before its tag exists, and is skipped until then.
-const RELEASES = ['v0.2.0', 'v0.2.1', 'v0.3.0', 'v0.3.1', 'v0.4.0', 'v0.5.0', 'v0.6.0', 'v0.7.0'];
+const RELEASES = ['v0.2.0', 'v0.2.1', 'v0.3.0', 'v0.3.1', 'v0.4.0', 'v0.5.0', 'v0.6.0', 'v0.7.0', 'v0.8.0'];
 // The release tags in this clone (vX.Y.Z), or none where git can't list them.
 function releaseTags() {
   try {

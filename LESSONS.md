@@ -20,6 +20,22 @@ A good entry: its rule says what to do next time, and someone who wasn't in the 
 
 A rule that a test or a hook can check is better checked than written again. When you add or promote a lesson, write that test or hook where one is possible, and name it in Enforced by, so a lookup shows it. A lesson is closed only with a test or hook there that checks its whole rule: `--check` reports a closed lesson whose Enforced by says hand. `node dev/lessons.mjs --review` proposes lessons to promote together and to close, and changes nothing.
 
+## 2026-12-14: A check of what a replace left cut each line before the match
+- What went wrong: in Q247 the 0.8.0 bump changed "new on `main`" in the root `README.md` with a scripted replace that listed four forms of the phrase. A fifth form, at the end of a long line, stayed. I searched the file afterwards and the line was in the output, but I had printed only each line's first 200 characters, so the match was cut off and I took the line for the one before it in the list. Review round 1 found it (R1-1).
+- Why: the check after the replace showed where each line started, not the text that matched.
+- Rule going forward: after replacing a phrase across a file, and before the commit, search for the phrase's shortest form and print each match itself with some text on both sides (`git grep -o` with a pattern that takes in the text around it), not the start of its line. Read every match left and say why it stays.
+- Enforced by: hand
+- Evidence: `dev/release-state.md`, search "The base had that text four times and the bump changed three."
+- Status: open
+
+## 2026-12-14: A setup e2e started from a worktree session stopped at the skills' first check
+- What went wrong: in Q247 (branch `claude/q247-release-080-20d172`) the first `dev/e2e/run-setup.ps1` turn on `node-app` stopped at the check the skills run before their first command, with "STOP GIT_CEILING_DIRECTORIES is set", before setup read the repo. The turn was used up and the scenario was run again.
+- Why: the worktree session's process had `GIT_CEILING_DIRECTORIES` set (not at User or Machine level), and `run-setup.ps1` starts the headless session from the shell that calls it. With the variable removed in that shell call, the same scenario ran through. I had not read the shell's variables against the check's list before the run.
+- Rule going forward: before a billed e2e run, list the launching shell's variables whose names start with `NODE_`, `OPENSSL_`, `LD_`, `DYLD_` or `GIT_`, and `BASH_ENV` and `ENV`, and compare them with the names the skills' check lets through. One that would stop the check is removed in that shell call only, after `git rev-parse --show-toplevel` in the test repo prints the test repo.
+- Enforced by: hand
+- Evidence: `dev/release-state.md`, search "STOP GIT_CEILING_DIRECTORIES is set"
+- Status: open
+
 ## 2026-12-13: The gate refused an edit after a record, as the installed gate didn't know main's script
 - What went wrong: in Q249 (branch `claude/q249-wsl-bash-tests-dd5370`) I ran the lookup and the `--checked` record, then made the first Edit with no `Lessons checked:` line in the reply. The installed gate denied it: the record doesn't count when "that repo's dev/lessons.mjs isn't this plugin's". I wrote the line and retried.
 - Why: I read PLAYBOOK "Working with the lessons gate" step 1 as "with a gate newer than 0.4.0 the record is enough". A gate counts the record only when the repo's script hashes to a release it knows. Main's `dev/lessons.mjs` is newer than every installed release (0.4.0 to 0.7.0 in the plugin cache), so no installed gate knows it.
