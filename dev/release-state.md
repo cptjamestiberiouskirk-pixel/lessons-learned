@@ -4,6 +4,22 @@ Where each release's review stands: the review rounds run, and what was found an
 
 Labels: CONFIRMED (reproduced), INFERRED (read from code), HYPOTHESIZED, RULED OUT (checked and fine).
 
+## Unreleased: CLAUDE.md's six doc points (Q248)
+
+Base: `origin/main` 432d188 (PR 64's merge, tag `v0.8.0`). Branch `claude/q248-claude-md-docs-952b55`, PR 65. Queue row Q248 (docs tier), started by the Supervisor on the user's "Approved" of 2026-12-13. Docs only: nothing that ships changed, and `CHANGELOG.md` has no entry.
+
+- **Changed** (6461c53). The six points PR 48 and PR 49 listed for `CLAUDE.md`: `REVIEW.md` is read from `origin/main` after a fetch; `LESSONS_SCRIPT` covers the script's tests only, with `LESSONS_GATE_SCRIPT`, `LESSONS_LINT_HOOK` and `LESSONS_SCOPE_SCRIPT` named, and the count of tries is the user's, or three; the lint hook and the scope check are named beside the gate; the release line lists what `git show --stat 7d719a8` changed and points to RS-A-releasefingerprint and the lesson of 2026-12-02; the release check needs `npm ci --ignore-scripts` first; a CHANGELOG line goes under `## Unreleased`, and "versions agree" fails while that heading is on top. The lines that repeat these in `CONTRIBUTING.md`, `dev/TESTING.md`, the verify skill and the PR template say the same.
+- **Review round 1** (one docs reviewer, a subagent with no context, on `origin/main..6461c53`; it read `REVIEW.md` from `origin/main` and ran no tests). Five findings, none above low, all fixed in one batch:
+  - F1 (CONFIRMED, nit, in this change). The release list put `RELEASES` in `tests/gate.test.mjs` among the places that hold the fingerprint. It holds release tags. Fixed: its own sentence.
+  - F2 (CONFIRMED, nit, in this change). The list named only the fingerprint for `releases.md`. 7d719a8 also renamed its "to this release" line and added one above. Fixed.
+  - F3 (CONFIRMED, low, from before this change). `CLAUDE.md` still said `node --test` checks "both skills' fingerprints". `tests/codex.test.mjs` checks all four. Fixed.
+  - F4 (INFERRED, nit, in this change). "the same files in both" could be read as covering the hooks. Fixed: it is said of the templates only.
+  - F5 (CONFIRMED, nit, from before this change). `--doctor` warned `stale-path` on `CLAUDE.md`'s ESLint line, as `node_modules/` is not tracked. Fixed with a lint-ignore: `--doctor` now prints "lint: 0 errors, 0 warnings, 8 silenced".
+  - Ruled out by the reviewer: what ships, which hook is in which copy, what "versions agree" compares, the skip rule, the four variables' test files, the 27 files of 7d719a8 against the list, and each cross reference.
+  - No round 2: `REVIEW.md` "Stop rule" asks for one only on a CONFIRMED finding rated low or higher in shipped files this change altered, and this change alters none.
+- **Not run.** `node --test` and `node dev/release-check.mjs`: docs only, and CI runs the tests on the head.
+- **Left for later.** `REVIEW.md` "What ships" still says "a setup skill each, and three templates", with no review skill and no hook (**RS-D-review-whatships**, CONFIRMED: `git show origin/main:REVIEW.md`, line 7, against `git ls-files plugins`).
+
 ## 0.8.0: the release (Q247)
 
 Base: `origin/main` 5f2917e (PR 63's merge). Branch `claude/q247-release-080-20d172`. Queue row Q247, started by the Supervisor on the user's "Yes, queue 0.8.0". This PR stops before the tag: the merge, the tag, the GitHub release and the plugin updates are the user's.

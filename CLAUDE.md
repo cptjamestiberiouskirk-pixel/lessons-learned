@@ -3,7 +3,7 @@
 Before each step listed under "The lessons check" in `PLAYBOOK.md`, follow that section: it runs `node dev/lessons.mjs` and says when to add to `LESSONS.md`.
 
 <!-- lint-ignore stale-path: relative to plugins/<copy>/, in both copies -->
-This repo is a plugin marketplace for Claude Code (`.claude-plugin/`) and Codex (`.agents/plugins/`), with one plugin in two copies. What ships is `plugins/lessons-learned/` (Claude Code) and `plugins/lessons-learned-codex/` (Codex): a setup skill and a review skill each, the hooks, and the three templates setup writes into a user's repo, the same files in both. The hooks are the lessons gate (`hooks/lessons-gate.mjs`) and the lint hook (`hooks/lessons-lint.mjs`), the same files in both copies, and the scope check (`hooks/scope-check.mjs`), in the Claude Code copy only. Each copy has its own `hooks/hooks.json`, which starts the hooks that copy ships. The Claude Code copy also has the review skill's agent (`agents/refuter.md`). Everything else (`dev/`, `tests/`, `.claude/`, this file, `LESSONS.md`, `PLAYBOOK.md`, `REVIEW.md`) is for working on the plugin.
+This repo is a plugin marketplace for Claude Code (`.claude-plugin/`) and Codex (`.agents/plugins/`), with one plugin in two copies. What ships is `plugins/lessons-learned/` (Claude Code) and `plugins/lessons-learned-codex/` (Codex): a setup skill and a review skill each, the hooks, and the three templates setup writes into a user's repo. The templates are the same files in both. The hooks are the lessons gate (`hooks/lessons-gate.mjs`) and the lint hook (`hooks/lessons-lint.mjs`), the same files in both copies, and the scope check (`hooks/scope-check.mjs`), in the Claude Code copy only. Each copy has its own `hooks/hooks.json`, which starts the hooks that copy ships. The Claude Code copy also has the review skill's agent (`agents/refuter.md`). Everything else (`dev/`, `tests/`, `.claude/`, this file, `LESSONS.md`, `PLAYBOOK.md`, `REVIEW.md`) is for working on the plugin.
 
 ## Checking a change
 
@@ -11,10 +11,11 @@ Before a commit, run the `verify` skill (`.claude/skills/verify/SKILL.md`). Why 
 
 - `node dev/release-check.mjs` runs all of the below that don't need a model and prints what each found. In a fresh checkout or worktree, run `npm ci --ignore-scripts` first. Without it the check reports ESLint as SKIPPED, and a skipped check fails the run unless `--allow-skip` is given.
 <!-- lint-ignore stale-path: relative to plugins/<copy>/, in both copies -->
-- `node --test`: the template script's lookup, `--check` and hardening, and properties tried on random text (`tests/property.test.mjs`); that both skills' fingerprints match `templates/lessons.mjs`; that the shared files are the same in both copies; that this repo's own `dev/lessons.mjs` matches the template.
+- `node --test`: the template script's lookup, `--check` and hardening, and properties tried on random text (`tests/property.test.mjs`); that all four skills' fingerprints match `templates/lessons.mjs`; that the shared files are the same in both copies; that this repo's own `dev/lessons.mjs` matches the template.
 - `node --test` on Linux. On Windows the release check runs it under WSL, from a copy on WSL's own file system. Inode reuse, case and heap use differ there, and in 0.2.1 two tests that passed on Windows failed on Linux.
 - `claude plugin validate .` and `claude plugin validate plugins/lessons-learned --profile directory`. Codex has no validate command: `tests/codex.test.mjs` checks the Codex manifests and marketplace, and installing with `codex plugin add` is the real check.
 - `node dev/lessons.mjs --check`, and `node dev/lessons.mjs --doctor` for the lint rules.
+<!-- lint-ignore stale-path: installed by npm ci, in node_modules/, which git ignores -->
 - ESLint on this repo's JavaScript: `npm ci --ignore-scripts` once, then `node node_modules/eslint/bin/eslint.js .`. It is a dev tool only: nothing that ships imports a package.
 - A change to a setup skill or the templates also gets an end-to-end run: `PLAYBOOK.md`, "Changing the setup skill or templates".
 
@@ -28,7 +29,7 @@ Before a commit, run the `verify` skill (`.claude/skills/verify/SKILL.md`). Why 
 - A release bumps the version in every place that names it, not only the manifests. The 0.8.0 bump (`git show --stat 7d719a8`) changed these:
   - Both plugins' manifests: `plugins/lessons-learned/.claude-plugin/plugin.json`, and the Codex pair `plugins/lessons-learned-codex/plugin.json` and `plugins/lessons-learned-codex/.codex-plugin/plugin.json`.
   - The script's header and its `VERSION`, in `plugins/lessons-learned/templates/lessons.mjs`, its Codex copy and `dev/lessons.mjs`.
-  - The script's fingerprint, which changes with the header: `FINGERPRINT` and a new line in `RELEASED` in the gate (both copies), the value in all four `SKILL.md` files, `releases.md` beside each setup skill, and `RELEASES` in `tests/gate.test.mjs`.
+  - The script's fingerprint, which changes with the header: `FINGERPRINT` and a new line in `RELEASED` in the gate (both copies), the value in all four `SKILL.md` files, and the list in `releases.md` beside each setup skill. In each `releases.md` the "to this release" line also takes the version, with a new one above it. The tag `v0.8.0` joins `RELEASES` in `tests/gate.test.mjs`.
   - The range of releases ("0.2.0 to ...") in the gate's header comment (both copies), both `hooks.json` files, both plugin READMEs, `SECURITY.md`, the root `README.md`, and the "Limit:" line of this repo's `PLAYBOOK.md` and of both template copies.
   - In the root `README.md`, the release badge (a file under `docs/badges/`, renamed) and the notes that said "new on `main`".
   - The top heading of `CHANGELOG.md`, and a record in `dev/release-state.md`.
