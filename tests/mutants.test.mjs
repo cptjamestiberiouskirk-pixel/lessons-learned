@@ -376,15 +376,17 @@ test('a run on a node with no --test-timeout goes without it, and a file that ha
 });
 
 // A watcher mutant's run copies tests/child.mjs with its change into the
-// run's folder and runs tests/child.test.mjs on the copy (CHILD_SCRIPT). A
-// copy that throws as it loads fails that file, which tests/child.mjs as it
-// is does not.
+// run's folder and runs tests/child.test.mjs on the copy (CHILD_SCRIPT). The
+// change here leaves the copy loadable and fails one test of the file, on
+// every system, which tests/child.mjs as it is, or a copy of another file,
+// does not.
 test('a watcher mutant runs tests/child.test.mjs against a copy of tests/child.mjs with its change', async () => {
   const {TARGETS, runOne} = await import('../dev/mutants.mjs');
-  const from = "import {tmpdir} from 'node:os';";
-  const r = await runOne(['throws', 'the copy throws as it loads', from, `${from}\nthrow new Error('CHILDMARK');`], undefined, undefined, undefined, undefined, TARGETS.watch);
+  const r = await runOne(['kill_ms', "killGroup's limit is 11 ms", 'const KILL_MS = 10;', 'const KILL_MS = 11;'], undefined, undefined, undefined, undefined, TARGETS.watch);
   assert.equal(r.caught, true, JSON.stringify(r));
-  assert.ok(r.failed.some((f) => f.endsWith('child.test.mjs')), JSON.stringify(r));
+  assert.match(r.how, /^exit 1, [1-9]\d* pass, [1-9]\d* fail, /, JSON.stringify(r));
+  assert.ok(r.failed.every((f) => !f.endsWith('child.test.mjs')), `the file did not load: ${JSON.stringify(r)}`);
+  assert.ok(r.failed.includes('killGroup kills the group again, at least a millisecond apart, until it is gone, at least twice, for at most its limit'), JSON.stringify(r));
 });
 
 // What a run's tests left running in groups of their own, such as the
@@ -412,12 +414,33 @@ test('stopLeft stops each group, but its own, that holds a process naming a path
     calls.push([pid, signal]);
     if (pid === -4194317) throw Object.assign(new Error('ESRCH'), {code: 'ESRCH'});
   };
-  assert.equal(stopLeft([dir], () => ps, kill), 1);
+  const owns = (pid, path) => {
+    assert.equal(path, `${dir}/`);
+    return true;
+  };
+  assert.equal(stopLeft([dir], () => ps, kill, owns), 1);
   assert.deepEqual(calls, [[-4194305, 'SIGKILL'], [-4194317, 'SIGKILL']]);
   calls.length = 0;
-  assert.equal(stopLeft([dir], () => ps.slice(1), kill), 0, 'with no line for this process, its own group is not known');
-  assert.equal(stopLeft(['tap-mutant-abc123'], () => ps, kill), 0, 'a folder named by a relative path');
+  // A process that names the folder but whose TMPDIR is elsewhere (on Linux)
+  // is not the run's, and its group is left.
+  assert.equal(stopLeft([dir], () => ps, kill, (pid) => pid !== 4194305 && pid !== 4194306), 0);
+  assert.deepEqual(calls, [[-4194317, 'SIGKILL']]);
+  calls.length = 0;
+  assert.equal(stopLeft([dir], () => ps.slice(1), kill, owns), null, 'with no line for this process, its own group is not known');
+  assert.equal(stopLeft([dir], () => null, kill, owns), null, 'ps failed');
+  assert.equal(stopLeft(['tap-mutant-abc123'], () => ps, kill, owns), 0, 'a folder named by a relative path');
   assert.deepEqual(calls, []);
+});
+
+// BSD ps may print a newline in a command line as it is; WATCH holds several.
+test('parsePs reads each process, and a line that starts with no pid and group as more of the line before', async () => {
+  const {parsePs} = await import('../dev/mutants.mjs');
+  const text = ['  4194305  4194305 /bin/sh -c p=$1; s=$2', '(', ') </dev/null', '4194306 4194305 /usr/bin/sleep 0.2', '4194307 4194307', ''].join('\n');
+  assert.deepEqual(parsePs(text), [
+    {pid: 4194305, pgid: 4194305, args: '/bin/sh -c p=$1; s=$2 ( ) </dev/null'},
+    {pid: 4194306, pgid: 4194305, args: '/usr/bin/sleep 0.2'},
+    {pid: 4194307, pgid: 4194307, args: ''},
+  ]);
 });
 
 test('stopLeft stops a real process left in a group of its own that names a path in a run folder', {skip: NO_GROUPS}, async () => {
@@ -426,14 +449,111 @@ test('stopLeft stops a real process left in a group of its own that names a path
   const {tmpdir} = await import('node:os');
   const {join} = await import('node:path');
   const dir = mkdtempSync(join(tmpdir(), 'stop-left-'));
-  const run = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', join(dir, 'tmp', 'a')]);
+  const run = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', join(dir, 'tmp', 'a')], {env: {...process.env, TMPDIR: join(dir, 'tmp')}});
   const end = ended(run);
+  // Another job that only names a path in the folder, with a TMPDIR of its
+  // own: on Linux, where TMPDIR is read, its group is not the run's.
+  const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', join(dir, 'tmp', 'watched.log')]);
   try {
-    assert.equal(stopLeft([dir]), 1);
+    assert.equal(stopLeft([dir]), process.platform === 'linux' ? 1 : 2);
     assert.deepEqual(await within(end, 10000), {status: null, signal: 'SIGKILL'});
-    assert.equal(stopLeft([dir]), 0);
+    if (process.platform === 'linux') {
+      assert.equal(other.child.exitCode ?? other.child.signalCode, null, 'the other job was stopped');
+      assert.equal(stopLeft([dir]), 0);
+    }
   } finally {
     stopGroup(run);
+    stopGroup(other);
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+// What a run's tests left running in a group of its own, with its TMPDIR in
+// the run's folder, is stopped once the run ends, and the result counts it.
+// Here a test file of this test's own leaves such a process and writes its
+// pid where this test can read it.
+test('a run stops what its tests left running and counts the groups', {skip: NO_GROUPS}, async () => {
+  const {runOne} = await import('../dev/mutants.mjs');
+  const {mkdtempSync, readFileSync, rmSync, writeFileSync} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const here = mkdtempSync(join(tmpdir(), 'run-one-'));
+  let pid = 0;
+  try {
+    const pidFile = join(here, 'pid');
+    const leaves = join(here, 'leaves.test.mjs');
+    writeFileSync(leaves, [
+      "import {test} from 'node:test';",
+      "import {spawn} from 'node:child_process';",
+      "import {writeFileSync} from 'node:fs';",
+      "import {tmpdir} from 'node:os';",
+      "import {join} from 'node:path';",
+      "test('leaves a process running', () => {",
+      "  const c = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', join(tmpdir(), 'x')], {detached: true, stdio: 'ignore'});",
+      '  c.unref();',
+      `  writeFileSync(${JSON.stringify(pidFile)}, String(c.pid));`,
+      '});',
+    ].join('\n'));
+    const r = await runOne(['leaves', 'nothing', '', ''], [leaves]);
+    pid = Number(readFileSync(pidFile, 'utf8'));
+    assert.deepEqual(r, {name: 'leaves', caught: false, how: 'exit 0, 1 pass, 0 fail, 0 cancelled', failed: [], left: 1});
+    const alive = () => {
+      try {
+        process.kill(pid, 0);
+        return spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], {encoding: 'utf8'}).stdout.trim()[0] !== 'Z';
+      } catch {
+        return false;
+      }
+    };
+    const until = Date.now() + 5000;
+    while (alive() && Date.now() < until) await pause(50);
+    assert.equal(alive(), false, `process ${pid} that the run left is still running`);
+  } finally {
+    if (pid > 1) {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        // It has ended.
+      }
+    }
+    rmSync(here, {recursive: true, force: true});
+  }
+});
+
+// The runner stopped by a signal stops what its runs left too, and says how
+// many groups. The run here is a stand-in in a group of its own; what it left
+// is a process in another group whose TMPDIR is in the run's folder.
+test('the runner stopped stops what its runs left and says how many groups', {skip: NO_GROUPS}, async () => {
+  const {existsSync, mkdtempSync, mkdirSync, rmSync} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'tap-mutant-'));
+  mkdirSync(join(dir, 'tmp'));
+  const run = standIn();
+  const left = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', join(dir, 'tmp', 'a')], {env: {...process.env, TMPDIR: join(dir, 'tmp')}});
+  const leftEnded = ended(left);
+  try {
+    const mutants = new URL('../dev/mutants.mjs', import.meta.url).href;
+    const code = [
+      `import {running} from ${JSON.stringify(mutants)};`,
+      `running.add({pid: ${run.child.pid}, dir: ${JSON.stringify(dir)}});`,
+      "process.kill(process.pid, 'SIGTERM');",
+      'setInterval(() => {}, 1000);',
+    ].join('\n');
+    const runner = spawn(process.execPath, ['--input-type=module', '-e', code]);
+    let out = '';
+    runner.child.stdout.on('data', (d) => (out += d));
+    runner.child.stderr.on('data', (d) => (out += d));
+    const end = await within(ended(runner), 30000);
+    if (typeof end === 'string') runner.child.kill('SIGKILL');
+    assert.deepEqual(end, {status: 130, signal: null});
+    assert.equal(out, '-- stopped 1 process groups the runs left\n');
+    assert.deepEqual(await within(leftEnded, 10000), {status: null, signal: 'SIGKILL'});
+    assert.deepEqual(await within(run.ended, 10000), {status: null, signal: 'SIGKILL'});
+    assert.equal(existsSync(dir), false);
+  } finally {
+    stopGroup(run);
+    stopGroup(left);
     rmSync(dir, {recursive: true, force: true});
   }
 });

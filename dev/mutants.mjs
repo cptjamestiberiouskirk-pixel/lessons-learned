@@ -21,9 +21,10 @@
 // on Windows its mutants are not run, and the runner says so.
 // Each run gets a temp folder inside its own (TMPDIR, TMP and TEMP), so what
 // its tests make there goes with it. Once a run ends, each process group left
-// with a process whose command line names a path in that folder is stopped
-// (stopLeft), and each line says how many: a watcher mutant that never stops
-// its group would run on for good. Stopped with Ctrl-C or SIGTERM, it stops
+// with a process whose command line names a path in that folder (and, on
+// Linux, whose TMPDIR is there) is stopped whole (stopLeft), and each line
+// says how many: a watcher mutant that never stops its group would run on for
+// good. Stopped with Ctrl-C or SIGTERM, it stops
 // the test runs it started and what they left, says how many groups they
 // left, removes their folders, prints each folder it could not remove and
 // exits 130. It changes no file in the repo. Don't change tap.mjs, child.mjs
@@ -243,32 +244,58 @@ export function removeRun(dir, remove = rmSync) {
   }
 }
 
-// Every process ps lists, as {pid, pgid, args}, or none when ps fails.
+// The processes in what `ps -A -o pid=,pgid=,args=` printed, as {pid, pgid,
+// args}. A line that doesn't start with two numbers goes on the line before,
+// after a space, in case a ps prints a newline in a command line as it is: the
+// watcher's own (WATCH) holds several.
+export function parsePs(text) {
+  const ps = [];
+  for (const l of text.split('\n')) {
+    const m = /^\s*(\d+)\s+(\d+)(?:\s(.*))?$/s.exec(l);
+    if (m) ps.push({pid: Number(m[1]), pgid: Number(m[2]), args: (m[3] ?? '').trim()});
+    else if (ps.length && l) ps.at(-1).args += ` ${l}`;
+  }
+  return ps;
+}
+
+// Every process ps lists, or null when ps can't be run or fails.
 function psList() {
   const r = spawnSync('ps', ['-A', '-o', 'pid=,pgid=,args='], {encoding: 'utf8'});
-  if (r.status !== 0) return [];
-  return r.stdout.split('\n').flatMap((l) => {
-    const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/s.exec(l);
-    return m ? [{pid: Number(m[1]), pgid: Number(m[2]), args: m[3]}] : [];
-  });
+  return r.status === 0 ? parsePs(r.stdout) : null;
+}
+
+// Whether process pid has its TMPDIR in folder `path` (which ends in the
+// separator): each process a run's tests start has, as runOne sets it there.
+// Read from /proc, so only on Linux; elsewhere it is true, and the command
+// line alone decides. A process that has ended, or whose environment can't
+// be read, has not.
+function tmpdirIn(pid, path) {
+  if (process.platform !== 'linux') return true;
+  try {
+    return readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').some((e) => e.startsWith(`TMPDIR=${path}`));
+  } catch {
+    return false;
+  }
 }
 
 // Stops, with SIGKILL, each process group that holds a process whose command
-// line names a path in one of `dirs`: what a run's tests started in groups of
-// their own and left running, such as the watcher of a mutant that never
-// stops its group (PLAYBOOK "Running a test against old code" step 5). Only
-// absolute folders count, and never this process's own group, a group of 0
-// or 1, or anything when ps gives no line for this process. Returns how many
-// groups it stopped. A test gives list and kill in place of ps and
-// process.kill.
-export function stopLeft(dirs, list = psList, kill = process.kill) {
+// line names a path in one of `dirs` and, on Linux, whose TMPDIR is in that
+// folder too: what a run's tests started in groups of their own and left
+// running, such as the watcher of a mutant that never stops its group
+// (PLAYBOOK "Running a test against old code" step 5). Such a group is
+// stopped whole, with its processes that name nothing. Only absolute folders
+// count, and never this process's own group or a group of 0 or 1. Returns how
+// many groups it stopped, or null when it could not look: ps failed, or gave
+// no line for this process, so its own group is not known. A test gives list,
+// kill and owns in place of ps, process.kill and the TMPDIR check.
+export function stopLeft(dirs, list = psList, kill = process.kill, owns = tmpdirIn) {
   if (process.platform === 'win32') return 0;
   const paths = dirs.filter((d) => isAbsolute(d)).map((d) => `${d}${sep}`);
   if (!paths.length) return 0;
   const ps = list();
-  const own = ps.find((p) => p.pid === process.pid)?.pgid;
-  if (!own) return 0;
-  const groups = new Set(ps.filter((p) => p.pgid > 1 && p.pgid !== own && paths.some((d) => p.args.includes(d))).map((p) => p.pgid));
+  const own = ps?.find((p) => p.pid === process.pid)?.pgid;
+  if (!own) return null;
+  const groups = new Set(ps.filter((p) => p.pgid > 1 && p.pgid !== own && paths.some((d) => p.args.includes(d) && owns(p.pid, d))).map((p) => p.pgid));
   let stopped = 0;
   for (const g of groups) {
     try {
@@ -299,6 +326,9 @@ export function stopRuns(runs, kill = process.kill, remove = rmSync, sweep = (di
   return [...runs].map(({dir}) => removeRun(dir, remove)).filter(Boolean);
 }
 
+// What stopLeft did, for a line: it stopped `left` groups, or could not look.
+const stopped = (left) => (left === null ? 'could not list the processes, so did not stop the process groups' : `stopped ${left} process groups`);
+
 // The test runs going now, so that a runner stopped with Ctrl-C or SIGTERM
 // stops them and what they left and removes their folders, instead of leaving
 // them running. It prints how many groups the runs left, each folder it could
@@ -309,7 +339,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
     let left = 0;
     const problems = stopRuns(running, undefined, undefined, (dirs) => (left = stopLeft(dirs)));
-    console.log(`-- stopped ${left} process groups the runs left`);
+    console.log(`-- ${stopped(left)} the runs left`);
     for (const problem of problems) console.log(problem);
     process.exit(130);
   });
@@ -322,7 +352,8 @@ const made = [];
 // Runs the target's test files against one mutant of its file: resolves
 // {name, caught, how, failed, left}, failed being the name of each test that
 // did not pass and left the number of process groups the run left that were
-// stopped (stopLeft). Once the run ends it stops those, removes the run's
+// stopped (stopLeft), or null if ps could not list them. Once the run ends it
+// stops those, removes the run's
 // folder, and prints a line if it could not. A test gives files to run in
 // place of the target's, and remove in place of rmSync.
 // `timeoutFlag` says whether this node takes --test-timeout
@@ -389,7 +420,7 @@ async function main(args) {
   const control = ['unchanged', 'nothing', '', ''];
   const flag = takesTestTimeout();
   if (!flag) console.log(NO_TIMEOUT_LINE);
-  const line = (r) => `${r.how}; stopped ${r.left} process groups its run left${r.failed.map((f) => `\n  failed: ${f}`).join('')}`;
+  const line = (r) => `${r.how}; ${stopped(r.left)} its run left${r.failed.map((f) => `\n  failed: ${f}`).join('')}`;
   for (const target of targets) {
     const first = await runOne(control, undefined, undefined, flag, undefined, target);
     console.log(`control before, ${target.file}: ${line(first)}`);
@@ -415,7 +446,7 @@ async function main(args) {
     }
   };
   await Promise.all(Array.from({length: jobs}, worker));
-  console.log(`-- after the last run: stopped ${stopLeft(made)} process groups the runs left`);
+  console.log(`-- after the last run: ${stopped(stopLeft(made))} the runs left`);
   for (const {target, r} of after) {
     console.log(`control after, ${target.file}: ${line(r)}`);
     if (r.caught) {
