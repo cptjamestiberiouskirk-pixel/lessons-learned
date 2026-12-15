@@ -308,23 +308,45 @@ test('time: an edit full of renamed headings of one date is read in linear time'
 
 // Review round 4's ghost shape: n added headings, each taken by a twin of
 // another date, then n removed headings of their date that find only those.
-// Fails on a mutant of 4de7315 that counts a comparison only for a candidate
-// still free (`++pairs` after the fresh check): it walks n taken ones each.
-// The sizes are near the most the 1 MiB cap on an edit's text allows, so the
-// quarter can't be moved much further past the fixed cost, and under WSL it stays
-// close to it: the release check failed this test there in Q57, Q83 and Q259,
-// the last with the quarter 31 ms past a fixed cost of 193 ms
-// (dev/release-state.md, RS-T-removedheadings-floor). So, as PLAYBOOK
+// Fails on a mutant of 4dc42a1 (whose hook is 4de7315's, a commit no branch
+// or tag holds) that counts a comparison only for a candidate still free (`++pairs`
+// after the fresh check): it walks n taken ones each.
+// The full edit is near the most the hook's 1 MiB cap on an edit's text
+// allows, so the quarter can't be moved much further past the fixed cost,
+// and under WSL it stays close to it: the release check failed this test
+// there in Q57, Q83 and Q259, the last with the quarter 31 ms past a fixed
+// cost of 193 ms (dev/release-state.md, RS-T-removedheadings-floor). Past
+// the cap the hook skips the edit and the test would pass any slow version,
+// so the test checks that the full edit is within it. As PLAYBOOK
 // "Writing a timing test" step 1 says, a quarter less than the fixed cost
 // past it counts as the fixed cost, and the test also fails when the full run
-// takes 4 or more times as long as the quarter, with nothing taken off. The
-// sizes are timed in turn, once in each of five rounds, and each keeps its best.
+// takes 4 or more times as long as the quarter, with nothing taken off.
+// What that gives up: with the quarter within the fixed cost, the second rule
+// decides, and it passes a quadratic part of up to about a quarter of the
+// fixed cost at the quarter size (16 times that at the full size). The 20 ms
+// floor alone passed one of up to about half the quarter's time past the
+// fixed cost. In Q260's runs the most that passes was 16.5 to 23.4 ms on
+// Windows and 23.3 to 53.8 ms under WSL (12.6 to 26.7 and 17.9 to 56.8 with
+// the 20 ms floor alone). A copy of the mutant that walks every 8th
+// candidate failed 5 of 5 on Windows and passed 5 of 5 under WSL, where the
+// 20 ms floor alone would have failed 4 of them; one that walks every 4th
+// failed 5 of 5 under WSL (dev/release-state.md, Q260). The sizes are timed
+// in turn, as step 1 says, but in five rounds, not its three: this test
+// keeps the best of 5 that Q83 took after the release check failed it twice
+// on load under WSL with the best of 3.
 test('time: removed headings whose date holds only taken candidates are read in linear time', (t) => {
   const {root} = oldPair();
-  const run = (n) => {
+  const FULL = 22_000;
+  const texts = (n) => {
     const list = (f) => Array.from({length: n}, (_, i) => f(i)).join('\n');
+    return [`${list((i) => `## 2026-02-05: t${i}`)}\n${list((i) => `## 2026-01-05: q${i}`)}`, list((i) => `## 2026-01-05: t${i}`)];
+  };
+  // The hook's MAX_EDIT_TEXT: it skips an edit whose old or new text is longer.
+  const [fullOld, fullNew] = texts(FULL);
+  assert.ok(fullOld.length <= 1024 * 1024 && fullNew.length <= 1024 * 1024, `the full edit's old and new texts, ${fullOld.length} and ${fullNew.length} characters, are not both within the hook's 1 MiB cap, so the hook would skip the edit`);
+  const run = (n) => {
     const start = performance.now();
-    editOf(root, 'LESSONS.md', `${list((i) => `## 2026-02-05: t${i}`)}\n${list((i) => `## 2026-01-05: q${i}`)}`, list((i) => `## 2026-01-05: t${i}`));
+    editOf(root, 'LESSONS.md', ...texts(n));
     return performance.now() - start;
   };
   let base = Infinity;
@@ -332,8 +354,8 @@ test('time: removed headings whose date holds only taken candidates are read in 
   let b = Infinity;
   for (let r = 0; r < 5; r++) {
     base = Math.min(base, run(1));
-    a = Math.min(a, run(5_500));
-    b = Math.min(b, run(22_000));
+    a = Math.min(a, run(FULL / 4));
+    b = Math.min(b, run(FULL));
   }
   const past = Math.max(0, b - base);
   const ratio = past / Math.max(20, base, a - base);
