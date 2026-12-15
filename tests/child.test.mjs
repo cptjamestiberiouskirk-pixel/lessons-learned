@@ -6,9 +6,14 @@ import {spawn as nodeSpawn, spawnSync as nodeSpawnSync} from 'node:child_process
 import {createHash} from 'node:crypto';
 import {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {join, resolve} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
-import {killGroup, spawn, spawnSync, watched} from './child.mjs';
+import {pathToFileURL} from 'node:url';
+
+// CHILD_SCRIPT=<path> runs these tests against another copy of child.mjs, as
+// dev/mutants.mjs does for the watcher's mutants.
+const CHILD = process.env.CHILD_SCRIPT ? pathToFileURL(resolve(process.env.CHILD_SCRIPT)).href : new URL('./child.mjs', import.meta.url).href;
+const {killGroup, spawn, spawnSync, watched} = await import(CHILD);
 
 // The child says whether its stdin is a file, and what it read there.
 const REPORT = `const fs = require('node:fs');
@@ -59,7 +64,6 @@ test('a child killed at its time limit is named by its file, with how its input 
 // in its own group (WATCH in child.mjs). These tests start a stand-in test
 // process that runs the helper, kill that process, and look for the child.
 const GROUPS = process.platform === 'win32' ? 'Windows has no process groups' : false;
-const CHILD = new URL('./child.mjs', import.meta.url).href;
 // A process counts as running until it is gone or has ended and waits to be
 // reaped (a zombie, state Z), which this container's first process can leave.
 const running = (pid) => {
