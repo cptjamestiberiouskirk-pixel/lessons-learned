@@ -272,8 +272,9 @@ function psList() {
 // nothing) stopLeft also stops a group the run did not start when one of its
 // processes names a path in the run's folder. macOS shows another process's
 // environment (ps -E), but leaves it out, with no error, for a process whose
-// code signature has CS_RESTRICT, so a TMPDIR not found there would not show
-// that a process is not the run's (dev/release-state.md, RS-A-macos-tmpdir).
+// code-signing flags include CS_RESTRICT, so a TMPDIR not found there would
+// not show that a process is not the run's (dev/release-state.md,
+// RS-A-macos-tmpdir).
 function tmpdirIn(pid, path) {
   if (process.platform !== 'linux') return true;
   try {
