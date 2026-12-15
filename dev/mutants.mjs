@@ -266,9 +266,14 @@ function psList() {
 
 // Whether process pid has its TMPDIR in folder `path` (which ends in the
 // separator): each process a run's tests start has, as runOne sets it there.
-// Read from /proc, so only on Linux; elsewhere it is true, and the command
-// line alone decides. A process that has ended, or whose environment can't
-// be read, has not.
+// Read from /proc, so only on Linux, where a process that has ended, or whose
+// environment can't be read, has not. Elsewhere it is always true and the
+// command line alone decides. So off Linux (on Windows stopLeft stops
+// nothing) stopLeft also stops a group the run did not start when one of its
+// processes names a path in the run's folder. macOS shows another process's
+// environment (ps -E), but leaves it out, with no error, for a process whose
+// code signature has CS_RESTRICT, so a TMPDIR not found there would not show
+// that a process is not the run's (dev/release-state.md, RS-A-macos-tmpdir).
 function tmpdirIn(pid, path) {
   if (process.platform !== 'linux') return true;
   try {

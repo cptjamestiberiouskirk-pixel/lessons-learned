@@ -452,7 +452,9 @@ test('stopLeft stops a real process left in a group of its own that names a path
   const run = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', join(dir, 'tmp', 'a')], {env: {...process.env, TMPDIR: join(dir, 'tmp')}});
   const end = ended(run);
   // Another job that only names a path in the folder, with a TMPDIR of its
-  // own: on Linux, where TMPDIR is read, its group is not the run's.
+  // own: on Linux, where TMPDIR is read, its group is not the run's and is
+  // left. Off Linux the command line alone decides, so its group is stopped
+  // too, though the run did not start it (RS-A-macos-tmpdir).
   const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', join(dir, 'tmp', 'watched.log')]);
   try {
     assert.equal(stopLeft([dir]), process.platform === 'linux' ? 1 : 2);
