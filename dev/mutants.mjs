@@ -246,8 +246,10 @@ export function removeRun(dir, remove = rmSync) {
 
 // The processes in what `ps -A -o pid=,pgid=,args=` printed, as {pid, pgid,
 // args}. A line that doesn't start with two numbers goes on the line before,
-// after a space, in case a ps prints a newline in a command line as it is: the
-// watcher's own (WATCH) holds several.
+// after a space. That is a guard, should a ps print a newline in a command
+// line as it is; WATCH, the watcher's own, holds several. No record confirms
+// a ps that does (F6 of Q255's round 1, in dev/release-state.md, read
+// macOS's ps).
 export function parsePs(text) {
   const ps = [];
   for (const l of text.split('\n')) {
@@ -266,9 +268,15 @@ function psList() {
 
 // Whether process pid has its TMPDIR in folder `path` (which ends in the
 // separator): each process a run's tests start has, as runOne sets it there.
-// Read from /proc, so only on Linux; elsewhere it is true, and the command
-// line alone decides. A process that has ended, or whose environment can't
-// be read, has not.
+// Read from /proc, so only on Linux, where a process that has ended, or whose
+// environment can't be read, has not. Elsewhere it is always true and the
+// command line alone decides. So off Linux (on Windows stopLeft stops
+// nothing) stopLeft also stops a group the run did not start when one of its
+// processes names a path in the run's folder. macOS shows the environment of
+// the user's own processes (ps -E), but leaves it out, with no error, for
+// one whose code-signing flags include CS_RESTRICT, so a TMPDIR not found
+// there would not show that a process is not the run's
+// (dev/release-state.md, RS-A-macos-tmpdir).
 function tmpdirIn(pid, path) {
   if (process.platform !== 'linux') return true;
   try {
