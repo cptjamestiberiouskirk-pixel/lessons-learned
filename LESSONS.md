@@ -2,7 +2,7 @@
 
 A dated log of what went wrong while working on the lessons-learned plugin, newest first. For development only: it sits outside `plugins/lessons-learned`, so an installed plugin never includes it. When to add, promote or close an entry: `PLAYBOOK.md`, "The lessons check".
 
-Budget: lessons 32000, section 1600
+Budget: lessons 40000, section 1600
 
 Format, checked by `node dev/lessons.mjs --check`. A field's text may go on over indented lines.
 
@@ -20,6 +20,20 @@ A good entry: its rule says what to do next time, and someone who wasn't in the 
 
 A rule that a test or a hook can check is better checked than written again. When you add or promote a lesson, write that test or hook where one is possible, and name it in Enforced by, so a lookup shows it. A lesson is closed only with a test or hook there that checks its whole rule: `--check` reports a closed lesson whose Enforced by says hand. `node dev/lessons.mjs --review` proposes lessons to promote together and to close, and changes nothing.
 
+## 2026-12-14: PR 53's watcher test checked a child's output against a stand-in that could stop it first, and failed on a busy PC
+- What went wrong: the owner's WSL release check of 5e5e788 (2026-12-13, Node 18.19.1, CPU 82 to 100% for the whole run) failed "the watcher stops its child once ps finds no parent": the stand-in ps said "no parent" from the watcher's first check, 200 ms in, and the child was stopped with no output where the test expected STARTMARK. A fresh review of my first fix then found that it tested a stop at the first check only when Node started fast.
+- Why: the test checked output that the child writes when it starts against a stop that didn't wait for that start. Here, a command made to start 400 ms late fails the old test the same way, at about 216 ms.
+- Rule going forward: a test that checks what a child did before a stop has the stop wait, with a limit, until a file the child writes says it has done it, and keeps a run that stops the child at once and checks only the stop. This is the second time the rule of "The mutant runner left its stopped runs' temp folders, and its test passed only when the stop came early" was seen.
+- Evidence: `tests/child.test.mjs`, search "-once-started"
+- Status: promoted to PLAYBOOK "Starting a child process in a test"
+
+## 2026-12-14: My runner for the watcher's mutants left the watchers they started
+- What went wrong: the script that ran six mutants of the watcher in `tests/child.mjs` killed, after each run, only the groups whose command line named its copy's folder. The mutants that don't stop their group left six watcher loops running, whose command lines name the test's `child-test-` folders instead. `ps` found them after the run, and I killed them.
+- Why: the script didn't do what "Running a test against old code" step 5 says: look for the test's temp folders too.
+- Rule going forward: a runner's cleanup looks for both its copy's folder and the test's temp folders, and `ps` is read after the last run to check that none is left. This is the third time the rule of "My mutant runs and a probe left the test watcher running" was seen.
+- Evidence: `PLAYBOOK.md`, search "the test's temp folders (such as `tap-mutant-`)"
+- Status: promoted to PLAYBOOK "Running a test against old code"
+
 ## 2026-12-14: A check of what a replace left cut each line before the match
 - What went wrong: in Q247 the 0.8.0 bump changed "new on `main`" in the root `README.md` with a scripted replace that listed four forms of the phrase. A fifth form, at the end of a long line, stayed. I searched the file afterwards and the line was in the output, but I had printed only each line's first 200 characters, so the match was cut off and I took the line for the one before it in the list. Review round 1 found it (R1-1).
 - Why: the check after the replace showed where each line started, not the text that matched.
@@ -36,12 +50,279 @@ A rule that a test or a hook can check is better checked than written again. Whe
 - Evidence: `dev/release-state.md`, search "STOP GIT_CEILING_DIRECTORIES is set"
 - Status: open
 
+## 2026-12-13: The fix for Node 18's missing --test-timeout was never run on Node 18, and 11 of PR 53's tests failed there
+- What went wrong: the owner's WSL check of PR 53 at 878ef75, on Node 18.19.1, failed 11 tests the PR added. The release check's own run and `dev/mutants.mjs` still passed `--test-timeout`, `dev/crash-corpus.mjs` used `import.meta.dirname`, and a file Node 18 ended with a signal has no exitCode field, so it was not read as a file. On Node 18.18.0, which prints no location field, a stopped file was run again for the wrong time. The rest expected Node 22 and 24's TAP.
+- Why: the suite ran only on Node 22 and 24, here and in CI. The lesson before says no Node 18 could be run here, but builds from nodejs.org, SHA-256 checked, run here.
+- Rule going forward: before a push that changes `dev/` or `tests/`, run the whole suite on the oldest Node the docs name as well as on CI's, and give each test that runs Node that node's real output where its TAP differs. CI now runs Node 18.18 on Linux too, after a push.
+- Enforced by: hand
+- Evidence: `tests/tap.test.mjs`, search "a file Node 18.18 stopped at its limit, with no location field"
+- Status: promoted to PLAYBOOK "Testing on more than one system"
+
+## 2026-12-13: One kill of the test child's group left the watcher's sleep on macOS, and I ranked the wrong cause first
+- What went wrong: CI on 3ce2610, pushed for PR 53, failed `tests/child.test.mjs` on both macOS jobs: a process was left in a child's group right after `tests/child.mjs` killed it. The same test had passed there at aa3d3da, so one passing CI run had hidden it. I ranked "macOS's ps lists a killed process for a moment" as the likely cause from a probe run on Linux only, which left nothing in 1200 runs, and offered a 100 ms wait as a fix. A probe on macOS (PR 59, 300 runs of each case) showed the leftover was the watcher's sleep, alive for up to 333 ms: the group kill came while the watcher was forking it and passed over it. The wait would not have fixed it and could have hidden a broken kill. Then my first version of the fix killed until `kill(-pid, 0)` failed, for up to 50 ms, and a timing run here showed every child paying the whole 50 ms: that check succeeds on a zombie, and this Linux container's pid 1 left the killed processes as zombies past 300 ms. The fix now in place kills the group again, at least a millisecond apart, for at most 10 ms. The killGroup tests drive it with a stand-in kill, which can't make the race happen, so I ran a loop on macOS and Ubuntu (PR 61, 300 runs of each case on Node 22 and 24): nothing was left in any run. That loop also showed my comment and test name wrong for macOS: they said "every millisecond", but there a 1 ms wait often lasted several.
+- Why: I reasoned about a macOS failure from Linux evidence, and a test that checks for a race passed once on macOS, which I took as a pass. I wrote the stop condition from what the call is documented to mean, without timing it here.
+- Rule going forward: when a test fails on one system only, don't rank a cause or offer a fix until a probe on that system has shown which candidate holds; a probe on another system shows nothing about it, and the report says so. A test that checks for what a race could leave is run in a loop, a few hundred times, on each CI system before a single pass counts. A fix that waits or retries is checked against how long the leftover really lives, and a stop condition that asks the kernel is timed on each system it runs on, zombies included.
+- Enforced by: test: tests/child.test.mjs, killGroup kills the group again, at least a millisecond apart, until it is gone, at least twice, for at most its limit
+- Evidence: `tests/child.mjs`, search "the kernel's group kill passes over a process still"
+- Status: open
+
+## 2026-12-13: A stand-in process id of 1 let a mutant kill every process, and the machine restarted three times before I looked
+- What went wrong: in round 12 on PR 53, the cloud machine restarted three times while I ran hand mutants of `dev/mutants.mjs`, each time as the mutant that made stopRuns call the real `process.kill` in place of the test's stand-in came up. The test gave its runs process ids 1, 2 and 3, so that mutant sent SIGKILL to -1, every process the test could signal. I reran it twice, taking the restarts for the environment's, before I read what it did.
+- Why: I picked stand-in ids for readability and didn't ask what the real call would do with them if the code under test ever reached it. After the first restart I looked at the machine, not at the mutant that was running.
+- Rule going forward: a test that gives a stand-in for a call that signals or ends processes by id gives it ids that no process can have, so code that reaches the real call by mistake stops nothing. When a run of mutants ends without output or the machine restarts during one, read what the mutant that was running does before running it again.
+- Enforced by: hand
+- Evidence: `tests/mutants.test.mjs`, search "the real process.kill would stop nothing. With 1, 2 and 3 it sent SIGKILL"
+- Status: open
+
+## 2026-12-13: Stopping my mutant script left its test run going
+- What went wrong: in round 12 on PR 53 I stopped my scratch mutant script (a python script that ran `tests/mutants.test.mjs` once for each hand mutant of `dev/mutants.mjs`) several times. Each time, its current test run and what that run had started kept going until I stopped them by pid or group.
+- Why: the script stopped what a run left only once the run had ended. It didn't stop the run when the run timed out or when the script itself was stopped, and at first it didn't give each run a group of its own to stop.
+- Rule going forward: a script that runs mutants or old code that starts processes starts each run in a group or session of its own, and stops what the run left when the run ends, when it times out and when the script itself is stopped, saying how many groups it stopped. This is the second time the rule of "My mutant runs and a probe left the test watcher running" was seen.
+- Enforced by: hand
+- Evidence: `PLAYBOOK.md`, search "the groups that the run's children made for themselves"
+- Status: promoted to PLAYBOOK "Running a test against old code"
+
+## 2026-12-13: The mutant runner left its stopped runs' temp folders, and its test passed only when the stop came early
+- What went wrong: CI on aa3d3da, pushed for PR 53, failed `tests/mutants.test.mjs` on Ubuntu Node 22 and macOS Node 24: `dev/mutants.mjs` stopped with SIGTERM left `tap-test-` folders that its run's tests had made in the runner's temp folder. The leak had been there since the runner's stop handler came in (4a5d118). Its test stopped the runner after a fixed 500 ms, so it passed whenever the run's tests had made no folder yet. A fresh review of my fix then found that the stop's folder removal could throw while a test's child still wrote in the folder; rmSync's own maxRetries doesn't cover that on Node 22, where it retries only the last rmdir and not what was made meanwhile. Two of my hand mutants of the fix also hung a new test for 300 s each: it waited on the stopped runner with no limit, and a synchronous removal ran against a writer that never stopped.
+- Why: the test waited a fixed time instead of for the state it was there to check, and the runner gave its runs no temp folder of their own, so nothing it owned held what a stopped test file couldn't remove.
+- Rule going forward: a test of a cleanup first waits, with a limit, until what is to be cleaned up is there, and fails if it never shows: never a fixed pause before the step it tests. Every wait in such a test has a limit. A program that stops a child mid-run gives it a temp folder inside one it removes. A removal that can race a writer is tried against a real writer on each CI Node version before it is relied on, and where a race can't show a part of it (a pause, a cap), a test gives it a stand-in that fails on purpose.
+- Enforced by: test: tests/mutants.test.mjs, the runner stopped with SIGTERM leaves no test run going and no folder
+- Evidence: `dev/mutants.mjs`, search "rmSync's own maxRetries tries again only to remove the emptied folder, not"
+- Status: promoted to PLAYBOOK "Starting a child process in a test"
+
+## 2026-12-13: The watcher's test expected dash's exit 127, and macOS's sh gave 126
+- What went wrong: CI on 25e3bba, pushed for PR 53, failed one test on both macOS jobs. `tests/child.test.mjs` expected exit 127 for a missing command run under the new watcher in `tests/child.mjs`, and macOS's sh gave 126. I wrote the test and the code's comment from dash and bash 5, the only shells here.
+- Why: I took the exit code from dash and from the POSIX rule, and didn't read the new test for what each system CI runs does differently. The open lesson on CI's Windows jobs named paths, file names, signals and line ends, not what a system program like `sh` returns.
+- Rule going forward: before a push, read each new or changed test for what differs on each system CI runs, what a system program such as `sh` or `ps` prints and exits with included. Where the code needs one result on every system, it makes that result itself instead of taking the program's. A session without one of those systems says so in its report, and the work isn't done until CI's jobs there pass. This is the second time the rule of "Tests written and run only on Linux failed on CI's Windows jobs" was seen.
+- Enforced by: test: tests/child.test.mjs, a child under the watcher keeps its own pid, output, exit code and signals, and leaves nothing running
+- Evidence: `tests/child.mjs`, search "missing path in CI (Node 22 and 24, PR 53), where dash and bash 5 give 127."
+- Status: promoted to PLAYBOOK "Testing on more than one system"
+
+## 2026-12-13: My mutant runs and a probe left the test watcher running
+- What went wrong: hand mutants of `tests/child.mjs` that break the watcher's kill left its loop running after each run: 18 processes after round 9 and 21 then 14 watcher groups in this round, all stopped by their group ids. I also ran the watcher script once in my own shell's group, where its kill could have reached that shell.
+- Why: my scratch mutant runner didn't stop what a mutant left, and I ran the probe without a group of its own, which the watcher needs.
+- Rule going forward: a mutant runner for code that starts processes stops what each mutant left before the next one and says how many it stopped. Run a script that kills its own group only in a group of its own.
+- Enforced by: hand
+- Evidence: `tests/child.mjs`, search "whole group with SIGKILL, itself with it, once the command's parent is no"
+- Status: promoted to PLAYBOOK "Running a test against old code"
+
+## 2026-12-13: The WSL run passed --test-timeout to a node too old to have it
+- What went wrong: Codex's review of PR 53 on 5aa25d3 found that the WSL script always passed `--test-timeout`. Node has that option only from 20.11.0 and 21.2.0, and an older node stops at it with "bad option" before it runs a test. The owner's WSL runs Node 18.19.1, and the PLAYBOOK said the WSL run needs only 18.18. So the release check's WSL run would have failed on the owner's own machine. In round 7 I had checked that `--import` works on Node 18, but not `--test-timeout`, which commit 4a5d118 added to the same line.
+- Why: I checked one option of the line against the oldest node it runs on and took the rest from Node 22 and 24, the versions CI and this session have. No Node 18 could be run here.
+- Rule going forward: before code relies on a Node option or behavior, check it on every Node version the code says it runs on, CI's and the oldest one the docs name (Node 18.18 in WSL), each option of a command line on its own. Where a version can't be run, read that version's source at its tag, say in the report that it was read and not run, and ask the owner for a run on their machine. This is the second time the rule of "Node 24 doesn't stop a whole test file at --test-timeout" was seen.
+- Enforced by: test: tests/tap.test.mjs, the WSL script runs without --test-timeout on a node that has none, and says so
+- Evidence: `dev/tap.mjs`, search "Codex's review of PR 53 found this on Node 18.20.8"
+- Status: promoted to PLAYBOOK "Testing on more than one system"
+
+## 2026-12-13: Test children in a group of their own outlived their killed test file
+- What went wrong: commit 4a5d118 started each child of `tests/child.mjs` in a process group of its own, so `killGroup` could stop what the child left. Codex's review of PR 53 on 5aa25d3 found that this put the child out of reach of a kill sent to the test's group: a test file stopped at its limit left its children running. My fix wrapped each child in a shell watcher, and a fresh review of the fix found that a caller asking for `detached: false` would have had the watcher kill the caller's own group, the test runner with it.
+- Why: I added the group for one cleanup and didn't ask what else had reached the child through its parent's group. The watcher's first version didn't ask which group its own kill would reach.
+- Rule going forward: when a process gets a group of its own, name what stopped it before (a kill of its parent's group, its parent's exit) and give it something that still does, with a test that kills the parent alone and with its group. A kill sent to a whole group is checked against every way the code can start that group, including an option a caller may pass.
+- Enforced by: test: tests/child.test.mjs, a child is stopped once its test process is killed, alone or with its group
+- Evidence: `tests/child.mjs`, search "review of PR 53 (5aa25d3) found that a child then outlived a test file that"
+- Status: open
+
+## 2026-12-13: A full test run in the background ran in the wrong folder and found no tests
+- What went wrong: fixing Codex's findings on PR 53, I started two full runs at once with `cd <repo> && (run 22) & (run 24) &`. The first `&` put the `cd` in the background with the first run, so the Node 24 run started in the shell's own folder and found 0 tests. I saw it only when I read its counts.
+- Why: I joined two background runs on one line and took the `cd` to cover both.
+- Rule going forward: each background run gets its own `cd` inside its own parentheses, or an absolute path. Before a run's result is read, check that its test count is the one a full run has.
+- Enforced by: hand
+- Evidence: the Node 24 run's own counts, 0 tests, in this session on 2026-12-13
+- Status: open
+
 ## 2026-12-13: The gate refused an edit after a record, as the installed gate didn't know main's script
 - What went wrong: in Q249 (branch `claude/q249-wsl-bash-tests-dd5370`) I ran the lookup and the `--checked` record, then made the first Edit with no `Lessons checked:` line in the reply. The installed gate denied it: the record doesn't count when "that repo's dev/lessons.mjs isn't this plugin's". I wrote the line and retried.
 - Why: I read PLAYBOOK "Working with the lessons gate" step 1 as "with a gate newer than 0.4.0 the record is enough". A gate counts the record only when the repo's script hashes to a release it knows. Main's `dev/lessons.mjs` is newer than every installed release (0.4.0 to 0.7.0 in the plugin cache), so no installed gate knows it.
 - Rule going forward: in this repo, while main's script differs from the installed plugin's release, write the `Lessons checked:` line in the reply's text before the first gated call of a turn, as well as the record.
 - Evidence: `plugins/lessons-learned/hooks/lessons-gate.mjs`, search "that repo's dev/lessons.mjs isn't this plugin's". Seen again in the same session: the first Edit after a new turn began, made after a record with no line, was denied the same way.
 - Status: promoted to PLAYBOOK "Working with the lessons gate"
+
+## 2026-12-12: I edited a test file while my own mutant run read it
+- What went wrong: on PR 53 a full run of `node dev/mutants.mjs` was about two thirds through when I changed `tests/tap.test.mjs` to catch a mutant it had shown alive. The runner reads that file for each mutant, so the mutants after the edit ran a different test file from those before it. I saw it right after the edit, stopped the run by its pid, and did not count its results.
+- Why: I went from reading the run's results to the fix without checking that the run had ended. The runner's header said not to change `dev/tap.mjs` while it runs, but named no other file.
+- Rule going forward: while a run reads a file, don't edit that file or one the run starts or imports. Wait for the run to end, or stop it first and start it again from the top. This is the second time the rule of "A baseline test run read the hook while it was being edited" was seen.
+- Enforced by: hand
+- Evidence: `dev/mutants.mjs`, search "or tests/crash-corpus.test.mjs while it runs"
+- Status: promoted to PLAYBOOK "Editing files"
+
+## 2026-12-12: Tests written and run only on Linux failed on CI's Windows jobs
+- What went wrong: CI on 87ffb39 failed 5 tests in `tests/tap.test.mjs` on Windows. They wrote paths with `/` where Node writes `\`, made a file name with a tab, sent `SIGTERM` and expected the signal back, and expected a rerun's lines with no CR. On Windows Node doubles each backslash in a TAP location, a process sent a signal ends with exit 1, and a rerun printed an uncaught error's lines with CRLF.
+- Why: this session runs on Linux only, so no test I wrote was run on Windows before the push. I didn't read the new tests for what differs on Windows.
+- Rule going forward: before a push, read each new or changed test for a path separator, a file name, a signal and a line end, and build each with `node:path` or a branch on `process.platform`. In a session with no Windows, the report says the tests were not run on Windows, and the work is not called done until CI's Windows jobs pass.
+- Enforced by: hand
+- Evidence: `tests/tap.test.mjs`, search "a file run again on its own has each CR before a newline taken out, and the note counts them"
+- Status: promoted to PLAYBOOK "Testing on more than one system"
+
+## 2026-12-12: Node 24 doesn't stop a whole test file at --test-timeout, and CI's Node 24 jobs failed on it
+- What went wrong: CI on 87ffb39 failed the real `localTestRun` test and the WSL script test on Node 24. A test file that never ends was not stopped at `--test-timeout`. The release check would have waited for its 90-minute limit. The tests and PLAYBOOK step 10 assumed `--test-timeout` stops a whole file, as it does on Node 22.23.5, where I wrote and ran them.
+- Why: Node 24.0.0 made `--test-timeout` apply to each test only (Node's CHANGELOG, "improve --test-timeout to be per test", pull request 57672). CI runs Node 22 and 24, and I ran the tests on Node 22 only before the push.
+- Rule going forward: before a push, run the tests on every Node version CI uses. A limit or a behavior of Node that the release check relies on is checked on each of those versions with a real run, not taken from one version.
+- Enforced by: hand: the test "fileLimit stops each test file that runs past its limit, and only such a file" checks the release check's own limit, not that the tests ran on each version
+- Evidence: `dev/tap.mjs`, search "improve --test-timeout to be per test"
+- Status: promoted to PLAYBOOK "Testing on more than one system"
+
+## 2026-12-12: CI's ESLint found 5 errors the release check had skipped
+- What went wrong: on PR 53 I pushed 4a5d118 and 87ffb39 with ESLint never run on them. The release check said SKIPPED, as ESLint isn't installed without `npm ci`, and I reported that skip as known. CI's ESLint job then failed with 5 errors: three unused names, an unused argument, and a control character in a regular expression in `dev/crash-corpus.mjs`.
+- Why: I read the skip as a gap of this clone, not as a check the change had not passed. Installing ESLint here needs the owner's yes, and I didn't ask for it before the commit.
+- Rule going forward: a check the release check skips has not passed. Before a commit, run ESLint, or ask the owner's yes to install it (`npm ci --ignore-scripts`). If it still can't run, the report says the change was never linted, and the push waits for CI's ESLint before the work is called done.
+- Enforced by: hand
+- Evidence: `dev/crash-corpus.mjs`, search "the class leaves out the newline and space to DEL"
+- Status: open
+
+## 2026-12-12: Six mutants lived, as no test reached what they broke
+- What went wrong: on PR 53 the full mutant run after the third review of round 4 found six mutants the tests passed on: a run output too long to read not named, an empty TAP saved for it, a file run again outside a process group, what it left not named, and two in printable's parts. The mutants had been written in that review, but no full run had ended: I stopped the first, and a restart of the machine stopped the second. One test reached the rerun only through localRerun's own default run, which the release check never uses, as localTestRun passes its own.
+- Why: I counted a mutant as covered when I wrote it, before a run had shown a test fail on it. And no test went through the path the release check takes for these parts.
+- Rule going forward: a mutant counts only once a full run has ended and shown a test failing on it. A test for a part of the release check goes through the call the check makes (localTestRun), not a helper's default. Where the corpus can't reach a part because Node cuts its input (Node 22.23.5 splits a file's output into lines of at most 65,536 characters and cuts a failing test's error at 10,000), a test with a real run reaches it, and says which limit.
+- Enforced by: test: tests/tap.test.mjs, a line longer than a part of printable is shown whole, and an emoji across a part's end is kept
+- Evidence: `tests/tap.test.mjs`, search "it splits a file's"
+- Status: open
+
+## 2026-12-12: A mutant lived because a fix moved the guard it broke
+- What went wrong: on PR 53 the full mutant run found one mutant the tests passed on: it took out the "--" before the file in the WSL rerun script. The test of a name that starts with "-" was run alone against it and passed. A fix earlier in the round had the script run the file's real path, which starts with "/", so the "--" could no longer change anything. The guard had moved to the "./" before the name given to realpath.
+- Why: the fix changed the line the mutant was written for, and I ran only the mutants of the new code, not the ones whose text the fix touched.
+- Rule going forward: after a fix changes a line a mutant changes, run that mutant before the full run. If it lives because the fix moved the guard, write the mutant against the new guard, and say in the list why the old one can't matter.
+- Enforced by: hand
+- Evidence: `dev/mutants.mjs`, search "script_no_dot_slash"
+- Status: open
+
+## 2026-12-12: The check's line left out Node's todo count
+- What went wrong: on PR 53, while adding the failing todo tests to the report, a probe on Node 22.23.5 showed that a run whose only test was a failing todo test read "0 pass, 0 fail, 0 skipped". Node had printed "# tests 1" and "# todo 1". The line hid that the run had a test at all.
+- Why: the line was written from the counts the earlier tests used, which always had "# todo 0", and no test compared the line with Node's own counts.
+- Rule going forward: a result's count line shows every test count the tool printed that is not 0, so the counts add up to its tests. A corpus test works the line out again from the tool's own count lines for every run and compares it.
+- Enforced by: test: tests/crash-corpus.test.mjs, each run's report is every failing entry whole, then every other "#" line, then the stderr
+- Evidence: `dev/tap.mjs`, search "const todoCount = counts.todo ?"
+- Status: open
+
+## 2026-12-12: The PLAYBOOK said where a logged line shows, with no run that showed it
+- What went wrong: on PR 53 the PLAYBOOK said a line a test logs comes before that test's own entry, so it shows under the failing test before it. The third fresh review of round 4 said this was not so. A probe on Node 22.23.5 showed that Node prints a logged line as soon as it arrives, and a test's entry only when the test ends. So a line can come before the entries of earlier tests too, and a line one file logged showed under a failing test of another file.
+- Why: I wrote the sentence from the order of one run, and ran no case with a slow test or a second file.
+- Rule going forward: before a doc says where a line of output shows, run a probe that changes what could change the order (a slow test, a second file, a crash after it) on the Node version the repo names. Write only what the probe showed.
+- Enforced by: hand
+- Evidence: `PLAYBOOK.md`, search "a line that one file logged as it loaded showed under a failing test of another file"
+- Status: open
+
+## 2026-12-12: A process a test file left running outlived the release check, and my first test of the fix hung
+- What went wrong: on PR 53 the third fresh review of round 4 found that a process a test file started and left running outlived the release check's run, and each file run again. spawnSync's time limit kills only the process it started. In my first test of the fix, the leftover `sleep` held the stdout pipe the run read, and spawnSync waited for it, so the test hung.
+- Why: the runs were started with spawnSync alone. My test let its leftover process share the run's pipe, which the release check's own runs don't do, as their output goes to files.
+- Rule going forward: a check that runs other code runs it in a process group of its own. Once the run ends, it names and stops every process left in that group. A test of this gives its leftover process no pipe of the run's, as the real runs write to files.
+- Enforced by: test: tests/tap.test.mjs, groupSpawnSync passes on how the command ended and stops every process it left running
+- Evidence: `dev/tap.mjs`, search "export function groupSpawnSync"
+- Status: open
+
+## 2026-12-12: Most saved mutants no longer matched the code, so they tested nothing
+- What went wrong: on PR 53 the mutants I ran in round 4 lived in a scratch script outside the repo, made from a copy of `dev/tap.mjs` at one point. After the third fresh review's fixes, most of their text was no longer in `dev/tap.mjs`, and nothing had checked it since they were made.
+- Why: the list sat outside the repo with no test, so it was checked only once, against code that kept changing.
+- Rule going forward: the mutants of a script live in the repo (`dev/mutants.mjs`). A fast test checks that each one's text is in the script exactly once. The runner runs the script unchanged before the mutants and again beside the last of them, so a test that fails under load is not counted as a catch.
+- Enforced by: test: tests/mutants.test.mjs, each mutant changes text that is in dev/tap.mjs exactly once
+- Evidence: `dev/mutants.mjs`, search "export function misplaced"
+- Status: open
+
+## 2026-12-12: The header rule passed every case I wrote, and failed 435 of 3000 generated runs
+- What went wrong: on PR 53 the third fresh review of round 4 found that a printed "# Subtest: X" line could be taken for Node's header of a later entry with the same title. Then a failing test showed under the wrong header, or a printed line was hidden. Each of my cases held one such line in one place. A property test that builds 3000 nested runs from a fixed seed found 435 that the old code got wrong.
+- Why: I wrote the cases from the layouts I pictured. No test built runs from every mix of nesting, repeated titles and printed look-alike lines, and checked them against a rule written apart from the code.
+- Rule going forward: a rule that pairs lines in a stream, such as a header with its entry, gets a property test. It builds random runs from a fixed seed, with repeated names and look-alike lines at every depth, and checks every pairing against an oracle written apart from the code. It must fail on the old code before the fix is trusted.
+- Enforced by: test: tests/tap.test.mjs, property: every marked "#" line is in a failed run's report, and the headers are those the rule names
+- Evidence: `tests/tap.test.mjs`, search "20261212"
+- Status: open
+
+## 2026-12-11: A new part of the report had no real run in the corpus, so two mutants of it lived
+- What went wrong: on PR 53 the report gained a section for "#" lines that no failing test or crashed file is shown with. Mutants that dropped a passing subtest's lines from it, or hid the lines after a failing parent or todo test, passed every test. No run in the corpus had a line in that section, and the unit test held only lines before those entries.
+- Why: I added the section's unit test from the lines I thought of, and counted 0 such lines in the corpus as a fact about Node rather than a gap in the cases.
+- Rule going forward: when a new part of a result is built, the corpus gets real cases for every way the input can reach it (here each kind of test that prints, before and after a crash), and a mutant of that part must fail a corpus test as well as a unit test. A count of 0 for a part is a gap to fill, not a result.
+- Enforced by: test: tests/crash-corpus.test.mjs, a line no failing test or file is shown with is in the other section, once
+- Evidence: `dev/crash-corpus.mjs`, search "const PRINTERS = {"
+- Status: open
+
+## 2026-12-11: A corpus rebuild dropped 256 saved runs, and no test saw it
+- What went wrong: on PR 53 the second fresh review of round 4 found that the corpus rebuild in commit ada2c90 had dropped 256 runs saved at 55d148b: runs of cases whose files I had changed, and of 4 cases no longer built. The rule was that a saved run is never removed, and the corpus test passed.
+- Why: the build matched saved runs to the cases it builds now, so a run of a changed or removed case had nowhere to go. The test counted the runs in the file as it was, and never compared it with the corpus in the repo's history.
+- Rule going forward: a file that must only grow has a test that checks every version of it in the repo's history is still in it, and the script that writes it stops before it writes one that lacks a saved entry. An entry that no longer fits is kept, marked as an earlier version, not dropped.
+- Enforced by: test: tests/crash-corpus.test.mjs, every run in every earlier version of the corpus is still in it
+- Evidence: `dev/crash-corpus.mjs`, search "problems, nothing was written"
+- Status: open
+
+## 2026-12-11: The report still left out lines, as my tests checked only the parts I chose
+- What went wrong: on PR 53, after the user asked for every cap to be lifted, the report still left out each failing test's YAML (its stack, an assertion's expected and actual values, a crashed file's exit code), blank error lines, `#` lines that no failing test was shown with, the runner's stderr, and every line of a run stopped at its time limit. The second fresh review of round 4 found them. The corpus oracle checked only names and `#` lines, so it passed.
+- Why: I lifted the caps I knew of and checked those parts. Neither the oracle nor any test built the whole report from the raw output and compared it line by line, so a part the report never showed was not missed by anything.
+- Rule going forward: a test of "nothing is left out" builds the whole result from the raw input, every part of it, and compares the result line for line. A line of the input that the result doesn't show must be one the rule names, such as Node's own counts, and the test says so.
+- Enforced by: test: tests/crash-corpus.test.mjs, each run's report is every failing entry whole, then every other "#" line, then the stderr
+- Evidence: `tests/crash-corpus.test.mjs`, search "each shown here only"
+- Status: open
+
+## 2026-12-11: The release check was built to report a hanging file, but passed no time limit
+- What went wrong: on PR 53 the report was built to show a file stopped by `--test-timeout`, and the corpus held such runs. The fresh review found that the release check never passed `--test-timeout`, so a file that never ends held the check with no end. It also found that a crashed file run again could be another file whose path ends the same way, or a file outside the repo through a link, that it was not stopped when it ignored SIGTERM, and that output too long for one string threw instead of being shown or kept. A printed "Subtest: X" line between a parent's subtests gave a failing test inside it the wrong name.
+- Why: I tested the TAP reader and the rerun with TAP from runs I made by hand with the flag. I ran the release check end to end only with a crashed file, never with a file that hangs, so its own command was not tested.
+- Rule going forward: a tool that runs a command has a test that runs that command as the tool builds it, on a small repo, with a pass, a failure, a crash and a hang in one run, and checks the whole result. A file named in a tool's output is found by the full path the output gives, and checked against the repo's real path before it is run.
+- Enforced by: test: tests/tap.test.mjs, the release check's node --test run stops a file that never ends, and runs each crashed file again
+- Evidence: `dev/tap.mjs`, search "export const TEST_TIMEOUT_SECONDS = 1800;"
+- Status: open
+
+## 2026-12-11: The WSL script quit before reading its file list, so two tests failed now and then
+- What went wrong: while rerunning the tests for PR 53, the two tests of the WSL script with no node on its PATH failed now and then. The check read as "wsl did not run" where a skip was expected. With no node, `LINUX_SCRIPT` exited before it read its stdin, so `spawnSync`'s write of the file list failed with EPIPE when the shell had already quit. A list of 2.2 MB reproduced it 10 times in 10, and none in 20 after the fix. The bug was in PR 53's code before this round.
+- Why: the script's no-node line exited at once, and the tests fed it a list of 11 bytes, which the pipe took before the shell quit unless the machine was busy.
+- Rule going forward: a script given input on stdin reads all of it before any exit, and its test feeds it more than a pipe holds (over 64 KB). A test that fails now and then is first run again with a larger input or on a busy machine until it fails every time, before it is called noise.
+- Enforced by: test: tests/tap.test.mjs, with no node, the WSL script reads its whole file list first, so a long list is still a skip
+- Evidence: `dev/tap.mjs`, search "while read -r _; do :; done"
+- Status: open
+
+## 2026-12-11: The crash corpus passed while the report's caps hid reasons, and some case names said more than their runs held
+- What went wrong: on PR 53 the corpus test passed on 1,116 real runs. The fresh review after it found that the report's caps (3 failing tests, 3 error lines, 4 `#` lines of 200 characters, and for a crashed file only the last run of `#` lines) still hid what failing tests and crashed files had printed. Some case names also said more than their run held: a file that exits loses the results of tests it had not reported, so a case named for a passing test before the exit had no such test in its TAP. No case covered a file stopped by `--test-timeout`.
+- Why: I wrote the corpus test's oracle from the report's own design, "the last run of lines, with the lines before it counted", so it expected the cut report and could not see what the cut hid. I checked that each marker Node printed was in the report, but not that each case's run showed what its name said.
+- Rule going forward: a corpus test's oracle works out the whole result from the raw output and shares no limit or rule of choice with the code it checks. The corpus build refuses a case that didn't crash or time out, and a case whose TAP doesn't show how its file ends where a passing test or a timeout must show (`SHAPE_SHOWS`). The corpus test checks again what each case's earlier file left in the TAP. The corpus covers every way a run can end, a timeout included. A report shows every line it was given, unless the user chose a cap.
+- Enforced by: test: tests/crash-corpus.test.mjs, the corpus holds every case it was built with, each a real crash that shows what its id says
+- Evidence: `dev/crash-corpus.mjs`, search "SHAPE_SHOWS"
+- Status: open
+
+## 2026-12-11: A property test passed while the reason it was about was dropped
+- What went wrong: on PR 53 the property test for crashed files checked that every shown line was capped and printable, and that a shown stack frame came with its error. The rule it covered dropped a crashed file's reason in five shapes the review found, and the test passed on each. Its "exited" branch passed even when only a stack frame was shown.
+- Why: I wrote the property from what the rule promised about a line's form, not from what the report is for, which is showing the reason. Its random input held no reason it could look for.
+- Rule going forward: a property test puts a marker in the part of its input the result is about and checks that the marker is in the result, as "Parsing untrusted text" step 6 says. Its kinds of input cover every kind the real output has, as the corpus (`tests/crash-corpus.json`) shows them.
+- Enforced by: test: tests/tap.test.mjs, property: every line since the last crashed file is shown in order, with the reason
+- Evidence: `tests/tap.test.mjs`, search "REASON-"
+- Status: promoted to PLAYBOOK "Parsing untrusted text"
+
+## 2026-12-11: The fix for R4-1 cut off a long uncaught error and a logged object
+- What went wrong: fixing review finding R4-1 on PR 53 (commit 5e9d58f), I changed which `#` lines a crashed test file is shown with: its last line that is not indented, a closing brace or `Node.js vNN`, and the lines above it. The pre-push review found two outputs where that dropped the reason (R5C-1, R5C-2). A top-level `assert.deepEqual` whose diff ran past 4 lines lost its AssertionError line. A file that logged a multi-line object and then exited lost the object's fields. Its regex also took a line that starts with U+00A0 for an indented one (R5C-3).
+- Why: I probed the order in which lines arrive, as "Parsing untrusted text" step 4 says, but not the kinds of text a file can print last. I wrote the new rule from a logged error with a stack and a syntax error.
+- Rule going forward: before changing which lines a parser shows from another program's output, run a probe for each kind of output that can end it (here: an uncaught error with a long or multi-line message, a thrown string, an error with a cause, a logged object, a logged error, plain lines, an exit that prints nothing), and write a test from each probe's real output that fails on the old rule.
+- Enforced by: test: tests/crash-corpus.test.mjs, every marker Node printed is in the report
+- Evidence: `tests/tap.test.mjs`, search "a file that exited is shown whole, a logged object or an odd space included". Seen again on 2026-12-11: the fix for R5C-1 and R5C-2 (commit dff8d9d) passed my 23 probes and its tests, and the next review found five more outputs whose reason it dropped, such as `console.error('setup failed:', err)` before an exit. Each fix chose lines by their look, from probes I picked by hand. The user chose to show a crashed file's whole run instead, and the reason is now checked on 1,102 real runs built from every combination of ending, reason and what comes before (`tests/crash-corpus.json`).
+- Status: promoted to PLAYBOOK "Parsing untrusted text"
+
+## 2026-12-11: An Edit that moved one line of the WSL script dropped the line after it
+- What went wrong: fixing review finding R4-3 on PR 53, I moved the node check to the top of `LINUX_SCRIPT` in `dev/tap.mjs` with one Edit over the whole list. The new text left out the line that prints the node version. The test that the WSL script prints its version to stderr caught it.
+- Why: I retyped the list around the line I moved, and ran the tests before reading the diff.
+- Rule going forward: after an edit that moves a line, read `git diff` for that file and check it shows only that line moved, before running anything.
+- Evidence: `tests/tap.test.mjs`, search "the WSL script prints only TAP to stdout"
+- Status: open
+
+## 2026-12-10: The Write tool wrote a unicode escape as its character, in a PR description and a scratch script
+- What went wrong: on PR 53, after the entry below, I wrote the PR description with the Write tool, and its escape for U+2028 came out as the raw character, which GitHub showed as a line break. Review round 2 found it (R2-5). A scratch script I wrote the same way had its escapes for two dashes turned into the dashes; a non-ASCII scan found that. The entry below was also marked promoted with no step changed.
+- Why: the escape is likely turned into its character in the tool call's text, before a shell or the file sees it: it happened with the Write tool, which runs no shell. I had taken the heredoc for the cause, and marked that lesson promoted without writing its step.
+- Rule going forward: never type a unicode escape (a backslash, `u` and hex digits) in a tool call's text, in any tool; build its backslash with `String.fromCharCode(92)` in a script and scan the file for non-ASCII characters after. A lesson is marked promoted in the same change that writes its step.
+- Evidence: review round 2 (R2-5) in PR 53's description; this entry's commit, which also adds the step. Seen again on 2026-12-11: I typed the escape for U+00A0 with the Write tool in a scratch probe for PR 53, and rebuilt that string with `String.fromCharCode(160)` before it ran. The same day I typed two more in a read-only `grep` for dashes; the non-ASCII scan beside it covered that check.
+- Status: promoted to PLAYBOOK "Editing files"
+
+## 2026-12-10: Seven rules of the TAP reader had no case that failed without them
+- What went wrong: on PR 53 I reported 31 mutants of `dev/tap.mjs`, each caught. Review round 2 made one mutant per rule, and 7 passed every test: the escape rules for parent names, for the lines before a crash and for quoted values, the todo check on the escaped title, the WSL output's cleanup, the WSL script's cleanup and the file check's indent.
+- Why: I made mutants for the rules I had just written, not for every rule the reader holds, and counted those as the whole.
+- Rule going forward: before saying a parser's rules are each pinned, list every rule in the code (each replace, check and branch) and run one mutant for each, as "Parsing untrusted text" step 3 says.
+- Evidence: commit d2eba4d's message (20 mutants, one per rule, 0 survived), and review round 2 in PR 53's description.
+- Status: promoted to PLAYBOOK "Parsing untrusted text"
+
+## 2026-12-10: The release check's crashed-file rule was built from three TAP runs, and a fourth order broke it
+- What went wrong: on PR 53 I read where Node's TAP puts a crashed test file's output from three runs, and wrote that a passing test ends the lines before it. Review round 2 ran a file that logs, passes a test and then exits. Its lines came before its passing test, so the report dropped them and showed the next file's line instead.
+- Why: none of my three runs had a file that passed a test of its own before it crashed, and I took the order I saw for the rule.
+- Rule going forward: before a parser rule rests on the order in which another program writes its output, run a probe for each shape that could change that order (here: a file whose own tests pass before it fails, slow and fast tests, logs before and during tests), and write a test from each shape's real output.
+- Evidence: commit d2eba4d, `tests/tap.test.mjs`, search "a crashed file that passed a test first". Seen again in review round 3 (R3-1 in PR 53's description): the fix for that order took an earlier file's error line as the crashed file's. Seen a third time in review round 4 (R4-1): a passing test's t.diagnostic lines, and what a file prints after its tests end, come after its entry and were taken as the next crashed file's.
+- Status: promoted to PLAYBOOK "Parsing untrusted text"
+
+## 2026-12-10: A test's U+2028 escape was written into the file as the raw character
+- What went wrong: on PR 53's branch I appended tests to `tests/tap.test.mjs` with a quoted heredoc in the Bash tool, on Linux. One string held an escape for U+2028, and the file got the raw character instead. The test still passed. The non-ASCII scan after the edit found it, and a byte-level script put the escape back before the commit.
+- Why: I wrote text with backslashes through a heredoc, against PLAYBOOK "Editing files" step 1, as its lessons came from Git Bash and this shell was Linux.
+- Rule going forward: text that holds a backslash goes into a file through the Edit or Write tool on every system, Linux included, and the file is scanned for non-ASCII characters after the edit.
+- Evidence: commit 1052131, and this session's scan of `tests/tap.test.mjs` before it.
+- Status: promoted to PLAYBOOK "Editing files"
 
 ## 2026-12-02: A wait for a PR bot's answer stopped at once on items older than the request
 - What went wrong: on PR 44 (Q143) my scratch PowerShell wait for Codex's answer to "@codex review" (posted 02:32:26Z) reported FOUND two seconds after it started, on a +1 from 02:08:45Z and a comment from 02:05:29Z. It printed them as `12/03/2026 02:08:45`: pwsh's `ConvertFrom-Json` had made the dates DateTime values, and `[datetimeoffset]::Parse` of that text read them as local time (EST), five hours late. A second version would also have stopped on Codex's in-progress `eyes` reaction.
@@ -54,7 +335,7 @@ A rule that a test or a hook can check is better checked than written again. Whe
 - What went wrong: on `claude/q143-antigravity` the release check (19:52 to 20:02) reported `node --test` as FAIL with only `operator: '==', | diff: 'simple' | }`. Run alone right after (20:02 to 20:06, TAP reporter), the suite passed: 557 tests, 0 fail. Which test failed in the release check can't be found now.
 - Why: the release check keeps only the last 3 lines of a failed check's output, and I did not keep the full output of its `node --test` run.
 - Rule going forward: when the release check reports `node --test` failed, run `node --test --test-reporter=tap` saved to a file before anything else, and name the failing test from it. If that run passes, run the release check again, and treat a second failure as a test to name and fix, not as noise.
-- Evidence: `dev/release-check.mjs`, search "out.slice(-3).join(' | ')"
+- Evidence: commit 08924ab, whose dev/release-check.mjs kept only the last 3 lines of a failed check's output ("out.slice(-3)"). The report now shows every line.
 - Status: promoted to PLAYBOOK "Reading a failed release check"
 
 ## 2026-12-02: A review round's fixes went in before the reviewed state was saved
@@ -146,7 +427,7 @@ A rule that a test or a hook can check is better checked than written again. Whe
 - Why: the tests start the hook from the working tree for each case, so an edit during a run changes what the rest of the run tests. I started the run and went on to the edit without waiting for it to end.
 - Rule going forward: while a test run that reads a file is going, don't edit that file. Run a baseline in the background from a copy of the repo at the base commit, or wait for it to end before the first edit.
 - Evidence: `tests/gate.test.mjs`, search "here-doc tags that never close are read in linear time"
-- Status: open
+- Status: promoted to PLAYBOOK "Editing files"
 
 ## 2026-11-26: A retry put text before the Lessons checked line twice
 - What went wrong: in Q93, while fixing review round 6, a message with three Edits had a paragraph and then the `Lessons checked:` line as its text, against PLAYBOOK "Working with the lessons gate" step 1. The retry, meant to send the line alone, again had a paragraph before it, with two Edits. No record of either message holds the line: each holds an empty thinking block and one whose signature holds the word "narration", with a note and no line (lines 70981 and 71020; 71020 names the words only as a mention). So the gate hook denied the later Edits of each. The next message held only the line, recorded as a text block (line 71044), and its Edit ran. The first Edit of each of the two messages went through, INFERRED as its own record landed late: the installed gate is a copy from before Q93 (its deny has 0.4.0's text), so it has the pass-through Q93 fixes. Seen a third time on 2026-11-26, after the rule was promoted, in the Codex docs fix: a message with five Edits had a note on a probe's results, then the line, as written. Its record holds a "narration" block with the note alone, ending in two line feeds, and no text block (line 73279). The first Edit ran and the other four were denied.

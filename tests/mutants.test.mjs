@@ -1,0 +1,430 @@
+// The mutant list in dev/mutants.mjs must match dev/tap.mjs as it is now:
+// each mutant's text is in tap.mjs exactly once, so a change to tap.mjs that
+// moves a mutant's text fails here, not only when the slow runner runs.
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {MUTANTS, NO_TIMEOUT_LINE, misplaced} from '../dev/mutants.mjs';
+import {spawn, spawnSync} from './child.mjs';
+
+// Whether the node these tests run on has --test-timeout: from 20.11.0 and
+// 21.2.0 (Node's doc/api/cli.md); Node 18.19.1 refuses it, exit 9.
+const [NODE_MAJOR, NODE_MINOR] = process.versions.node.split('.').map(Number);
+const HAS_TEST_TIMEOUT = NODE_MAJOR > 21 || (NODE_MAJOR === 21 && NODE_MINOR >= 2) || (NODE_MAJOR === 20 && NODE_MINOR >= 11);
+
+test('each mutant changes text that is in dev/tap.mjs exactly once', () => {
+  assert.deepEqual(misplaced(), []);
+});
+
+test('each mutant has a name, a reason and a change, and no two share a name', () => {
+  const names = new Set();
+  for (const m of MUTANTS) {
+    assert.equal(m.length, 4, String(m[0]));
+    const [name, why, from, to] = m;
+    assert.match(name, /^[a-z0-9_]+$/);
+    assert.ok(!names.has(name), `two mutants are named ${name}`);
+    names.add(name);
+    assert.ok(why.length > 10, name);
+    assert.ok(from.length > 0 && from !== to, name);
+  }
+});
+
+test('misplaced names a mutant whose text is missing or found twice', () => {
+  const source = readFileSync(new URL('../dev/tap.mjs', import.meta.url), 'utf8');
+  const [first] = MUTANTS;
+  const gone = source.replace(first[2], () => '');
+  assert.ok(misplaced(gone).includes(`${first[0]}: 0 matches`));
+  const twice = `${source}\n${first[2]}`;
+  assert.ok(misplaced(twice).includes(`${first[0]}: 2 matches`));
+});
+
+const NO_GROUPS = process.platform === 'win32' && 'no process groups on Windows';
+const pause = (ms) => new Promise((go) => setTimeout(go, ms));
+// How a child started through tests/child.mjs ended: {status, signal}.
+const ended = ({child, done}) => done.then(({status}) => ({status, signal: child.signalCode}));
+// What promise gives, or a line that says it had not by ms milliseconds, so a
+// process that was not stopped fails the test instead of keeping it waiting.
+// The timer is cleared once either comes, so it doesn't keep the file open.
+function within(promise, ms) {
+  let timer;
+  const late = new Promise((go) => (timer = setTimeout(() => go(`nothing after ${ms} ms`), ms)));
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
+// A process in a group of its own, standing in for a test run.
+function standIn() {
+  const run = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)']);
+  return {child: run.child, ended: ended(run)};
+}
+
+// A process in a group of its own that makes a file named ready in dir, then
+// writes in dir as fast as it can, for ms milliseconds or until it is stopped:
+// a test's child that still writes in its run's folder after the run is
+// stopped, until the test watcher stops it. It makes a new folder with a file
+// in it each time, so dir grows to thousands of folders.
+async function writer(dir, ms) {
+  const {existsSync} = await import('node:fs');
+  const {join} = await import('node:path');
+  const code = [
+    "const {mkdirSync, writeFileSync} = require('node:fs');",
+    "const {join} = require('node:path');",
+    'const [, dir, ms] = process.argv;',
+    "writeFileSync(join(dir, 'ready'), '');",
+    'const end = Date.now() + Number(ms);',
+    'for (let i = 0; Date.now() < end; i++) {',
+    "  try { mkdirSync(join(dir, `d${i}`)); writeFileSync(join(dir, `d${i}`, 'f'), ''); } catch { /* the folder is gone */ }",
+    '}',
+  ].join('\n');
+  const run = spawn(process.execPath, ['-e', code, dir, String(ms)]);
+  const until = Date.now() + 10000;
+  while (!existsSync(join(dir, 'ready')) && Date.now() < until) await pause(10);
+  assert.ok(existsSync(join(dir, 'ready')), 'the writer started within 10 s');
+  return {child: run.child, ended: ended(run)};
+}
+
+// Stops a process group that a test started, if it still runs.
+function stopGroup({child}) {
+  try {
+    process.kill(-child.pid, 'SIGKILL');
+  } catch {
+    // It has ended.
+  }
+}
+
+test('removeRun says nothing for a folder it removed or that is not there, and names one it could not remove', async () => {
+  const {removeRun} = await import('../dev/mutants.mjs');
+  const {existsSync, mkdtempSync, writeFileSync} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'remove-run-'));
+  writeFileSync(join(dir, 'f'), '');
+  assert.equal(removeRun(dir), null);
+  assert.equal(existsSync(dir), false);
+  assert.equal(removeRun(dir), null);
+  assert.equal(removeRun('no\0such'), 'no\0such was not removed: ERR_INVALID_ARG_VALUE');
+});
+
+// A real folder can't be kept from being removed on purpose, and a real
+// writer can't tell 20 tries 100 ms apart from 20 at once (a quick removal
+// wins the race within a few tries either way), so a stand-in for rmSync
+// fails as told here and notes when it was called.
+test('removeRun tries again 100 ms apart on a folder not empty or busy, up to 20 times, and on nothing else', async () => {
+  const {removeRun} = await import('../dev/mutants.mjs');
+  const failing = (code, times) => {
+    const calls = [];
+    const remove = (dir, options) => {
+      calls.push({at: performance.now(), dir, options});
+      if (calls.length <= times) throw Object.assign(new Error(code), {code});
+    };
+    return {calls, remove};
+  };
+  const apart = (calls) => calls.slice(1).map((c, i) => c.at - calls[i].at);
+  for (const code of ['EEXIST', 'EBUSY', 'EPERM']) {
+    const {calls, remove} = failing(code, 1);
+    assert.equal(removeRun('d', remove), null, code);
+    assert.equal(calls.length, 2, code);
+    assert.ok(apart(calls)[0] >= 99, `${code}: tried again ${apart(calls)[0]} ms later`);
+  }
+  const once = failing('ENOTEMPTY', 19);
+  assert.equal(removeRun('d', once.remove), null);
+  assert.equal(once.calls.length, 20);
+  const never = failing('ENOTEMPTY', Infinity);
+  assert.equal(removeRun('d', never.remove), 'd was not removed: ENOTEMPTY');
+  assert.equal(never.calls.length, 20);
+  assert.deepEqual(never.calls.map(({dir, options}) => [dir, options]), Array(20).fill(['d', {recursive: true, force: true}]));
+  assert.ok(apart(never.calls).every((ms) => ms >= 99), `tried again after ${apart(never.calls).map(Math.round).join(', ')} ms`);
+  const other = failing('EACCES', Infinity);
+  assert.equal(removeRun('d', other.remove), 'd was not removed: EACCES');
+  assert.equal(other.calls.length, 1);
+  const noCode = {calls: 0, remove: () => {
+    noCode.calls++;
+    throw new Error('no code');
+  }};
+  assert.equal(removeRun('d', noCode.remove), 'd was not removed: no code');
+  assert.equal(noCode.calls, 1);
+});
+
+// A test's child in a process group of its own can still make files in its
+// run's folder for up to about 200 ms after the run is stopped, until the test
+// watcher stops it. The writer here writes for 400 ms. Without the removal's
+// retries, rmSync can fail there with ENOTEMPTY and leave the folder.
+test('stopRuns stops a run and removes its folder while a child of it still writes there', {skip: NO_GROUPS}, async () => {
+  const {stopRuns} = await import('../dev/mutants.mjs');
+  const {existsSync, mkdtempSync, rmSync} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'stop-runs-'));
+  const run = standIn();
+  let child;
+  try {
+    child = await writer(dir, 400);
+    assert.deepEqual(stopRuns([{pid: run.child.pid, dir}]), []);
+    assert.equal(existsSync(dir), false);
+    assert.deepEqual(await within(run.ended, 10000), {status: null, signal: 'SIGKILL'});
+    assert.notEqual(await within(child.ended, 10000), 'nothing after 10000 ms', 'the writer ended');
+    assert.equal(existsSync(dir), false, 'the folder is still gone once the writer has ended');
+  } finally {
+    stopGroup(run);
+    if (child) stopGroup(child);
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+// Real runs: each is stopped and each folder removed. That the kill goes to
+// the run's whole group is checked by the call-order test below and by the
+// runner's SIGTERM test, as tests/child.mjs's watcher here would stop what a
+// kill of the run alone left.
+test('stopRuns stops each run and removes each folder', {skip: NO_GROUPS}, async () => {
+  const {stopRuns} = await import('../dev/mutants.mjs');
+  const {existsSync, mkdtempSync, rmSync, writeFileSync} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const a = mkdtempSync(join(tmpdir(), 'stop-runs-'));
+  const b = mkdtempSync(join(tmpdir(), 'stop-runs-'));
+  writeFileSync(join(a, 'f'), '');
+  writeFileSync(join(b, 'f'), '');
+  const first = standIn();
+  const second = standIn();
+  try {
+    assert.deepEqual(stopRuns([{pid: first.child.pid, dir: a}, {pid: second.child.pid, dir: b}]), []);
+    assert.equal(existsSync(a), false);
+    assert.equal(existsSync(b), false);
+    assert.deepEqual(await within(first.ended, 10000), {status: null, signal: 'SIGKILL'});
+    assert.deepEqual(await within(second.ended, 10000), {status: null, signal: 'SIGKILL'});
+  } finally {
+    stopGroup(first);
+    stopGroup(second);
+    rmSync(a, {recursive: true, force: true});
+    rmSync(b, {recursive: true, force: true});
+  }
+});
+
+// Every run is stopped before any folder is removed, as a run still going
+// could write in another run's folder. Stand-ins for process.kill and rmSync
+// note each call in order; one run has ended already, so its kill throws, and
+// one folder can't be removed.
+test('stopRuns stops every run before it removes any folder, goes on past a run that has ended, and names a folder it could not remove', async () => {
+  const {stopRuns} = await import('../dev/mutants.mjs');
+  // The runs' process ids are ones no process should have: above the highest
+  // pid_max Linux allows (4194304) and macOS's highest pid (99999), and none a
+  // multiple of 4, as Windows ids have been. So a stopRuns that passed them to
+  // the real process.kill would stop nothing. With 1, 2 and 3 it sent SIGKILL
+  // to -1, every process the test may signal, and to groups 2 and 3: a mutant
+  // that did so stopped every process on the test machine.
+  const [p1, p2, p3] = [4194305, 4194306, 4194307];
+  const calls = [];
+  const kill = (pid, signal) => {
+    calls.push(['kill', pid, signal]);
+    if (Math.abs(pid) === p2) throw Object.assign(new Error('ESRCH'), {code: 'ESRCH'});
+  };
+  const remove = (dir) => {
+    calls.push(['remove', dir]);
+    if (dir === 'c') throw Object.assign(new Error('EACCES'), {code: 'EACCES'});
+  };
+  const runs = new Set([{pid: p1, dir: 'a'}, {pid: p2, dir: 'b'}, {pid: p3, dir: 'c'}]);
+  assert.deepEqual(stopRuns(runs, kill, remove), ['c was not removed: EACCES']);
+  const group = process.platform === 'win32' ? 1 : -1;
+  assert.deepEqual(calls, [
+    ['kill', group * p1, 'SIGKILL'],
+    ['kill', group * p2, 'SIGKILL'],
+    ['kill', group * p3, 'SIGKILL'],
+    ['remove', 'a'],
+    ['remove', 'b'],
+    ['remove', 'c'],
+  ]);
+});
+
+// The runner stopped with SIGTERM or Ctrl-C stops each run it holds, prints
+// each folder it could not remove and exits 130.
+test('the runner stopped prints each folder it could not remove and exits 130', {skip: NO_GROUPS}, async () => {
+  const run = standIn();
+  try {
+    const mutants = new URL('../dev/mutants.mjs', import.meta.url).href;
+    const code = [
+      `import {running} from ${JSON.stringify(mutants)};`,
+      `running.add({pid: ${run.child.pid}, dir: 'no\\0such'});`,
+      'process.kill(process.pid, process.argv[1]);',
+      'setInterval(() => {}, 1000);',
+    ].join('\n');
+    for (const signal of ['SIGTERM', 'SIGINT']) {
+      const runner = spawn(process.execPath, ['--input-type=module', '-e', code, signal]);
+      let out = '';
+      runner.child.stdout.on('data', (d) => (out += d));
+      runner.child.stderr.on('data', (d) => (out += d));
+      const end = await within(ended(runner), 30000);
+      if (typeof end === 'string') runner.child.kill('SIGKILL');
+      assert.deepEqual(end, {status: 130, signal: null}, signal);
+      assert.equal(out, 'no\0such was not removed: ERR_INVALID_ARG_VALUE\n', signal);
+    }
+    assert.deepEqual(await within(run.ended, 10000), {status: null, signal: 'SIGKILL'});
+  } finally {
+    stopGroup(run);
+  }
+});
+
+// A run's tests get a temp folder of its own in TMPDIR, TMP and TEMP (the last
+// two are what Windows reads), inside the run's folder, so what they make and
+// leave there goes with that folder once the run ends. Here a test file of
+// this test's own stands in for the two the runner runs.
+test('a run gives its tests a temp folder inside its own, removes both once it ends or prints why not, and says how it went', async () => {
+  const {runOne} = await import('../dev/mutants.mjs');
+  const {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const {basename, dirname, join} = await import('node:path');
+  const here = mkdtempSync(join(tmpdir(), 'run-one-'));
+  try {
+    const seen = join(here, 'seen.json');
+    const pass = join(here, 'pass.test.mjs');
+    writeFileSync(pass, [
+      "import {test} from 'node:test';",
+      "import {mkdtempSync, writeFileSync} from 'node:fs';",
+      "import {tmpdir} from 'node:os';",
+      "import {join} from 'node:path';",
+      "test('sees its temp folder', () => {",
+      "  const made = mkdtempSync(join(tmpdir(), 'left-'));",
+      `  writeFileSync(${JSON.stringify(seen)}, JSON.stringify({TMPDIR: process.env.TMPDIR, TMP: process.env.TMP, TEMP: process.env.TEMP, tmpdir: tmpdir(), made, script: process.env.TAP_SCRIPT}));`,
+      '});',
+    ].join('\n'));
+    assert.deepEqual(await runOne(['passes', 'nothing', '', ''], [pass]), {name: 'passes', caught: false, how: 'exit 0, 1 pass, 0 fail, 0 cancelled', failed: []});
+    const s = JSON.parse(readFileSync(seen, 'utf8'));
+    assert.equal(s.TMP, s.TMPDIR);
+    assert.equal(s.TEMP, s.TMPDIR);
+    assert.equal(s.tmpdir, s.TMPDIR);
+    assert.equal(basename(s.TMPDIR), 'tmp');
+    const dir = dirname(s.TMPDIR);
+    assert.match(basename(dir), /^tap-mutant-/);
+    assert.equal(dirname(dir), tmpdir());
+    assert.equal(s.script, join(dir, 'tap.mjs'));
+    assert.equal(dirname(s.made), s.TMPDIR);
+    assert.equal(existsSync(dir), false, 'the run folder is gone, with what its test made in it');
+    const fail = join(here, 'fail.test.mjs');
+    writeFileSync(fail, ["import {test} from 'node:test';", "import assert from 'node:assert/strict';", "test('fails here', () => assert.fail());"].join('\n'));
+    assert.deepEqual(await runOne(['fails', 'nothing', '', ''], [fail]), {name: 'fails', caught: true, how: 'exit 1, 0 pass, 1 fail, 0 cancelled', failed: ['fails here']});
+    // A folder it could not remove is printed, and the result is the same.
+    const printed = [];
+    const log = console.log;
+    let left;
+    console.log = (line) => printed.push(line);
+    try {
+      const refused = (folder) => {
+        left = folder;
+        throw Object.assign(new Error('EACCES'), {code: 'EACCES'});
+      };
+      assert.deepEqual(await runOne(['refused', 'nothing', '', ''], [fail], refused), {name: 'refused', caught: true, how: 'exit 1, 0 pass, 1 fail, 0 cancelled', failed: ['fails here']});
+    } finally {
+      console.log = log;
+      if (left) rmSync(left, {recursive: true, force: true});
+    }
+    assert.match(basename(left), /^tap-mutant-/);
+    assert.deepEqual(printed, [`${left} was not removed: EACCES`]);
+  } finally {
+    rmSync(here, {recursive: true, force: true});
+  }
+});
+
+// The Supervisor's WSL check of PR 53 at 878ef75 (2026-12-13): a run passed
+// --test-timeout to every node, and on Node 18.19.1, which has none, each run
+// stopped at it, exit 9. A run told the node has none goes without it, and
+// each file has a limit of its own instead (fileLimit), so a test that hangs
+// still ends its run, as a failure. Told the node has it, a run passes it:
+// on a node that has none, such as this one on Node 18, that run stops at it.
+test('a run on a node with no --test-timeout goes without it, and a file that hangs is stopped at its own limit', async () => {
+  const {runOne} = await import('../dev/mutants.mjs');
+  const {mkdtempSync, rmSync, writeFileSync} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const here = mkdtempSync(join(tmpdir(), 'run-one-'));
+  try {
+    const pass = join(here, 'pass.test.mjs');
+    writeFileSync(pass, "import {test} from 'node:test';\ntest('passes', () => {});\n");
+    const hang = join(here, 'hang.test.mjs');
+    writeFileSync(hang, "import {test} from 'node:test';\ntest('HANGMARK hangs', () => new Promise(() => { setInterval(() => {}, 1000); }));\n");
+    assert.deepEqual(await runOne(['passes', 'nothing', '', ''], [pass], undefined, false, 2), {name: 'passes', caught: false, how: 'exit 0, 1 pass, 0 fail, 0 cancelled', failed: []});
+    const start = Date.now();
+    const hung = await runOne(['hangs', 'nothing', '', ''], [hang], undefined, false, 2);
+    assert.ok(Date.now() - start < 30_000, `took ${Date.now() - start} ms`);
+    assert.equal(hung.caught, true, JSON.stringify(hung));
+    assert.match(hung.how, /^exit 1, 0 pass, 1 fail, 0 cancelled$/);
+    const told = await runOne(['passes', 'nothing', '', ''], [pass], undefined, true, 2);
+    assert.deepEqual(told, HAS_TEST_TIMEOUT
+      ? {name: 'passes', caught: false, how: 'exit 0, 1 pass, 0 fail, 0 cancelled', failed: []}
+      : {name: 'passes', caught: true, how: 'exit 9, ? pass, ? fail, ? cancelled', failed: []});
+  } finally {
+    rmSync(here, {recursive: true, force: true});
+  }
+});
+
+// The runner stopped with SIGTERM while a test run goes stops that run and
+// every process it started, and removes its folder, so nothing is left. It is
+// stopped once the run's tests have made a folder of their own (tap.test.mjs's
+// tap-test-...), which a stopped test file can't remove: before the runner
+// gave each run a temp folder inside its own, those were left (CI on aa3d3da,
+// Ubuntu Node 22 and macOS Node 24), and this test caught it only when the
+// stop came late enough. The run's own processes name its folder only in
+// their environment (TMPDIR), which is read on Linux; elsewhere only their
+// command lines are checked.
+test('the runner stopped with SIGTERM leaves no test run going and no folder', {skip: NO_GROUPS}, async () => {
+  const {mkdtempSync, readdirSync, readFileSync, rmSync} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const temp = mkdtempSync(join(tmpdir(), 'mutants-stop-'));
+  const env = {...process.env, TMPDIR: temp};
+  delete env.NODE_TEST_CONTEXT;
+  const run = spawn(process.execPath, ['dev/mutants.mjs', MUTANTS[0][0]], {cwd: new URL('..', import.meta.url), env});
+  const runner = run.child;
+  let out = '';
+  runner.stdout.on('data', (d) => (out += d));
+  runner.stderr.on('data', (d) => (out += d));
+  const end = ended(run);
+  // What is in temp at any depth, or null when a folder went while it was read.
+  const list = () => {
+    try {
+      return readdirSync(temp, {recursive: true});
+    } catch {
+      return null;
+    }
+  };
+  const made = () => (list() ?? []).some((p) => p.split(/[\\/]/).some((part) => part.startsWith('tap-test-')));
+  // Each process that names temp in its command line or, on Linux, has its
+  // TMPDIR at or under where.
+  const left = (where = temp) => {
+    const found = spawnSync('ps', ['-A', '-o', 'pid=,args='], {encoding: 'utf8'}).stdout.split('\n').filter((l) => l.includes(temp));
+    if (process.platform === 'linux') {
+      for (const pid of readdirSync('/proc').filter((n) => /^\d+$/.test(n))) {
+        try {
+          if (readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').some((e) => e.startsWith(`TMPDIR=${where}`))) found.push(`${pid}: TMPDIR in ${where}`);
+        } catch {
+          // It has ended, or is not ours to read.
+        }
+      }
+    }
+    return found;
+  };
+  try {
+    let until = Date.now() + 5000;
+    while (!readdirSync(temp).length && Date.now() < until) await pause(50);
+    assert.equal(readdirSync(temp).length, 1, 'the runner made one folder for its first run within 5 s');
+    until = Date.now() + 30000;
+    while (!made() && Date.now() < until) await pause(50);
+    assert.ok(made(), 'a test of the run made a folder of its own within 30 s');
+    // The runner's own TMPDIR is temp, and its run's is a folder inside it.
+    if (process.platform === 'linux') assert.notDeepEqual(left(join(temp, 'tap-mutant-')), [], 'the run is seen running before the stop');
+    runner.kill('SIGTERM');
+    assert.deepEqual(await within(end, 30000), {status: 130, signal: null});
+    // On a node with no --test-timeout it prints that first, and nothing else.
+    assert.equal(out, HAS_TEST_TIMEOUT ? '' : `${NO_TIMEOUT_LINE}\n`, 'the runner printed no other line, so it removed every folder');
+    assert.deepEqual(readdirSync(temp), []);
+    // The test watcher stops a child in a group of its own within about 200
+    // ms of its run ending.
+    until = Date.now() + 2000;
+    while (left().length && Date.now() < until) await pause(100);
+    assert.deepEqual(left(), [], 'no process of the run is left');
+    assert.deepEqual(readdirSync(temp), [], 'nothing made a folder after the stop');
+  } finally {
+    if (runner.exitCode === null && runner.signalCode === null) {
+      runner.kill('SIGTERM');
+      if (typeof await within(end, 30000) === 'string') runner.kill('SIGKILL');
+    }
+    rmSync(temp, {recursive: true, force: true});
+  }
+});

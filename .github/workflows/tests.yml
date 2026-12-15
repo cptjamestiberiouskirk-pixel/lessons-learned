@@ -23,6 +23,13 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         node: ['22', '24']
+        # The oldest Node the docs name, for the release check's WSL run. Its
+        # node --test has no --test-timeout and prints its own TAP, and some
+        # of the code runs only there (PLAYBOOK.md, "Testing on more than one
+        # system", step 6).
+        include:
+          - os: ubuntu-latest
+            node: '18.18.0'
     steps:
       # Actions are pinned to a commit, so a moved tag can't change what runs.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
