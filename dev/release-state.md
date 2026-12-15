@@ -29,6 +29,7 @@ Base: `origin/main` 83056bd (PR 66's merge). Branch `cursor/q255-watcher-mutants
   - **F8, nit, CONFIRMED; deferred (RS-T-mutants-ps-all).** Without `-A`, `ps` still listed the test's processes under `setsid` with no terminal, so no test needs it. The reviewer's mutant that removes the folder before the sweep in `runOne` also lived: the sweep still finds the process by its command line and TMPDIR. Both are left.
   - Ruled out by the reviewer: each of the 7 mutants matches PR 53's list and none is equivalent; `--jobs 2` swept only each run's own groups; the own-group, group 0 and 1, absolute-path and separator rules; records against the code.
   - After the fixes, WSL from a copy on its own file system: `tests/mutants.test.mjs` and `tests/child.test.mjs` 29 of 29 on Node 18.19.1 and on 26.15.0; Windows 17 pass, 12 skipped. `node dev/mutants.mjs` with the 7 names: 7 of 7 caught on both versions, controls 10 of 10 before and after (`E:\DevTemp\q255\watch-mutants-final.txt`).
+- **The release check after round 1**, run 3, on 446b357, 22:15:49 to 22:25:23, appended to `E:\DevTemp\q255\release-check.txt`; no other test job was running on Windows or in WSL. 9 checks, 9 passed, 0 failed, 0 skipped. Windows `node --test` 799 pass, 0 fail, 39 skipped; WSL (v18.19.1) 808 pass, 0 fail, 30 skipped.
 
 ## Unreleased: REVIEW.md says what ships (Q253)
 
