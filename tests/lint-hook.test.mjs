@@ -324,8 +324,8 @@ test('time: an edit full of renamed headings of one date is read in linear time'
 // What that gives up: with the quarter within the fixed cost, the second rule
 // decides, and it passes a quadratic part of up to about a quarter of the
 // fixed cost at the quarter size (16 times that at the full size). The 20 ms
-// floor alone passed one of up to about half the quarter's time past the
-// fixed cost. In Q260's runs the most that passes was 16.5 to 23.4 ms on
+// floor alone passed one of up to a third of the quarter's time past the
+// fixed cost (half its linear part). In Q260's runs the most that passes was 16.5 to 23.4 ms on
 // Windows and 23.3 to 53.8 ms under WSL (12.6 to 26.7 and 17.9 to 56.8 with
 // the 20 ms floor alone). A copy of the mutant that walks every 8th
 // candidate failed 5 of 5 on Windows and passed 5 of 5 under WSL, where the
@@ -341,9 +341,14 @@ test('time: removed headings whose date holds only taken candidates are read in 
     const list = (f) => Array.from({length: n}, (_, i) => f(i)).join('\n');
     return [`${list((i) => `## 2026-02-05: t${i}`)}\n${list((i) => `## 2026-01-05: q${i}`)}`, list((i) => `## 2026-01-05: t${i}`)];
   };
-  // The hook's MAX_EDIT_TEXT: it skips an edit whose old or new text is longer.
+  // The hook skips an edit whose old or new text is longer than its
+  // MAX_EDIT_TEXT, read here from the source of the hook under test.
+  const cap = /^const MAX_EDIT_TEXT = (\d+(?: \* \d+)*);/m.exec(readFileSync(HOOK, 'utf8'));
+  assert.ok(cap, `${HOOK} has no line "const MAX_EDIT_TEXT = <numbers joined by * >;", so the test can't check the full edit is within it`);
+  const maxText = cap[1].split(' * ').reduce((p, x) => p * Number(x), 1);
+  assert.ok(Number.isSafeInteger(maxText) && maxText > 0, `${HOOK}'s MAX_EDIT_TEXT, ${cap[1]}, is not a positive whole number`);
   const [fullOld, fullNew] = texts(FULL);
-  assert.ok(fullOld.length <= 1024 * 1024 && fullNew.length <= 1024 * 1024, `the full edit's old and new texts, ${fullOld.length} and ${fullNew.length} characters, are not both within the hook's 1 MiB cap, so the hook would skip the edit`);
+  assert.ok(fullOld.length <= maxText && fullNew.length <= maxText, `the full edit's old and new texts, ${fullOld.length} and ${fullNew.length} characters, are not both within the hook's MAX_EDIT_TEXT of ${maxText}, so the hook would skip the edit`);
   const run = (n) => {
     const start = performance.now();
     editOf(root, 'LESSONS.md', ...texts(n));
