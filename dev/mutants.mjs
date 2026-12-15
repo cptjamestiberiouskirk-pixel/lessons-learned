@@ -247,8 +247,9 @@ export function removeRun(dir, remove = rmSync) {
 // The processes in what `ps -A -o pid=,pgid=,args=` printed, as {pid, pgid,
 // args}. A line that doesn't start with two numbers goes on the line before,
 // after a space. That is a guard, should a ps print a newline in a command
-// line as it is, as the watcher's own (WATCH) holds several. No ps the runner
-// meets is confirmed to (dev/release-state.md, F6 of Q255's round 1).
+// line as it is; WATCH, the watcher's own, holds several. No record confirms
+// a ps that does (F6 of Q255's round 1, in dev/release-state.md, read
+// macOS's ps).
 export function parsePs(text) {
   const ps = [];
   for (const l of text.split('\n')) {
