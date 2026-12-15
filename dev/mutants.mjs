@@ -1,33 +1,39 @@
 #!/usr/bin/env node
-// Mutants of dev/tap.mjs: each one is a small change that breaks one thing
-// the report must do, and the tests must fail on each. A mutant the tests
-// pass on is a gap in the tests.
+// Mutants of dev/tap.mjs and of the test watcher in tests/child.mjs (WATCH):
+// each one is a small change that breaks one thing the code must do, and the
+// tests must fail on each. A mutant the tests pass on is a gap in the tests.
 //
-//   node dev/mutants.mjs --check     each mutant's change is in tap.mjs once
+//   node dev/mutants.mjs --check     each mutant's change is in its file once
 //   node dev/mutants.mjs [--jobs N]  runs the tests against every mutant
 //   node dev/mutants.mjs name ...    runs them against the mutants named
 //
-// A run copies tap.mjs with the change into a new temp folder and runs
-// tests/tap.test.mjs and tests/crash-corpus.test.mjs on it (TAP_SCRIPT), N
-// mutants at a time (1 when not given), each test stopped after 120 seconds,
-// so a mutant that makes a run hang counts as caught. It runs tap.mjs
-// unchanged the same way first, and again as the last job, and stops with
-// exit 1 if the tests fail on it either time, since a mutant is caught only if
-// the tests fail on it and not on tap.mjs itself. It prints one line for each
-// mutant with each test that failed on it, then each one the tests passed on,
-// and exits 1 when any was not caught or a change is not in tap.mjs once.
+// A run copies the file with the change into a new temp folder and runs that
+// file's tests on it: tests/tap.test.mjs and tests/crash-corpus.test.mjs for
+// tap.mjs (TAP_SCRIPT), tests/child.test.mjs for child.mjs (CHILD_SCRIPT). It
+// runs N mutants at a time (1 when not given), each test stopped after 120
+// seconds, so a mutant that makes a run hang counts as caught. It runs each
+// file unchanged the same way first, and again beside the last mutants, and
+// stops with exit 1 if the tests fail on it either time, since a mutant is
+// caught only if the tests fail on it and not on the file itself. It prints
+// one line for each mutant with each test that failed on it, then each one
+// the tests passed on, and exits 1 when any was not caught or not run, or a
+// change is not in its file once. The watcher's tests need process groups, so
+// on Windows its mutants are not run, and the runner says so.
 // Each run gets a temp folder inside its own (TMPDIR, TMP and TEMP), so what
-// its tests make there goes with it. Stopped with Ctrl-C or SIGTERM, it stops
-// the test runs it started, removes their folders, prints each folder it could
-// not remove and exits 130. It changes no file in the
-// repo. Don't change tap.mjs, tests/tap.test.mjs
-// or tests/crash-corpus.test.mjs while it runs: each mutant is made from
-// tap.mjs as it is when that mutant starts, and each run reads the test files
-// then (PLAYBOOK "Editing files" step 6).
-import {spawn} from 'node:child_process';
+// its tests make there goes with it. Once a run ends, each process group left
+// with a process whose command line names a path in that folder is stopped
+// (stopLeft), and each line says how many: a watcher mutant that never stops
+// its group would run on for good. Stopped with Ctrl-C or SIGTERM, it stops
+// the test runs it started and what they left, says how many groups they
+// left, removes their folders, prints each folder it could not remove and
+// exits 130. It changes no file in the repo. Don't change tap.mjs, child.mjs
+// or their tests while it runs: each mutant is made from its file as it is
+// when that mutant starts, and each run reads the test files then (PLAYBOOK
+// "Editing files" step 6).
+import {spawn, spawnSync} from 'node:child_process';
 import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {dirname, join, resolve} from 'node:path';
+import {basename, dirname, isAbsolute, join, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {fileLimit, takesTestTimeout} from './tap.mjs';
 
@@ -188,9 +194,30 @@ export const MUTANTS = [
   ['command_error_hidden', 'a check that could not start reads as an exit', 'const how = r.error ? `did not run: ${r.error.message}` : `exit', 'const how = false ? `did not run: ${r.error.message}` : `exit'],
 ];
 
-// Each mutant whose text is not in `source` exactly once: "name: N matches".
-export function misplaced(source = readFileSync(TAP, 'utf8')) {
-  return MUTANTS.flatMap(([name, , from]) => {
+// The watcher in tests/child.mjs, in the same form. PR 53 (2c3dba7) ran these
+// 7 by hand against the watcher test of tests/child.test.mjs, each with a
+// fast and a 400 ms slow start, and each failed it both ways.
+export const WATCH_MUTANTS = [
+  ['watch_never_kills', 'the watcher never stops the group', "'    [ $q -eq $p ] || kill -9 0',", "'    [ $q -eq $p ] || :',"],
+  ['watch_always_kills', 'the watcher stops the group at its first check, while its parent is this process', "'    [ $q -eq $p ] || kill -9 0',", "'    kill -9 0',"],
+  ['watch_slow_check', 'the watcher checks every 2 seconds, not every 0.2', `'  while "$s" 0.2; do',`, `'  while "$s" 2; do',`],
+  ['watch_kills_command_only', 'the watcher stops only the command, and itself runs on', "'    [ $q -eq $p ] || kill -9 0',", "'    [ $q -eq $p ] || kill -9 $$',"],
+  ['watch_ignores_ps_failure', 'the watcher checks again, and stops nothing, when ps fails', `'    q=$("$ps" -o ppid= -p $$)',`, `'    q=$("$ps" -o ppid= -p $$) || continue',`],
+  ['watch_ne_for_eq', 'the watcher stops the group while its parent is this process', "'    [ $q -eq $p ] || kill -9 0',", "'    [ $q -ne $p ] || kill -9 0',"],
+  ['watch_kills_after_parent_seen', 'the watcher stops the group only after a check has found this process as the parent', "'    [ $q -eq $p ] || kill -9 0',", `'    [ $q -eq $p ] && seen=1 || { [ -n "$seen" ] && kill -9 0; }',`],
+];
+
+// What each list mutates: the file, the variable its tests read the copy's
+// path from, and the test files run on the copy.
+export const TARGETS = {
+  tap: {file: 'dev/tap.mjs', variable: 'TAP_SCRIPT', tests: ['tests/tap.test.mjs', 'tests/crash-corpus.test.mjs'], mutants: MUTANTS},
+  watch: {file: 'tests/child.mjs', variable: 'CHILD_SCRIPT', tests: ['tests/child.test.mjs'], mutants: WATCH_MUTANTS},
+};
+
+// Each mutant of `list` whose text is not in `source` exactly once: "name: N
+// matches".
+export function misplaced(source = readFileSync(TAP, 'utf8'), list = MUTANTS) {
+  return list.flatMap(([name, , from]) => {
     const n = source.split(from).length - 1;
     return n === 1 ? [] : [`${name}: ${n} matches`];
   });
@@ -216,12 +243,51 @@ export function removeRun(dir, remove = rmSync) {
   }
 }
 
+// Every process ps lists, as {pid, pgid, args}, or none when ps fails.
+function psList() {
+  const r = spawnSync('ps', ['-A', '-o', 'pid=,pgid=,args='], {encoding: 'utf8'});
+  if (r.status !== 0) return [];
+  return r.stdout.split('\n').flatMap((l) => {
+    const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/s.exec(l);
+    return m ? [{pid: Number(m[1]), pgid: Number(m[2]), args: m[3]}] : [];
+  });
+}
+
+// Stops, with SIGKILL, each process group that holds a process whose command
+// line names a path in one of `dirs`: what a run's tests started in groups of
+// their own and left running, such as the watcher of a mutant that never
+// stops its group (PLAYBOOK "Running a test against old code" step 5). Only
+// absolute folders count, and never this process's own group, a group of 0
+// or 1, or anything when ps gives no line for this process. Returns how many
+// groups it stopped. A test gives list and kill in place of ps and
+// process.kill.
+export function stopLeft(dirs, list = psList, kill = process.kill) {
+  if (process.platform === 'win32') return 0;
+  const paths = dirs.filter((d) => isAbsolute(d)).map((d) => `${d}${sep}`);
+  if (!paths.length) return 0;
+  const ps = list();
+  const own = ps.find((p) => p.pid === process.pid)?.pgid;
+  if (!own) return 0;
+  const groups = new Set(ps.filter((p) => p.pgid > 1 && p.pgid !== own && paths.some((d) => p.args.includes(d))).map((p) => p.pgid));
+  let stopped = 0;
+  for (const g of groups) {
+    try {
+      kill(-g, 'SIGKILL');
+      stopped++;
+    } catch {
+      // It has ended.
+    }
+  }
+  return stopped;
+}
+
 // Stops each run, {pid, dir}, and every process in its group (each run is in
 // a process group of its own, on Linux and macOS), all of them before any
-// folder is removed, then removes their folders. Returns a line for each
-// folder that could not be removed. A test gives kill and remove in place of
-// process.kill and rmSync.
-export function stopRuns(runs, kill = process.kill, remove = rmSync) {
+// folder is removed, then the groups the runs left (sweep, given the runs'
+// folders), then removes their folders. Returns a line for each folder that
+// could not be removed. A test gives kill, remove and sweep in place of
+// process.kill, rmSync and stopLeft.
+export function stopRuns(runs, kill = process.kill, remove = rmSync, sweep = (dirs) => stopLeft(dirs, undefined, kill)) {
   for (const {pid} of runs) {
     try {
       kill(process.platform === 'win32' ? pid : -pid, 'SIGKILL');
@@ -229,40 +295,53 @@ export function stopRuns(runs, kill = process.kill, remove = rmSync) {
       // It has ended.
     }
   }
+  sweep([...runs].map(({dir}) => dir));
   return [...runs].map(({dir}) => removeRun(dir, remove)).filter(Boolean);
 }
 
 // The test runs going now, so that a runner stopped with Ctrl-C or SIGTERM
-// stops them and removes their folders, instead of leaving them running. It
-// prints each folder it could not remove, and exits 130 either way. Exported
-// so that a test can give it a run to stop.
+// stops them and what they left and removes their folders, instead of leaving
+// them running. It prints how many groups the runs left, each folder it could
+// not remove, and exits 130 either way. Exported so that a test can give it a
+// run to stop.
 export const running = new Set();
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
-    for (const problem of stopRuns(running)) console.log(problem);
+    let left = 0;
+    const problems = stopRuns(running, undefined, undefined, (dirs) => (left = stopLeft(dirs)));
+    console.log(`-- stopped ${left} process groups the runs left`);
+    for (const problem of problems) console.log(problem);
     process.exit(130);
   });
 }
 
-// Runs the two test files against one mutant: resolves {name, caught, how,
-// failed}, failed being the name of each test that did not pass. Once the run
-// ends it removes the run's folder, and prints a line if it could not. A test
-// gives files to run in place of the two, and remove in place of rmSync.
+// Each run's folder, so that what a run left and the sweep once its run ended
+// missed is looked for again after the last run.
+const made = [];
+
+// Runs the target's test files against one mutant of its file: resolves
+// {name, caught, how, failed, left}, failed being the name of each test that
+// did not pass and left the number of process groups the run left that were
+// stopped (stopLeft). Once the run ends it stops those, removes the run's
+// folder, and prints a line if it could not. A test gives files to run in
+// place of the target's, and remove in place of rmSync.
 // `timeoutFlag` says whether this node takes --test-timeout
 // (takesTestTimeout, from dev/tap.mjs as it is, not the mutant's copy). A
 // node older than 20.11.0 stops at the flag before it runs a test (seen on
 // Node 18.19.1), so there the run goes without it, and each test file is
 // stopped after `fileSeconds` instead (fileLimit), so that a mutant that
 // makes a test hang still ends its run, as a failure.
-export function runOne([name, , from, to], files = ['tests/tap.test.mjs', 'tests/crash-corpus.test.mjs'], remove = rmSync, timeoutFlag = takesTestTimeout(), fileSeconds = FILE_SECONDS) {
+export function runOne([name, , from, to], files, remove = rmSync, timeoutFlag = takesTestTimeout(), fileSeconds = FILE_SECONDS, target = TARGETS.tap) {
+  files ??= target.tests;
   const dir = mkdtempSync(join(tmpdir(), 'tap-mutant-'));
-  const file = join(dir, 'tap.mjs');
-  writeFileSync(file, readFileSync(TAP, 'utf8').replace(from, () => to));
+  made.push(dir);
+  const file = join(dir, basename(target.file));
+  writeFileSync(file, readFileSync(join(REPO, target.file), 'utf8').replace(from, () => to));
   // The run's own temp folder, inside its folder: what its tests make there
   // and don't remove, as a stopped test file can't, goes with the folder.
   const temp = join(dir, 'tmp');
   mkdirSync(temp);
-  const env = {...process.env, TAP_SCRIPT: file, TMPDIR: temp, TMP: temp, TEMP: temp};
+  const env = {...process.env, [target.variable]: file, TMPDIR: temp, TMP: temp, TEMP: temp};
   delete env.NODE_TEST_CONTEXT;
   const limit = timeoutFlag ? ['--test-timeout=120000'] : [`--import=${fileLimit(fileSeconds)}`];
   const child = spawn(process.execPath, ['--test', '--test-reporter=tap', ...limit, ...files], {cwd: REPO, env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32'});
@@ -274,68 +353,81 @@ export function runOne([name, , from, to], files = ['tests/tap.test.mjs', 'tests
   return new Promise((done) => {
     child.on('close', (status, signal) => {
       running.delete(run);
+      const left = stopLeft([dir]);
       const problem = removeRun(dir, remove);
       if (problem) console.log(problem);
       const count = (k) => out.match(new RegExp(`^# ${k} (\\d+)$`, 'm'))?.[1] ?? '?';
       const how = `exit ${status ?? signal}, ${count('pass')} pass, ${count('fail')} fail, ${count('cancelled')} cancelled`;
       const failed = [...out.matchAll(/^not ok \d+ - (.*)$/gm)].map((m) => m[1]);
-      done({name, caught: status !== 0, how, failed});
+      done({name, caught: status !== 0, how, failed, left});
     });
   });
 }
 
 async function main(args) {
-  const bad = misplaced();
+  const all = Object.values(TARGETS).flatMap((target) => target.mutants.map((mutant) => ({target, mutant})));
+  const bad = Object.values(TARGETS).flatMap((t) => misplaced(readFileSync(join(REPO, t.file), 'utf8'), t.mutants).map((b) => `${b} in ${t.file}`));
   if (args.includes('--check')) {
-    console.log(bad.length ? `${bad.length} of ${MUTANTS.length} mutants are not in dev/tap.mjs once:\n${bad.join('\n')}` : `${MUTANTS.length} mutants, each in dev/tap.mjs once`);
+    console.log(bad.length ? `${bad.length} of ${all.length} mutants are not in their file once:\n${bad.join('\n')}` : `${all.length} mutants, each in its file once: ${MUTANTS.length} in dev/tap.mjs, ${WATCH_MUTANTS.length} in tests/child.mjs`);
     return bad.length ? 1 : 0;
   }
   const at = args.indexOf('--jobs');
   const jobs = at >= 0 ? Math.max(1, Number(args[at + 1]) || 1) : 1;
   const names = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--jobs');
-  const unknown = names.filter((n) => !MUTANTS.some(([name]) => name === n));
+  const unknown = names.filter((n) => !all.some(({mutant: [name]}) => name === n));
   if (unknown.length) {
     console.log(`no such mutant: ${unknown.join(', ')}`);
     return 1;
   }
-  const todo = MUTANTS.filter(([name]) => (!names.length || names.includes(name)) && !bad.some((b) => b.startsWith(`${name}:`)));
-  // tap.mjs as it is, run before the mutants and again after them while the
-  // last ones still run: a mutant counts as caught only if this passes both
-  // times, so a test that fails under load is not taken for a catch.
+  const chosen = all.filter(({mutant: [name]}) => (!names.length || names.includes(name)) && !bad.some((b) => b.startsWith(`${name}:`)));
+  const unrunnable = process.platform === 'win32' ? chosen.filter(({target}) => target === TARGETS.watch) : [];
+  const todo = chosen.filter((j) => !unrunnable.includes(j));
+  const targets = [...new Set(todo.map(({target}) => target))];
+  // Each file as it is, run before its mutants and again beside the last
+  // ones: a mutant counts as caught only if this passes both times, so a test
+  // that fails under load is not taken for a catch.
   const control = ['unchanged', 'nothing', '', ''];
   const flag = takesTestTimeout();
   if (!flag) console.log(NO_TIMEOUT_LINE);
-  const first = await runOne(control, undefined, undefined, flag);
-  console.log(`control before: ${first.how}${first.failed.map((f) => `\n  failed: ${f}`).join('')}`);
-  if (first.caught) {
-    console.log('-- the tests fail on tap.mjs unchanged, so no mutant was run');
-    return 1;
+  const line = (r) => `${r.how}; stopped ${r.left} process groups its run left${r.failed.map((f) => `\n  failed: ${f}`).join('')}`;
+  for (const target of targets) {
+    const first = await runOne(control, undefined, undefined, flag, undefined, target);
+    console.log(`control before, ${target.file}: ${line(first)}`);
+    if (first.caught) {
+      console.log(`-- the tests fail on ${target.file} unchanged, so no mutant was run`);
+      return 1;
+    }
   }
-  todo.push(control);
+  for (const target of targets) todo.push({target, mutant: control});
   const results = [];
+  const after = [];
   let next = 0;
   const worker = async () => {
     while (next < todo.length) {
-      const r = await runOne(todo[next++], undefined, undefined, flag);
-      if (r.name === 'unchanged') {
-        results.push(r);
+      const {target, mutant} = todo[next++];
+      const r = await runOne(mutant, undefined, undefined, flag, undefined, target);
+      if (mutant === control) {
+        after.push({target, r});
         continue;
       }
-      console.log(`${r.caught ? 'caught' : 'NOT CAUGHT'}  ${r.name}: ${r.how}${r.failed.map((f) => `\n  failed: ${f}`).join('')}`);
+      console.log(`${r.caught ? 'caught' : 'NOT CAUGHT'}  ${r.name}: ${line(r)}`);
       results.push(r);
     }
   };
   await Promise.all(Array.from({length: jobs}, worker));
-  const again = results.splice(results.findIndex((r) => r.name === 'unchanged'), 1)[0];
-  console.log(`control after: ${again.how}${again.failed.map((f) => `\n  failed: ${f}`).join('')}`);
-  if (again.caught) {
-    console.log('-- the tests failed on tap.mjs unchanged at the end, so a mutant may have been counted as caught by a test that fails under load');
-    return 1;
+  console.log(`-- after the last run: stopped ${stopLeft(made)} process groups the runs left`);
+  for (const {target, r} of after) {
+    console.log(`control after, ${target.file}: ${line(r)}`);
+    if (r.caught) {
+      console.log(`-- the tests failed on ${target.file} unchanged at the end, so a mutant may have been counted as caught by a test that fails under load`);
+      return 1;
+    }
   }
   const missed = results.filter((r) => !r.caught);
-  if (bad.length) console.log(`not run, not in dev/tap.mjs once:\n${bad.join('\n')}`);
+  if (bad.length) console.log(`not run, not in their file once:\n${bad.join('\n')}`);
+  if (unrunnable.length) console.log(`not run, as their tests need process groups, which Windows doesn't have: ${unrunnable.map(({mutant: [name]}) => name).join(', ')}`);
   console.log(`-- ${results.length} mutants run: ${results.length - missed.length} caught, ${missed.length} not caught${missed.length ? `: ${missed.map((r) => r.name).join(', ')}` : ''}`);
-  return missed.length || bad.length ? 1 : 0;
+  return missed.length || bad.length || unrunnable.length ? 1 : 0;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = await main(process.argv.slice(2));

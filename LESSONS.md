@@ -20,6 +20,13 @@ A good entry: its rule says what to do next time, and someone who wasn't in the 
 
 A rule that a test or a hook can check is better checked than written again. When you add or promote a lesson, write that test or hook where one is possible, and name it in Enforced by, so a lookup shows it. A lesson is closed only with a test or hook there that checks its whole rule: `--check` reports a closed lesson whose Enforced by says hand. `node dev/lessons.mjs --review` proposes lessons to promote together and to close, and changes nothing.
 
+## 2026-12-14: Two runs of an uncatchable mutant used an unchanged copy
+- What went wrong: in Q255 my script to change a mutant in a WSL copy of `dev/mutants.mjs` matched nothing, twice. The bash line ran it anyway, and it read "caught".
+- Why: the search text was typed from memory, and the line went on past the failed change.
+- Rule going forward: copy a search text from the file; run a changed copy only once the change step succeeded and `cmp` shows it differs. This is the second time the rule of "Mutant runs against files that were never written looked like six caught mutants" was seen.
+- Evidence: `dev/release-state.md`, search "ran on an unchanged copy"
+- Status: promoted to PLAYBOOK "Running a test against old code"
+
 ## 2026-12-14: PR 53's watcher test checked a child's output against a stand-in that could stop it first, and failed on a busy PC
 - What went wrong: the owner's WSL release check of 5e5e788 (2026-12-13, Node 18.19.1, CPU 82 to 100% for the whole run) failed "the watcher stops its child once ps finds no parent": the stand-in ps said "no parent" from the watcher's first check, 200 ms in, and the child was stopped with no output where the test expected STARTMARK. A fresh review of my first fix then found that it tested a stop at the first check only when Node started fast.
 - Why: the test checked output that the child writes when it starts against a stop that didn't wait for that start. Here, a command made to start 400 ms late fails the old test the same way, at about 216 ms.
@@ -142,7 +149,7 @@ A rule that a test or a hook can check is better checked than written again. Whe
 - Why: I went from reading the run's results to the fix without checking that the run had ended. The runner's header said not to change `dev/tap.mjs` while it runs, but named no other file.
 - Rule going forward: while a run reads a file, don't edit that file or one the run starts or imports. Wait for the run to end, or stop it first and start it again from the top. This is the second time the rule of "A baseline test run read the hook while it was being edited" was seen.
 - Enforced by: hand
-- Evidence: `dev/mutants.mjs`, search "or tests/crash-corpus.test.mjs while it runs"
+- Evidence: `dev/mutants.mjs`, search "or their tests while it runs"
 - Status: promoted to PLAYBOOK "Editing files"
 
 ## 2026-12-12: Tests written and run only on Linux failed on CI's Windows jobs
