@@ -432,7 +432,8 @@ test('stopLeft stops each group, but its own, that holds a process naming a path
   assert.deepEqual(calls, []);
 });
 
-// BSD ps may print a newline in a command line as it is; WATCH holds several.
+// A guard, should a ps print a newline in a command line as it is (WATCH
+// holds several). No ps is confirmed to (dev/release-state.md, F6 of Q255).
 test('parsePs reads each process, and a line that starts with no pid and group as more of the line before', async () => {
   const {parsePs} = await import('../dev/mutants.mjs');
   const text = ['  4194305  4194305 /bin/sh -c p=$1; s=$2', '(', ') </dev/null', '4194306 4194305 /usr/bin/sleep 0.2', '4194307 4194307', ''].join('\n');
