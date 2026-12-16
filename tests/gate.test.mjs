@@ -2851,9 +2851,10 @@ test('property: the line on its own line passes after any text, and a quoted one
 // path it measures (Node's start, loading the hook, reading its payload,
 // finding the repo, reading its script), which would otherwise hide the
 // growth: `fixed` is the same call on the smallest input. A quarter that
-// takes less than FLOOR ms past it counts as FLOOR (the test of a PowerShell
-// word with many escapes counts it as the fixed cost instead, and says why
-// in its comment, and adds a second rule). Each size is timed once in each of
+// takes less than FLOOR ms past it counts as FLOOR (the tests of joined
+// PowerShell assignments and of a PowerShell word with many escapes count it
+// as the fixed cost instead, say why in their comments, and add a second
+// rule). Each size is timed once in each of
 // three rounds, in turn, and keeps its best, as the escapes test does (Q250).
 // Under a load that starts and stops, this order and the old one, all fixed
 // runs then all quarters then all fulls, failed about as often: still open,
@@ -2935,12 +2936,46 @@ test('time: a long chain of cd is read in linear time', (t2) => {
 // fixed cost of 110 to 160 ms. So the input is 4 times what it was: on the
 // 0.7.0 release branch a mutant with that one-at-a-time reading (scratch
 // t070/gate-slow.mjs) fails it, as PLAYBOOK "Writing a timing test" step 6 asks.
+// Q261 (dev/release-state.md): CI's macos-latest Node 24 job then failed it
+// at 8.7, with the quarter 48 ms past a fixed cost of 241 ms. The input can't
+// grow again: the slow version's full run takes about 22 s on a Windows PC,
+// and a test's child is killed at 60 s. So, as step 1 of that section says
+// where the quarter sits close to the fixed cost, a quarter less than the
+// fixed cost past it counts as the fixed cost, and the test also fails when
+// the full run takes 4 or more times as long as the quarter, with nothing
+// taken off, as the escapes test below does. The line also prints the ratio
+// with FLOOR alone. What that gives up: while the quarter is within the fixed
+// cost, the second rule decides, and it passes a quadratic part of up to a
+// quarter of the fixed cost at the quarter size; FLOOR alone passed one of
+// up to half the quarter's linear time past the fixed cost.
+// It fails on two copies of main's gate that take one assignment off per
+// pass (scratch q261/mutate.mjs), each on the Node where that copy is
+// quadratic. gate-one is the 0.7.0 mutant: 5 of 5 on Windows (Node 26), 35.2
+// to 49.9. There, looking each pass's rest up in a Set reads all of it. On
+// Node 18 that copy is not quadratic, and the test passes it under WSL, as it
+// did before this change. gate-rest also has the regex take the rest of the
+// word, so each pass reads to the word's end: 5 of 5 under WSL (Node 18),
+// 13.3 to 15.0. On Node 26 its full run takes 41 s, so on a busy PC the 60 s
+// limit ends it before the ratio is known.
 test('time: joined PowerShell assignments are read in linear time', (t2) => {
   const root = makeRepo();
-  const run = (n) => () => command(root, `${'$a='.repeat(n)}git commit -m x`, () => {}, {tool: 'PowerShell'}).ms;
-  const g = growth(run(40_000), run(160_000), run(1));
-  t2.diagnostic(g.shown);
-  assert.ok(g.ratio < 8, g.shown);
+  const run = (n) => command(root, `${'$a='.repeat(n)}git commit -m x`, () => {}, {tool: 'PowerShell'}).ms;
+  // Best of three each, the sizes in turn in each round, as `growth` takes
+  // them.
+  let base = Infinity;
+  let a = Infinity;
+  let b = Infinity;
+  for (let r = 0; r < 3; r++) {
+    base = Math.min(base, run(1));
+    a = Math.min(a, run(40_000));
+    b = Math.min(b, run(160_000));
+  }
+  const past = Math.max(0, b - base);
+  const ratio = past / Math.max(FLOOR, base, a - base);
+  const grew = b / a;
+  const shown = `quarter ${Math.round(a)} ms, full ${Math.round(b)} ms, fixed cost ${Math.round(base)} ms, ratio past it ${ratio.toFixed(1)} (with FLOOR alone ${(past / Math.max(FLOOR, a - base)).toFixed(1)}), full over quarter ${grew.toFixed(1)}`;
+  t2.diagnostic(shown);
+  assert.ok(ratio < 8 && grew < 4, shown);
 });
 
 // Fails on the here-doc-shift mutant (round 3's scratch slow.mjs), which
