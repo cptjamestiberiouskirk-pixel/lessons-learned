@@ -308,28 +308,66 @@ test('time: an edit full of renamed headings of one date is read in linear time'
 
 // Review round 4's ghost shape: n added headings, each taken by a twin of
 // another date, then n removed headings of their date that find only those.
-// Fails on a mutant of 4de7315 that counts a comparison only for a candidate
-// still free (`++pairs` after the fresh check): it walks n taken ones each.
-// The sizes are near the most the 1 MiB cap on an edit's text allows, and
-// each time is the best of 5: at 4,000 and 16,000 with the best of 3, the quarter
-// was only 16 to 79 ms past the fixed cost under WSL, and the check failed
-// twice on load (dev/release-state.md, Q83).
+// Fails on a mutant of 4dc42a1 (whose hook is 4de7315's, a commit no branch
+// or tag holds) that counts a comparison only for a candidate still free (`++pairs`
+// after the fresh check): it walks n taken ones each.
+// The full edit is near the most the hook's 1 MiB cap on an edit's text
+// allows, so the quarter can't be moved much further past the fixed cost,
+// and under WSL it stays close to it: the release check failed this test
+// there in Q57, Q83 and Q259, the last with the quarter 31 ms past a fixed
+// cost of 193 ms (dev/release-state.md, RS-T-removedheadings-floor). Past
+// the cap the hook skips the edit and the test would pass any slow version,
+// so the test checks that the full edit is within it. As PLAYBOOK
+// "Writing a timing test" step 1 says, a quarter less than the fixed cost
+// past it counts as the fixed cost, and the test also fails when the full run
+// takes 4 or more times as long as the quarter, with nothing taken off.
+// What that gives up: with the quarter within the fixed cost, the second rule
+// decides, and it passes a quadratic part of up to about a quarter of the
+// fixed cost at the quarter size (16 times that at the full size). The 20 ms
+// floor alone passed one of up to a third of the quarter's time past the
+// fixed cost (half its linear part). In Q260's runs the most that passes was 16.5 to 23.4 ms on
+// Windows and 23.3 to 53.8 ms under WSL (12.6 to 26.7 and 17.9 to 56.8 with
+// the 20 ms floor alone). A copy of the mutant that walks every 8th
+// candidate failed 5 of 5 on Windows and passed 5 of 5 under WSL, where the
+// 20 ms floor alone would have failed 4 of them; one that walks every 4th
+// failed 5 of 5 under WSL (dev/release-state.md, Q260). The sizes are timed
+// in turn, as step 1 says, but in five rounds, not its three: this test
+// keeps the best of 5 that Q83 took after the release check failed it twice
+// on load under WSL with the best of 3.
 test('time: removed headings whose date holds only taken candidates are read in linear time', (t) => {
   const {root} = oldPair();
-  const run = (n) => () => {
+  const FULL = 22_000;
+  const texts = (n) => {
     const list = (f) => Array.from({length: n}, (_, i) => f(i)).join('\n');
+    return [`${list((i) => `## 2026-02-05: t${i}`)}\n${list((i) => `## 2026-01-05: q${i}`)}`, list((i) => `## 2026-01-05: t${i}`)];
+  };
+  // The hook skips an edit whose old or new text is longer than its
+  // MAX_EDIT_TEXT, read here from the source of the hook under test.
+  const cap = /^const MAX_EDIT_TEXT = (\d+(?: \* \d+)*);/m.exec(readFileSync(HOOK, 'utf8'));
+  assert.ok(cap, `${HOOK} has no line "const MAX_EDIT_TEXT = <numbers joined by * >;", so the test can't check the full edit is within it`);
+  const maxText = cap[1].split(' * ').reduce((p, x) => p * Number(x), 1);
+  assert.ok(Number.isSafeInteger(maxText) && maxText > 0, `${HOOK}'s MAX_EDIT_TEXT, ${cap[1]}, is not a positive whole number`);
+  const [fullOld, fullNew] = texts(FULL);
+  assert.ok(fullOld.length <= maxText && fullNew.length <= maxText, `the full edit's old and new texts, ${fullOld.length} and ${fullNew.length} characters, are not both within the hook's MAX_EDIT_TEXT of ${maxText}, so the hook would skip the edit`);
+  const run = (n) => {
     const start = performance.now();
-    editOf(root, 'LESSONS.md', `${list((i) => `## 2026-02-05: t${i}`)}\n${list((i) => `## 2026-01-05: q${i}`)}`, list((i) => `## 2026-01-05: t${i}`));
+    editOf(root, 'LESSONS.md', ...texts(n));
     return performance.now() - start;
   };
-  const best = (f) => Math.min(f(), f(), f(), f(), f());
-  const base = best(run(1));
-  const a = best(run(5_500));
-  const b = best(run(22_000));
-  const ratio = Math.max(0, b - base) / Math.max(20, a - base);
-  const shown = `quarter ${Math.round(a)} ms, full ${Math.round(b)} ms, fixed cost ${Math.round(base)} ms, ratio past it ${ratio.toFixed(1)}`;
+  let base = Infinity;
+  let a = Infinity;
+  let b = Infinity;
+  for (let r = 0; r < 5; r++) {
+    base = Math.min(base, run(1));
+    a = Math.min(a, run(FULL / 4));
+    b = Math.min(b, run(FULL));
+  }
+  const past = Math.max(0, b - base);
+  const ratio = past / Math.max(20, base, a - base);
+  const grew = b / a;
+  const shown = `quarter ${Math.round(a)} ms, full ${Math.round(b)} ms, fixed cost ${Math.round(base)} ms, ratio past it ${ratio.toFixed(1)} (with the 20 ms floor alone ${(past / Math.max(20, a - base)).toFixed(1)}), full over quarter ${grew.toFixed(1)}`;
   t.diagnostic(shown);
-  assert.ok(ratio < 8, shown);
+  assert.ok(ratio < 8 && grew < 4, shown);
 });
 
 test('a date fixed in a heading is not a new lesson', () => {
