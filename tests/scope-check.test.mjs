@@ -166,24 +166,52 @@ test('properties of the sentence search, on random text', async () => {
 // 1 MiB. Fails on that version (ratio about 16), and on the second input
 // with codeless() starting each run's search for its partner at the first
 // run of that length (ratio about 19).
-test('time: code spans are found in linear time', async () => {
+// Q261 (dev/release-state.md): on a quiet PC the hook's own runs here take
+// under 15 ms. The test counted a quarter under 0.05 ms as 0.05 ms and timed
+// each size five times before the next. The release check failed it under WSL (Q253),
+// and CI's macos-latest Node 24 job at 4.35 ms against 0.44 ms. Now it
+// follows PLAYBOOK "Writing a timing test" step 1: the three sizes are timed
+// in turn, once in each of three rounds, each keeping its best, and a quarter
+// less than 20 ms past the fixed cost counts as 20 ms. The line also prints
+// the ratio with the 0.05 ms floor alone. The pairs input is twice what it
+// was, 256,000 characters: at 128,000 the slow version's quarter took 17 to
+// 19 ms on a Windows PC, under the new floor, so its ratio would have been
+// its full run's time over 20 ms and no longer its growth. The backticks
+// input stays, as the regex's full run takes 3.6 to 7.2 s, and the hook
+// reads no text longer than 1 MiB. What the floor gives up: the hook's
+// quarter stays well under 20 ms, so the test fails only a version whose full
+// run takes 160 ms or more past the fixed cost. Both slow versions still fail it, 5 of
+// 5 each on Windows (Node 26) and under WSL (Node 18): the regex (460d8ba's
+// hook) at 14.5 to 19.3 on the backticks, and the search from the first run
+// (scratch q261/mutate.mjs, spans-first) at 13.0 to 17.1 on the pairs.
+test('time: code spans are found in linear time', async (t) => {
   process.env.LESSONS_SCOPE_CHECK = 'off';
   const {unscoped} = await import(pathToFileURL(HOOK).href);
-  const best = (s) => {
-    let ms = Infinity;
-    for (let r = 0; r < 5; r++) {
-      const t0 = process.hrtime.bigint();
-      unscoped(s);
-      ms = Math.min(ms, Number(process.hrtime.bigint() - t0) / 1e6);
-    }
-    return ms;
+  const time = (s) => {
+    const t0 = process.hrtime.bigint();
+    unscoped(s);
+    return Number(process.hrtime.bigint() - t0) / 1e6;
   };
-  const fixed = best('`');
-  for (const [name, unit] of [['backticks', '`'], ['`a pairs', '`a']]) {
-    const quarter = best(unit.repeat(32000 / unit.length)) - fixed;
-    const full = best(unit.repeat(128000 / unit.length)) - fixed;
-    assert.ok(full <= 8 * Math.max(quarter, 0.05), `${name}, 128,000 characters: ${full.toFixed(2)} ms; 32,000: ${quarter.toFixed(2)} ms`);
+  const FLOOR = 20;
+  const problems = [];
+  for (const [name, unit, size] of [['backticks', '`', 128_000], ['`a pairs', '`a', 256_000]]) {
+    const quarter = unit.repeat(size / 4 / unit.length);
+    const full = unit.repeat(size / unit.length);
+    let base = Infinity;
+    let a = Infinity;
+    let b = Infinity;
+    for (let r = 0; r < 3; r++) {
+      base = Math.min(base, time(unit));
+      a = Math.min(a, time(quarter));
+      b = Math.min(b, time(full));
+    }
+    const past = Math.max(0, b - base);
+    const ratio = past / Math.max(FLOOR, a - base);
+    const shown = `${name}, ${size} characters: quarter ${a.toFixed(2)} ms, full ${b.toFixed(2)} ms, fixed cost ${base.toFixed(2)} ms, ratio past it ${ratio.toFixed(1)} (with the 0.05 ms floor alone ${(past / Math.max(0.05, a - base)).toFixed(1)})`;
+    t.diagnostic(shown);
+    if (!(ratio < 8)) problems.push(shown);
   }
+  assert.deepEqual(problems, []);
 });
 
 // ---- Where it acts ---------------------------------------------------------
