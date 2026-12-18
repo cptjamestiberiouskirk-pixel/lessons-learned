@@ -2961,21 +2961,16 @@ test('time: a long chain of cd is read in linear time', (t2) => {
 // limit ends it before the ratio is known.
 test('time: joined PowerShell assignments are read in linear time', (t2) => {
   const root = makeRepo();
-  const run = (n) => command(root, `${'$a='.repeat(n)}git commit -m x`, () => {}, {tool: 'PowerShell'}).ms;
+  const run = (n) => () => command(root, `${'$a='.repeat(n)}git commit -m x`, () => {}, {tool: 'PowerShell', env: CLOCK_ENV}).ms;
   // Best of three each, the sizes in turn in each round, as `growth` takes
-  // them.
-  let base = Infinity;
-  let a = Infinity;
-  let b = Infinity;
+  // them, on two clocks as `growth` judges them (Q252, tests/two-clock.mjs).
+  const S = {fixed: [], quarter: [], full: []};
   for (let r = 0; r < 3; r++) {
-    base = Math.min(base, run(1));
-    a = Math.min(a, run(40_000));
-    b = Math.min(b, run(160_000));
+    S.fixed.push(sample(run(1)));
+    S.quarter.push(sample(run(40_000)));
+    S.full.push(sample(run(160_000)));
   }
-  const past = Math.max(0, b - base);
-  const ratio = past / Math.max(FLOOR, base, a - base);
-  const grew = b / a;
-  const shown = `quarter ${Math.round(a)} ms, full ${Math.round(b)} ms, fixed cost ${Math.round(base)} ms, ratio past it ${ratio.toFixed(1)} (with FLOOR alone ${(past / Math.max(FLOOR, a - base)).toFixed(1)}), full over quarter ${grew.toFixed(1)}`;
+  const {ratio, grew, shown} = judge(S, {platform: process.platform, withBase: true, floor: FLOOR});
   t2.diagnostic(shown);
   assert.ok(ratio < 8 && grew < 4, shown);
 });

@@ -33,7 +33,7 @@ A change is verified when it has been run the way a user runs it. Here that mean
   - On Windows and macOS the wall clock is the plain wall time. It is judged only when the PC's busy share was under 0.9 in each of the three samples that set the fixed, quarter and full best. The busy share is 1 less the idle time over CPUs times the sample's time, from `os.cpus()` before and after it. Otherwise the line says `not judged` and the CPU clock decides. No sample is taken again.
   - What the exception gives up: a hook that grows by sleeping or waiting on I/O uses little CPU, so only the wall clock sees it. On Windows or macOS, a size with no sample under 0.9 lets such a hook pass. None of the slow versions the tests name grows by sleeping: each reads, scans or copies again.
   - Each line prints both clocks: their times, their ratios, rdMain or the busy share, and which failed.
-  - The joined-assignments and escapes tests don't use `growth()`. They keep the wall rule only.
+  - The joined-assignments test doesn't use `growth()` but judges the same two clocks with its own rule (`judge` with `withBase`). The escapes test keeps the wall rule only.
 
 ## A change can't grade itself
 
