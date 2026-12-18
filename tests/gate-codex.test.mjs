@@ -13,6 +13,7 @@ import {mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, wr
 import {tmpdir} from 'node:os';
 import {dirname, join, resolve, sep} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
+import {CLOCK_ENV, judge, sample} from './two-clock.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PLUGIN = join(ROOT, 'plugins/lessons-learned-codex');
@@ -584,17 +585,16 @@ test('codex: hooks.json starts the lint hook after apply_patch, from PLUGIN_ROOT
 // tests/gate.test.mjs (Q250; its load result is under Q250 in
 // dev/release-state.md).
 const FLOOR = 20;
+// Q252: the same rule on two clocks, the hook's CPU time and its wall time,
+// and the test fails if either fails (tests/two-clock.mjs, dev/TESTING.md).
 const growth = (small, full, fixed) => {
-  let base = Infinity;
-  let a = Infinity;
-  let b = Infinity;
+  const S = {fixed: [], quarter: [], full: []};
   for (let r = 0; r < 3; r++) {
-    base = Math.min(base, fixed());
-    a = Math.min(a, small());
-    b = Math.min(b, full());
+    S.fixed.push(sample(fixed));
+    S.quarter.push(sample(small));
+    S.full.push(sample(full));
   }
-  const ratio = Math.max(0, b - base) / Math.max(FLOOR, a - base);
-  return {ratio, shown: `quarter ${Math.round(a)} ms, full ${Math.round(b)} ms, fixed cost ${Math.round(base)} ms, ratio past it ${ratio.toFixed(1)}`};
+  return judge(S, {platform: process.platform, floor: FLOOR});
 };
 
 // Every command in the turn is a git command in the gated repo, so each one
@@ -612,7 +612,7 @@ test('time: a Codex turn of many commands is read in linear time', (t2) => {
     const path = r.write();
     sizes.push(statSync(path).size);
     return () => {
-      const g = gate(payload(r, path, 'apply_patch', p));
+      const g = gate(payload(r, path, 'apply_patch', p), {env: CLOCK_ENV});
       assert.equal(g.deny, false);
       return g.ms;
     };
@@ -638,7 +638,7 @@ test('time: a Codex turn of many messages is read in linear time', (t2) => {
     r.calling('x');
     const path = r.write();
     return () => {
-      const g = gate(payload(r, path, 'apply_patch', p));
+      const g = gate(payload(r, path, 'apply_patch', p), {env: CLOCK_ENV});
       assert.equal(g.deny, false);
       return g.ms;
     };

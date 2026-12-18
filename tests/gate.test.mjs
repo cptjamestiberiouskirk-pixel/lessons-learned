@@ -12,6 +12,7 @@ import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {can, NO_HARD_LINKS, REFUSED} from './links.mjs';
+import {CLOCK_ENV, judge, sample} from './two-clock.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PLUGIN = join(ROOT, 'plugins/lessons-learned');
@@ -2862,17 +2863,18 @@ test('property: the line on its own line passes after any text, and a quoted one
 // names the slow version it fails on; PLAYBOOK "Writing a timing test" says
 // how that was checked.
 const FLOOR = 20;
+// Q252: the same rule on two clocks, the hook's CPU time and its wall time,
+// and the test fails if either fails (tests/two-clock.mjs, dev/TESTING.md).
+// Each closure starts the hook with CLOCK_ENV; a sample without its clock
+// record throws.
 const growth = (small, full, fixed) => {
-  let base = Infinity;
-  let a = Infinity;
-  let b = Infinity;
+  const S = {fixed: [], quarter: [], full: []};
   for (let r = 0; r < 3; r++) {
-    base = Math.min(base, fixed());
-    a = Math.min(a, small());
-    b = Math.min(b, full());
+    S.fixed.push(sample(fixed));
+    S.quarter.push(sample(small));
+    S.full.push(sample(full));
   }
-  const ratio = Math.max(0, b - base) / Math.max(FLOOR, a - base);
-  return {ratio, shown: `quarter ${Math.round(a)} ms, full ${Math.round(b)} ms, fixed cost ${Math.round(base)} ms, ratio past it ${ratio.toFixed(1)}`};
+  return judge(S, {platform: process.platform, floor: FLOOR});
 };
 
 // A record cut at the start of the full window that names the call's id many
@@ -2899,7 +2901,7 @@ test('time: a cut record at the start of the full window that names the call man
     assert.ok(w.lineAt < w.start && w.start < w.lineAt + t.lines[flow].indexOf(JSON.stringify(id)), `${n}: the window doesn't start in the pad`);
     return {t, path: w.path};
   };
-  const run = (b) => () => gate(payload(b.t, b.path, 'Write', input, id, {cwd: root})).ms;
+  const run = (b) => () => gate(payload(b.t, b.path, 'Write', input, id, {cwd: root}), CLOCK_ENV).ms;
   const one = build(1);
   const quarter = build(5_000);
   const full = build(20_000);
@@ -2913,7 +2915,7 @@ test('time: a cut record at the start of the full window that names the call man
 // unclosed @' to the end of the command.
 test('time: a PowerShell command full of unclosed here-strings is read in linear time', (t2) => {
   const root = makeRepo();
-  const run = (n) => () => command(root, `${"@'\n".repeat(n)}git commit -m x`, () => {}, {tool: 'PowerShell'}).ms;
+  const run = (n) => () => command(root, `${"@'\n".repeat(n)}git commit -m x`, () => {}, {tool: 'PowerShell', env: CLOCK_ENV}).ms;
   const g = growth(run(5_000), run(20_000), run(1));
   t2.diagnostic(g.shown);
   assert.ok(g.ratio < 8, g.shown);
@@ -2923,7 +2925,7 @@ test('time: a PowerShell command full of unclosed here-strings is read in linear
 // the length it looks at.
 test('time: a long chain of cd is read in linear time', (t2) => {
   const root = makeRepo();
-  const run = (n) => () => command(root, `${'cd a && '.repeat(n)}git commit -m x`, () => {}).ms;
+  const run = (n) => () => command(root, `${'cd a && '.repeat(n)}git commit -m x`, () => {}, {env: CLOCK_ENV}).ms;
   const g = growth(run(2_500), run(10_000), run(1));
   t2.diagnostic(g.shown);
   assert.ok(g.ratio < 8, g.shown);
@@ -2982,7 +2984,7 @@ test('time: joined PowerShell assignments are read in linear time', (t2) => {
 // takes each closed here-doc off the front of the queue with shift.
 test('time: many here-docs opened on one line are read in linear time', (t2) => {
   const root = makeRepo();
-  const run = (n) => () => command(root, `git commit -m x; cat ${'<<a '.repeat(n)}\n${'a\n'.repeat(n)}`, () => {}).ms;
+  const run = (n) => () => command(root, `git commit -m x; cat ${'<<a '.repeat(n)}\n${'a\n'.repeat(n)}`, () => {}, {env: CLOCK_ENV}).ms;
   const g = growth(run(40_000), run(160_000), run(1));
   t2.diagnostic(g.shown);
   assert.ok(g.ratio < 8, g.shown);
@@ -3072,7 +3074,7 @@ test('time: a PowerShell word with many escapes after an expression is read in l
 // once for each.
 test('time: a PowerShell word holding many $( ) is read in linear time', (t2) => {
   const root = makeRepo();
-  const run = (n) => () => command(root, `echo $(echo $x[${'$(c`\n)`\n'.repeat(n)}])\ngit commit -m x`, () => {}, {tool: 'PowerShell'}).ms;
+  const run = (n) => () => command(root, `echo $(echo $x[${'$(c`\n)`\n'.repeat(n)}])\ngit commit -m x`, () => {}, {tool: 'PowerShell', env: CLOCK_ENV}).ms;
   const g = growth(run(3_000), run(12_000), run(1));
   t2.diagnostic(g.shown);
   assert.ok(g.ratio < 8, g.shown);
@@ -3090,7 +3092,7 @@ test('time: PowerShell words that start with a $( ) holding a quoted ( are read 
     'in a $( )': (n) => `echo $(echo ${word.repeat(n)})\ngit commit -m x`,
   };
   for (const [name, cmd] of Object.entries(shapes)) {
-    const run = (n) => () => command(root, cmd(n), () => {}, {tool: 'PowerShell'}).ms;
+    const run = (n) => () => command(root, cmd(n), () => {}, {tool: 'PowerShell', env: CLOCK_ENV}).ms;
     const g = growth(run(2_000), run(8_000), run(1));
     t2.diagnostic(`${name}: ${g.shown}`);
     assert.ok(g.ratio < 8, `${name}: ${g.shown}`);
@@ -3119,7 +3121,7 @@ test('time: here-doc tags that never close are read in linear time', (t2) => {
   ];
   for (const [name, quarter, line] of shapes) {
     const cmd = (n) => `git push\n${line(n)}`;
-    const run = (n) => () => command(root, cmd(n), () => {}).ms;
+    const run = (n) => () => command(root, cmd(n), () => {}, {env: CLOCK_ENV}).ms;
     const g = growth(run(quarter), run(4 * quarter), run(1));
     t2.diagnostic(`${name}: ${g.shown}`);
     assert.ok(g.ratio < 8, `${name}: ${g.shown}`);
@@ -3149,14 +3151,14 @@ test('time: finding the line grows linearly with the text before a mention in ba
   // Fails on round 1's reviewed gate, whose line regex scanned the text
   // before each mention.
   for (const lead of ['\n', ' ']) {
-    const run = (n) => () => edit(root, (t) => t.newMessage().text(`.${lead.repeat(n)}\`Lessons checked:\``)).ms;
+    const run = (n) => () => edit(root, (t) => t.newMessage().text(`.${lead.repeat(n)}\`Lessons checked:\``), {env: CLOCK_ENV}).ms;
     const g = growth(run(20_000), run(80_000), run(1));
     t2.diagnostic(`${JSON.stringify(lead)}: ${g.shown}`);
     assert.ok(g.ratio < 8, g.shown);
   }
   // Many mentions: fails on round 2's hasLine-quadratic mutant (scratch
   // mutants2.mjs), which scans the text before each mention again.
-  const many = (n) => () => edit(root, (t) => t.newMessage().text('`Lessons checked:` '.repeat(n))).ms;
+  const many = (n) => () => edit(root, (t) => t.newMessage().text('`Lessons checked:` '.repeat(n)), {env: CLOCK_ENV}).ms;
   const g = growth(many(2500), many(10_000), many(1));
   t2.diagnostic(`many mentions: ${g.shown}`);
   assert.ok(g.ratio < 8, g.shown);
@@ -3182,7 +3184,7 @@ test('time: reading a commit-heavy turn grows linearly', (t2) => {
     }
     const input = {file_path: join(root, 'x.txt'), content: 'x'};
     const id = current(t, 'Write', input);
-    const r = gate(payload(t, t.write(), 'Write', input, id, {cwd: root}));
+    const r = gate(payload(t, t.write(), 'Write', input, id, {cwd: root}), CLOCK_ENV);
     assert.equal(r.deny, false);
     return r.ms;
   };
@@ -3229,7 +3231,7 @@ test('time: a gated call on a 31 MB transcript grows linearly from a quarter of 
   const full = build(31 * MB, 30 * MB);
   const quarter = build(7.75 * MB, 7.5 * MB);
   const run = (b) => () => {
-    const r = gate(payload(b.t, b.path, 'Write', b.input, b.id, {cwd: root}));
+    const r = gate(payload(b.t, b.path, 'Write', b.input, b.id, {cwd: root}), CLOCK_ENV);
     assert.equal(r.deny, false);
     return r.ms;
   };
