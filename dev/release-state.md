@@ -17,6 +17,15 @@ A fresh read-only reviewer at high effort, which did not write the code and ran 
 - **R1-3, nit, INFERRED.** `PLAYBOOK.md` "Writing a timing test" step 1 did not name the two clocks or `CLOCK_ENV`. Fixed: one sentence there.
 - **R1-4, nit, INFERRED.** `CLOCK_ARGS` in `tests/two-clock.mjs` was exported and never used. Fixed: removed, and the comment on the preload's guard in `tests/clock.mjs` says what the guard is for.
 
+`node dev/release-check.mjs` on the fix commit, 63f1dab (18:09:11 to 18:19:24): 9 of 9 PASS. Log: `E:\DevTemp\q252\impl\release-check3.log`.
+
+### Review round 2 (2026-12-19)
+
+A second fresh read-only reviewer read the fix diff only, `3cda15c..63f1dab`. It was told nothing of round 1 and ran no tests. Report: `E:\DevTemp\q252\review2\report.md`. Two nits, both fixed in the next commit:
+
+- **R2-1, nit, CONFIRMED** (Node 26.15.0, a scratch module that counts its loads). Round 1's new comment in `tests/clock.mjs` said a path and a file URL are cached apart. They share one entry (count 1). URLs that differ in a query, a hash or the case of the drive letter load twice (count 2). Fixed: the comment says so.
+- **R2-2, nit, CONFIRMED** (`tests/gate.test.mjs`, the escapes test, uses `command(...).ms` without `CLOCK_ENV`). Round 1's new sentence in `PLAYBOOK.md` step 1 said all of the rule in the two gate test files is judged on two clocks. Fixed: it names the tests that call `growth()` or `judge()`, and says the escapes test keeps the wall clock only.
+
 ## Unreleased: two timing tests take step 1's floor (Q261)
 
 Base: `origin/main` 11443ac (PR 68's merge). Branch `cursor/q261-timing-tests`. Queue row Q261. Two tests and this file changed: no hook, nothing that ships, so `CHANGELOG.md` has no entry. PR 69 (Q260) adds its own section at this place. When it takes main, both stay, this one first. All scratch files named here are in `E:\DevTemp\q261`, outside the repo. Times are local, 2026-12-15.

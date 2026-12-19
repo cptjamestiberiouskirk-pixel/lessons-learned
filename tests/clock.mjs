@@ -13,7 +13,8 @@ import {appendFileSync, readFileSync} from 'node:fs';
 const file = process.env.LESSONS_TEST_CLOCK_FILE;
 const once = Symbol.for('lessons-learned.test-clock');
 // The guard keeps it to one line per process, even if it is imported twice
-// under two URLs (a path and a file URL are cached apart).
+// under URLs that differ in a query, a hash or the case of the path, which
+// Node caches apart.
 if (file && !globalThis[once]) {
   globalThis[once] = true;
   process.on('exit', () => {
