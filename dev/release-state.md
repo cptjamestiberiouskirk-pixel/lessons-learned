@@ -26,6 +26,13 @@ A second fresh read-only reviewer read the fix diff only, `3cda15c..63f1dab`. It
 - **R2-1, nit, CONFIRMED** (Node 26.15.0, a scratch module that counts its loads). Round 1's new comment in `tests/clock.mjs` said a path and a file URL are cached apart. They share one entry (count 1). URLs that differ in a query, a hash or the case of the drive letter load twice (count 2). Fixed: the comment says so.
 - **R2-2, nit, CONFIRMED** (`tests/gate.test.mjs`, the escapes test, uses `command(...).ms` without `CLOCK_ENV`). Round 1's new sentence in `PLAYBOOK.md` step 1 said all of the rule in the two gate test files is judged on two clocks. Fixed: it names the tests that call `growth()` or `judge()`, and says the escapes test keeps the wall clock only.
 
+### Review round 3 (2026-12-19)
+
+A third fresh read-only reviewer read `63f1dab..d1d5fca` only and ran no tests. Report: `E:\DevTemp\q252\review3\report.md`. No bugs or risks; two optional wording nits, fixed in the next commit at the user's word ("accept all recommendations", relayed by the Supervisor):
+
+- **R3-1, nit, CONFIRMED.** `PLAYBOOK.md` step 1 said "the escapes test there" after naming both gate test files. It is only in `tests/gate.test.mjs`. Fixed: it names that file.
+- **R3-2, nit, CONFIRMED** (WSL, Node 18.19.1: `--import=./m.mjs --import=./M.mjs` fails, as `M.mjs` is another file). The comment in `tests/clock.mjs` said a URL differing in the case of the path is cached apart. That loads the same file again only on Windows. Fixed: "on Windows".
+
 ## Unreleased: two timing tests take step 1's floor (Q261)
 
 Base: `origin/main` 11443ac (PR 68's merge). Branch `cursor/q261-timing-tests`. Queue row Q261. Two tests and this file changed: no hook, nothing that ships, so `CHANGELOG.md` has no entry. PR 69 (Q260) adds its own section at this place. When it takes main, both stay, this one first. All scratch files named here are in `E:\DevTemp\q261`, outside the repo. Times are local, 2026-12-15.
