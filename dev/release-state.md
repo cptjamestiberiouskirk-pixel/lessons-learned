@@ -4,6 +4,19 @@ Where each release's review stands: the review rounds run, and what was found an
 
 Labels: CONFIRMED (reproduced), INFERRED (read from code), HYPOTHESIZED, RULED OUT (checked and fine).
 
+## Unreleased: the growth tests judge two clocks, CPU and wall (Q252)
+
+Base: `origin/main` 47fd361. Branch `claude/q252-growth-check-design-27d7cc`, PR 71. Queue row Q252. Only tests and docs changed: nothing that ships, so `CHANGELOG.md` has no entry. Scratch files are in `E:\DevTemp\q252`, outside the repo.
+
+### Review round 1 (2026-12-19)
+
+A fresh read-only reviewer at high effort, which did not write the code and ran no tests, read c22ec7d and 3cda15c. Its report: `E:\DevTemp\q252\review1\report.md`. It found no way for a test to pass when the hook grows faster than linear. Four findings, all fixed in the next commit:
+
+- **R1-1, risk, CONFIRMED** (values in CI run 50548186910, job "windows-latest, Node 22"). On Windows the CPU clock moves in steps of about 15.6 ms. Against the 20 ms floor one step moves a ratio by up to about 0.8. Fixed: `dev/TESTING.md` says so. No input was changed.
+- **R1-2, nit, INFERRED.** The 31 MB test's printed medians timed `gated` with the clock preload, and `start` and `ungated` without it. Fixed: the medians run without the preload, as before Q252.
+- **R1-3, nit, INFERRED.** `PLAYBOOK.md` "Writing a timing test" step 1 did not name the two clocks or `CLOCK_ENV`. Fixed: one sentence there.
+- **R1-4, nit, INFERRED.** `CLOCK_ARGS` in `tests/two-clock.mjs` was exported and never used. Fixed: removed, and the comment on the preload's guard in `tests/clock.mjs` says what the guard is for.
+
 ## Unreleased: two timing tests take step 1's floor (Q261)
 
 Base: `origin/main` 11443ac (PR 68's merge). Branch `cursor/q261-timing-tests`. Queue row Q261. Two tests and this file changed: no hook, nothing that ships, so `CHANGELOG.md` has no entry. PR 69 (Q260) adds its own section at this place. When it takes main, both stay, this one first. All scratch files named here are in `E:\DevTemp\q261`, outside the repo. Times are local, 2026-12-15.

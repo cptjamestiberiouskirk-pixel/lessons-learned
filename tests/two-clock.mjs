@@ -22,7 +22,6 @@ const SIZES = ['fixed', 'quarter', 'full'];
 const PRELOAD = new URL('./clock.mjs', import.meta.url).href;
 export const CLOCK_FILE = join(tmpdir(), `lessons-test-clock-${process.pid}-${randomUUID()}.jsonl`);
 process.on('exit', () => rmSync(CLOCK_FILE, {force: true}));
-export const CLOCK_ARGS = ['--import', PRELOAD];
 // The env a timing test gives the hook child. NODE_OPTIONS carries the
 // preload, as command() and edit() in tests/gate.test.mjs take an env and no
 // args. A file URL holds no space, so it needs no quotes there.

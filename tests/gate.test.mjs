@@ -3225,8 +3225,10 @@ test('time: a gated call on a 31 MB transcript grows linearly from a quarter of 
   const MB = 1024 * 1024;
   const full = build(31 * MB, 30 * MB);
   const quarter = build(7.75 * MB, 7.5 * MB);
-  const run = (b) => () => {
-    const r = gate(payload(b.t, b.path, 'Write', b.input, b.id, {cwd: root}), CLOCK_ENV);
+  // The medians below time the hook without the clock preload, like `start`
+  // and `ungated`, so they compare with the figures of earlier releases.
+  const run = (b, env = CLOCK_ENV) => () => {
+    const r = gate(payload(b.t, b.path, 'Write', b.input, b.id, {cwd: root}), env);
     assert.equal(r.deny, false);
     return r.ms;
   };
@@ -3246,7 +3248,7 @@ test('time: a gated call on a 31 MB transcript grows linearly from a quarter of 
     spawnSync(process.execPath, ['-e', '0'], {input: '', encoding: 'utf8'});
     return performance.now() - s;
   });
-  const gated = median(run(full));
+  const gated = median(run(full, {}));
   const ungated = median(() => gate(payload(full.t, full.path, 'Write', {file_path: join(plain, 'x.txt')}, full.id, {cwd: plain})).ms);
   t2.diagnostic(`${g.shown}; medians: Node's start ${Math.round(start)} ms, gated ${Math.round(gated)} ms (${Math.round(gated - start)} past it), ungated ${Math.round(ungated)} ms (${Math.round(ungated - start)} past it)`);
   assert.ok(g.ratio < 8, g.shown);
