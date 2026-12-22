@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "comment": "Read from the base branch by dev/tier.js. Patterns match without regard to case. A file takes the first tier whose list matches it, checked high, then medium, then low; a file no list matches is medium. A PR takes its highest file tier. Adapted from tribal-survival's copy for this plugin marketplace; mode stays observe until the owner makes auto-review/gate a required check.",
+  "mode": "observe",
+  "mediumNeedsOwner": false,
+  "maxRounds": 3,
+  "breaker": {
+    "window": 20,
+    "trip": 2,
+    "resetAfter": 0
+  },
+  "strictSkips": false,
+  "high": [
+    "^\\.github/",
+    "(^|/)\\.claude/",
+    "(^|/)[._]agents?(/|$)",
+    "(^|/)\\.(codex|gemini)(/|$)",
+    "(^|/)gemini\\.md$",
+    "~[0-9]",
+    "[. ](/|$)",
+    ":",
+    "^\\.claude-plugin/",
+    "(^|/)\\.mcp\\.json$",
+    "(^|/)(claude|agents)(\\.(local|override))?\\.md$",
+    "^review\\.md$",
+    "(^|/)\\.gitattributes$",
+    "(^|/)codeowners$",
+    "^dev/(tier|review-gate)\\.js$",
+    "^dev/risk-tiers\\.json$",
+    "^dev/[^/]+\\.mjs$",
+    "^dev/e2e/.+\\.ps1$",
+    "^playbook\\.md$"
+  ],
+  "medium": [
+    "^plugins/"
+  ],
+  "low": [
+    "^tests/",
+    "^dev/",
+    "^docs/",
+    "\\.md$",
+    "^LICENSE$"
+  ],
+  "securityLens": [
+    "^plugins/[^/]+/(?!(README\\.md|LICENSE)$)",
+    "^\\.claude-plugin/",
+    "^package(-lock)?\\.json$",
+    "^dev/(tier|review-gate)\\.js$",
+    "^dev/risk-tiers\\.json$",
+    "^dev/[^/]+\\.mjs$",
+    "^dev/e2e/.+\\.ps1$",
+    "^\\.github/",
+    "^review\\.md$",
+    "^playbook\\.md$",
+    "(^|/)(claude|agents)(\\.(local|override))?\\.md$",
+    "(^|/)\\.claude/",
+    "(^|/)[._]agents?(/|$)",
+    "(^|/)\\.(codex|gemini)(/|$)",
+    "(^|/)gemini\\.md$",
+    "~[0-9]",
+    "[. ](/|$)",
+    ":"
+  ],
+  "docsLens": "^(?!dev/|claude\\.md$).*\\.md$",
+  "weakenedTests": "(^|/)tests/.+\\.[cm]?js$"
+}

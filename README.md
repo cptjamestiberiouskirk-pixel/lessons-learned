@@ -553,9 +553,11 @@ The [Elephant-Goldfish Model](https://github.com/google/elephant-goldfish-model)
 | `docs/` | The images in this README: the animated icon, the badges, the terminal recording (`hero-demo.svg`), the four feature screens and the architecture diagram. They're left out of release archives. |
 | `dev/lessons.mjs` | This repo's own copy of the script. It's the same text as the two templates. |
 | `dev/release-check.mjs`, `dev/e2e/` | The release check, and end-to-end runs of the setup skill. |
+| `dev/tier.js`, `dev/review-gate.js`, `dev/risk-tiers.json` | The automated pull request review's scripts and its rules for sorting a change by risk (see below). |
 | `dev/make-icon.mjs` | Draws the plugin's icon, `plugins/lessons-learned/.claude-plugin/icon.png`. |
 | `tests/` | `node --test` test suites for the script, the hooks and the setup skill's copy command. |
-| `LESSONS.md`, `PLAYBOOK.md`, `CLAUDE.md`, `REVIEW.md` | This repo's own lessons check, used while working on the plugin. |
+| `LESSONS.md`, `PLAYBOOK.md`, `CLAUDE.md` | This repo's own lessons check, used while working on the plugin. |
+| `REVIEW.md` | What a review looks at, by hand and in the automated review. |
 
 This repo uses its own lessons check: see [CLAUDE.md](CLAUDE.md), [PLAYBOOK.md](PLAYBOOK.md), [CONTRIBUTING.md](CONTRIBUTING.md) and [REVIEW.md](REVIEW.md). To check a change, run these from the top folder of a clone:
 
@@ -567,6 +569,8 @@ This repo uses its own lessons check: see [CLAUDE.md](CLAUDE.md), [PLAYBOOK.md](
 | `npm ci --ignore-scripts`, then `node node_modules/eslint/bin/eslint.js .` | ESLint on this repo's JavaScript. The first command installs ESLint once. It's a development tool only: nothing the plugins ship uses an npm package. |
 
 End-to-end runs of the setup skill use the signed-in account's usage: see [dev/e2e/README.md](dev/e2e/README.md).
+
+Every pull request to `main` from a branch of this repo gets an automated Claude review ([`.github/workflows/auto-review.yml`](.github/workflows/auto-review.yml), rules in [REVIEW.md](REVIEW.md) and [dev/risk-tiers.json](dev/risk-tiers.json)). It needs the owner's token in the `auto-review` environment. Pull requests from forks get no Claude review: the workflow gives no secret to code from outside. The gate runs in observe mode: it posts the status `auto-review/observe`, always success, saying whether it would pass. It is not a required check.
 
 Changes are listed in [CHANGELOG.md](CHANGELOG.md). Questions and bug reports go to [GitHub issues](https://github.com/cptjamestiberiouskirk-pixel/lessons-learned/issues).
 

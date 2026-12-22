@@ -25,7 +25,9 @@ export default [
   // The tests match control characters and the script's padded output on purpose.
   {files: ['tests/**'], rules: {'no-control-regex': 'off', 'no-regex-spaces': 'off'}},
   {
-    files: ['**/*.cjs'],
+    files: ['**/*.cjs', 'dev/tier.js', 'dev/review-gate.js'],
     languageOptions: {ecmaVersion: 2024, sourceType: 'commonjs', globals: {...node, require: 'readonly', module: 'writable', __dirname: 'readonly'}},
   },
+  // Kept word for word as in the repo it was copied from (see auto-review.yml).
+  {files: ['dev/tier.js'], rules: {'no-useless-escape': 'off'}},
 ];
