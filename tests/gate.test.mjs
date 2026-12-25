@@ -1955,6 +1955,91 @@ test('a lookup in the same command before its commit counts; one after it does n
   assert.equal(command(root, 'git commit -m x && node dev/lessons.mjs commit', line).reason, REASON_LOOKUP);
 });
 
+// Q160: a lookup in an earlier call counts only when it was the whole command,
+// with at most a cd to a folder before it: cut, sent elsewhere or chained, the
+// session may not have seen what it printed. The deny then says so. On the
+// gate before this, each `refused` form passed.
+const REASON_ALONE = REASON_LOOKUP.replace('run `node dev/lessons.mjs <2-4 topic words>` from', "the lookup in this turn doesn't count, because it was piped, redirected or chained, so its output may have been cut. Run `node dev/lessons.mjs <2-4 topic words>` as its own command, not piped, redirected or chained (a plain `cd <folder> &&` before it and `2>&1` after it are fine), from");
+// An edit after the line and one earlier lookup.
+const afterLook = (root, tool, look) => edit(root, (t) => t.newMessage().text(LINE).call('toolu_l', tool, {command: look}, '-- 0 shown; 0 lessons'));
+
+test('a lookup in an earlier call that was piped, redirected or chained does not count, and the deny says so', () => {
+  const root = makeRepo();
+  assert.notEqual(REASON_ALONE, REASON_LOOKUP);
+  const both = [
+    `${LOOKUP} | head -5`, `${LOOKUP}|tail -3`, `${LOOKUP} 2>&1 | head -5`,
+    `${LOOKUP} > out.txt`, `${LOOKUP}>out.txt`, `${LOOKUP} >> out.txt`, `${LOOKUP} 2>err.txt`, `${LOOKUP} > out.txt 2>&1`,
+    `${LOOKUP}; echo done`, `${LOOKUP};echo done`, `${LOOKUP} && echo done`, `${LOOKUP} || echo failed`, `${LOOKUP}\necho done`,
+    `echo start; ${LOOKUP}`, `echo start && ${LOOKUP}`, `echo start\n${LOOKUP}`,
+    `cd "${fwd(root)}" && ${LOOKUP} | head -5`, `cd "${fwd(root)}" || ${LOOKUP}`, `cd "${fwd(root)}" | ${LOOKUP}`, `cd "${fwd(root)}" && cd . && ${LOOKUP}`,
+    `${LOOKUP} && ${RECORD}`, `(${LOOKUP})`, `${LOOKUP} &`, `cd - && ${LOOKUP}`,
+    // A quote left open: the shell runs nothing.
+    `${LOOKUP} "a | head`, `${LOOKUP} 'a | head`,
+  ];
+  const refused = [
+    ...both.map((c) => ['Bash', c]),
+    ...both.map((c) => ['PowerShell', c]),
+    ...[`${LOOKUP} > /dev/null`, `${LOOKUP} >/dev/null 2>&1`, `${LOOKUP} &> /dev/null`, `${LOOKUP} |& head -5`, `${LOOKUP} 2>&1 >/dev/null`, `${LOOKUP} >&2`, `x=$(${LOOKUP})`, `echo "$(${LOOKUP})"`, `if ${LOOKUP}\nthen :\nfi`, `! ${LOOKUP}`, `timeout 1 ${LOOKUP}`, `case x in x) ${LOOKUP}`, `${LOOKUP} $'a | head`, `bash -c '${LOOKUP} | head -5'`, `bash -c '${LOOKUP}' | head -5`, `cd "$HERE" && ${LOOKUP}`, `${LOOKUP} "$(echo x)"`].map((c) => ['Bash', c]),
+    ...[`${LOOKUP} > $null`, `${LOOKUP} *> $null`, `${LOOKUP} | Out-Null`, `${LOOKUP} | Select-Object -First 5`, `${LOOKUP} | Select-String rule`, `$null = ${LOOKUP}`, `$out = ${LOOKUP}`, `$out=${LOOKUP}`, `& { ${LOOKUP} }`, `Set-Location "$here"; ${LOOKUP}`, `pwsh -NoProfile -Command "${LOOKUP} | Out-Null"`].map((c) => ['PowerShell', c]),
+  ];
+  for (const [tool, cmd] of refused) assert.equal(afterLook(root, tool, cmd).reason, REASON_ALONE, `${tool}: ${JSON.stringify(cmd)}`);
+  // No later look at only part of the turn: one whole lookup is enough.
+  assert.equal(edit(root, (t) => t.call('toolu_p', 'Bash', {command: `${LOOKUP} | head -5`}).lookup().record()).deny, false, 'a whole lookup after a cut one');
+  assert.equal(edit(root, (t) => t.lookup().call('toolu_p', 'Bash', {command: `${LOOKUP} | head -5`}).record()).deny, false, 'a cut lookup after a whole one');
+  // The reason is for a turn whose lookup was refused, not for one with none.
+  assert.equal(edit(root, (t) => t.call('toolu_p', 'Bash', {command: `${LOOKUP} | head -5`})).reason, REASON_ALONE, 'with no line either');
+  assert.equal(edit(root, (t) => t.newMessage().text(LINE).call('toolu_p', 'Bash', {command: `${LOOKUP} | head -5`}).call('toolu_c', 'Bash', {command: 'git commit -m x'})).reason, REASON_LOOKUP, 'a commit since');
+  assert.equal(edit(root, (t) => t.newMessage().text(LINE).call('toolu_p', 'Bash', {command: 'node other/lessons.mjs hook | head -5'})).reason, REASON_LOOKUP, 'a cut lookup of another script');
+  // Rule A only: in the current command, a lookup before the commit counts.
+  assert.equal(command(root, `${LOOKUP} | head -5; git commit -m x`, (t) => t.newMessage().text(LINE)).deny, false, 'a cut lookup in the current command');
+  // A call this deny refused never ran, so it uses nothing up.
+  const denied = (t) => ready(t).newMessage().use('toolu_d', 'Bash', {command: 'git commit -m x'}).result('toolu_d', `PreToolUse:Bash hook error: ${REASON_ALONE}`, true);
+  assert.equal(edit(root, denied).deny, false, 'a commit this deny refused');
+});
+
+test('a lookup in an earlier call that was the whole command counts, in Bash and in PowerShell', () => {
+  const root = makeRepo();
+  const dir = fwd(root);
+  const both = [
+    LOOKUP, `${LOOKUP} 2>&1`, `  ${LOOKUP}\n`, `# before the edit\n${LOOKUP}`,
+    `cd "${dir}" && ${LOOKUP}`, `cd '${dir}' && ${LOOKUP} 2>&1`, `cd . && ${LOOKUP}`, `cd .; ${LOOKUP}`, `\ncd . && ${LOOKUP}`, `cd . && ${LOOKUP}\n`, `cd dev && node lessons.mjs hook test`,
+    `node dev/lessons.mjs --dir "${dir}" hook test`, `node dev/lessons.mjs --dir . hook 2>&1`, `node dev/lessons.mjs --full hook test`, `node dev/lessons.mjs --section 3 hook`,
+    // An operator inside quotes is a topic word, not an operator.
+    `node dev/lessons.mjs "a | head" 'b > c' "d; e && f"`,
+  ];
+  const counts = [
+    ...both.map((c) => ['Bash', c]),
+    ...both.map((c) => ['PowerShell', c]),
+    ['Bash', 'node dev/lessons.mjs hook \\\n  test'],
+    ['Bash', `env ${LOOKUP}`],
+    ['Bash', `bash -lc '${LOOKUP}'`],
+    ['PowerShell', 'node dev/lessons.mjs hook `\n  test'],
+    ['PowerShell', `Set-Location "${root}" && ${LOOKUP}`],
+    ['PowerShell', `Set-Location -LiteralPath '${root}' && & ${LOOKUP}`],
+  ];
+  for (const [tool, cmd] of counts) assert.equal(afterLook(root, tool, cmd).deny, false, `${tool}: ${JSON.stringify(cmd)}`);
+});
+
+// Random topic words, some quoted with an operator in them: the lookup counts,
+// and with an operator and a command or file after it, it does not. One
+// process per check, so the cases are few.
+test('property: an earlier lookup counts until an operator outside quotes follows it', (ctx) => {
+  const root = makeRepo();
+  const words = ['hook', 'test', '"a | b"', "'c > d'", '"e; f"', "'g && h'", '--full', '"2>&1"', "'#'", 'i-j'];
+  const tails = [' | cat', '|cat', ' > out.txt', '>out.txt', '; echo x', ';echo x', ' && echo x', '\necho x', ' || echo x'];
+  const {seed, byte} = seeded(ctx);
+  for (let i = 0; i < 8; i++) {
+    let cmd = `${byte() % 2 ? 'cd . && ' : ''}node dev/lessons.mjs deploy`;
+    for (let k = byte() % 5; k > 0; k--) cmd += ` ${words[byte() % words.length]}`;
+    if (byte() % 2) cmd += ' 2>&1';
+    const tail = tails[byte() % tails.length];
+    for (const tool of ['Bash', 'PowerShell']) {
+      assert.equal(afterLook(root, tool, cmd).deny, false, `${tool}: ${JSON.stringify(cmd)}, GATE_SEED=${seed}`);
+      assert.equal(afterLook(root, tool, cmd + tail).reason, REASON_ALONE, `${tool}: ${JSON.stringify(cmd + tail)}, GATE_SEED=${seed}`);
+    }
+  }
+});
+
 test('an edit to another repo that has the check is gated, and one in a repo without it passes', () => {
   const gated = makeRepo();
   const plain = makeRepo({check: false});

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The lessons gate counts a lookup from an earlier command only when it was the whole command: no pipe (`| head`, `| Select-Object`), no redirect but `2>&1`, and nothing chained to it but a `cd <folder>` before it. A lookup that was cut, sent to a file or thrown away may not have been read, and until now it let the next edit, commit or push through. A lookup joined to its record (`<lookup> && <record>`) doesn't count either: run them as two commands. When a turn has only such lookups, the deny says to run the lookup as its own command, not piped, redirected or chained. A lookup in the same command as the commit or push, before it, still counts as before, and so does a record in any form. The gate decides with its own command reader, in Bash and PowerShell and in both plugins, and what it can't read as one whole command (a `cd` to a variable, a `$(...)`, a quote left open) doesn't count. The "Limit:" line of the playbook template says so.
+
 ## 0.8.0 (2026-12-14)
 
 The Claude Code plugin gets a third hook, the scope check. A lesson can name the test or hook that enforces its rule (`Enforced by`), the script gets `--review`, `--corrections` and `--recent`, and both plugins get a review skill. All four skills run a check before their first command, and setup never runs the repo's own script. The entries below give each change. The gate, both setup skills and the docs list 0.8.0's script as a release from this version on. The root `README.md` describes release 0.8.0: where it said a feature was new on `main`, it now says new in 0.8.0, and its release badge reads v0.8.0.

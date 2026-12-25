@@ -460,6 +460,23 @@ test('codex: a gate out of time denies the call', () => {
   assert.equal(command(root, 'ls -la', () => {}, {env: late}).deny, false, 'no git: not read');
 });
 
+// Q160: see tests/gate.test.mjs. Codex records each command as the argv of the
+// user's shell, so the lookup must be that shell's whole script.
+test('codex: a lookup in an earlier command counts only when it was the whole command', () => {
+  const root = makeRepo();
+  const alone = REASON_LOOKUP.replace('run `node dev/lessons.mjs <2-4 topic words>` from', "the lookup in this turn doesn't count, because it was piped, redirected or chained, so its output may have been cut. Run `node dev/lessons.mjs <2-4 topic words>` as its own command, not piped, redirected or chained (a plain `cd <folder> &&` before it and `2>&1` after it are fine), from");
+  assert.notEqual(alone, REASON_LOOKUP);
+  const argvs = {pwsh: (c) => [PWSH_EXE, '-NoProfile', '-Command', c], bash: (c) => ['/bin/bash', '-lc', c]};
+  const dir = root.split(sep).join('/');
+  const refused = [`${LOOKUP} | head -5`, `${LOOKUP} > out.txt`, `${LOOKUP}; echo done`, `${LOOKUP} && echo done`, `${LOOKUP} || echo failed`, `${LOOKUP}\necho done`, `${LOOKUP}; ${'node dev/lessons.mjs --checked none'}`];
+  const only = {pwsh: [`${LOOKUP} > $null`, `${LOOKUP} | Select-Object -First 5`, `$null = ${LOOKUP}`], bash: [`${LOOKUP} > /dev/null`, `${LOOKUP} &>/dev/null`]};
+  const counts = [LOOKUP, `${LOOKUP} 2>&1`, `cd "${dir}" && ${LOOKUP}`, `node dev/lessons.mjs --dir "${dir}" --full hook`, 'node dev/lessons.mjs --section 3 hook'];
+  for (const [shell, argv] of Object.entries(argvs)) {
+    for (const cmd of [...refused, ...only[shell]]) assert.equal(patch(root, (r) => r.say(LINE).ran(cmd, {argv: argv(cmd)})).reason, alone, `${shell}: ${JSON.stringify(cmd)}`);
+    for (const cmd of counts) assert.equal(patch(root, (r) => r.say(LINE).ran(cmd, {argv: argv(cmd)})).deny, false, `${shell}: ${JSON.stringify(cmd)}`);
+  }
+});
+
 // PR 50, Codex round 2: the skills make the gate's lookup with the plugin's
 // own templates/lessons.mjs and --dir at the repo, never the repo's script.
 // Codex starts the hook from a `node -e` that imports it, so the hook has no
