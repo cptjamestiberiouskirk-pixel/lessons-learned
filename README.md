@@ -35,7 +35,7 @@ lessons-learned stores the record in the project itself, as ordinary text files 
 It has two parts:
 
 1. The files that setup adds to your project. They work on their own, with no plugin installed. An agent follows them because the project's instruction file tells it to.
-2. A plugin for Claude Code and a plugin for Codex. Each one contains a setup command that adds the files for you, and two hooks (the Claude Code one has a third, opt-in hook, the scope check). A hook is a small program that the agent's app runs automatically before or after the agent uses a tool. One hook (the lessons gate) refuses to let the agent edit a file, run `git commit` or run `git push` until it has looked up the rules. The other hook (the lint hook) checks a lesson right after the agent writes it, and tells the agent what's wrong with it.
+2. A plugin for Claude Code and a plugin for Codex. Each one contains a setup command that adds the files for you, and two hooks (the Claude Code one has two more, each opt-in: the scope check and the done gate). A hook is a small program that the agent's app runs automatically before or after the agent uses a tool. One hook (the lessons gate) refuses to let the agent edit a file, run `git commit` or run `git push` until it has looked up the rules. The other hook (the lint hook) checks a lesson right after the agent writes it, and tells the agent what's wrong with it.
 
 ## Words used in this README
 
@@ -369,7 +369,7 @@ These options can be added to some of the commands above:
 
 ## The hooks
 
-The plugin has two hooks that are the same files in the Claude Code plugin and the Codex plugin, and the Claude Code plugin has a third, the scope check (below). The two shared ones do nothing unless the repo's `PLAYBOOK.md` has a section headed `## The lessons check`. Neither one writes a file, starts another program or connects to the network. The lessons gate reads only the repo's `PLAYBOOK.md`, its `dev/lessons.mjs` and the session's transcript. The lint hook reads `LESSONS.md`, `PLAYBOOK.md`, the rule files, and the repo files that rules and Evidence fields name.
+The plugin has two hooks that are the same files in the Claude Code plugin and the Codex plugin, and the Claude Code plugin has two more, the scope check and the done gate (below). The two shared ones do nothing unless the repo's `PLAYBOOK.md` has a section headed `## The lessons check`. Neither one writes a file, starts another program or connects to the network. The lessons gate reads only the repo's `PLAYBOOK.md`, its `dev/lessons.mjs` and the session's transcript. The lint hook reads `LESSONS.md`, `PLAYBOOK.md`, the rule files, and the repo files that rules and Evidence fields name.
 
 ### The lessons gate
 
@@ -436,11 +436,47 @@ Scope check (PLAYBOOK.md, 'Text for the user or a session'): This message asks t
 
 It reads words, not meaning, so it can be wrong both ways. After it has refused 2 calls in one turn, it lets every later call in that turn through, so a sentence it misreads can't hold a session up. Unlike the lessons gate, it counts again from a background task's notification, which starts a new turn. It never checks the agent's reply text itself, other tools, or a subagent's calls (a subagent's report goes to the session that started it, which writes its own text from it, and Claude Code saves a subagent's calls in a file of their own, not in the session's transcript, where the check counts its refusals). The Codex plugin doesn't have it: Codex has none of these tools. [SECURITY.md](SECURITY.md) lists what it reads and what it misses.
 
+### The done gate (Claude Code only, new on `main`)
+
+The done gate (`hooks/done-gate.mjs`) asks for a test before the agent calls code finished. When a turn changed a code file in the repo and ran none of the repo's test commands, it holds up the end of the turn once and tells the agent to run the test, or to say in its reply why it was not run. The next stop always passes, so it costs at most one more reply. It doesn't run a test itself.
+
+It is off until you name your test commands. To turn it on in a repo, add this section to its `PLAYBOOK.md`, with your own commands and folders (setup doesn't add it):
+
+```markdown
+## The done gate
+
+Test commands:
+
+- `npm test`
+- `node --test tests/`
+
+Code folders:
+
+- `src/`
+- `tests/`
+```
+
+- Only list items that start with a code span are read. One with no space that ends in `/` is a code folder. Any other is a test command.
+- A command counts when it starts with the listed words, so `npm test -- --watch=false` counts for `npm test`. A last word that ends in `/` stands for any path under that folder.
+- Any file in a listed folder is code, notes and HTML included. With no folders listed, every file in the repo is code except `.md`, `.markdown`, `.txt`, `.htm` and `.html`.
+
+To turn it off in one repo, remove the section. To turn it off everywhere, set `LESSONS_DONE_GATE=off` as below.
+
+What it doesn't see:
+
+- Whether the test passed, covered the change, or ran after the last edit. Any listed command that started in the turn counts, also in the background, and also one that failed.
+- A test started by a script or a variable, or by a tool other than Bash, PowerShell and Monitor. List the script too. A turn that ends while its test is still to come is asked as well.
+- A file changed by a shell command that Claude Code didn't record as changed, or changed through another tool. Files that a call with a git merge, pull, checkout, switch, rebase, reset, restore, stash, cherry-pick or revert changed don't count.
+- Subagents. Their own turns are not checked, and a change made only by a subagent doesn't count for the main session.
+- A turn longer than 32 MB of transcript: it passes.
+
+A known clash: Claude Code sets `stop_hook_active` on every stop that follows a block. If you have another Stop hook that skips its check when `stop_hook_active` is true, it doesn't check the reply written after the done gate has asked. Change that hook first, or leave the done gate off in that repo.
+
 ### Turning the hooks off
 
 | Agent | How |
 |---|---|
-| Claude Code | Set the environment variable `LESSONS_GATE` to `off` in the `env` part of your Claude Code settings file, for example `"env": { "LESSONS_GATE": "off" }`. This turns off the gate and the lint hook. `LESSONS_SCOPE_CHECK=off` turns off the scope check. |
+| Claude Code | Set the environment variable `LESSONS_GATE` to `off` in the `env` part of your Claude Code settings file, for example `"env": { "LESSONS_GATE": "off" }`. This turns off the gate and the lint hook. `LESSONS_SCOPE_CHECK=off` turns off the scope check, and `LESSONS_DONE_GATE=off` the done gate. |
 | Codex | Turn either hook off in `/hooks` or in Settings, then Hooks. Setting `LESSONS_GATE=off` in Codex's environment turns off both. |
 
 ### What the gate doesn't catch
@@ -547,7 +583,7 @@ The [Elephant-Goldfish Model](https://github.com/google/elephant-goldfish-model)
 
 | Path | What's in it |
 |---|---|
-| `plugins/lessons-learned/` | The Claude Code plugin: the setup and review skills, its three hooks with `hooks/hooks.json`, the three templates, and `agents/refuter.md`, the tool-less agent the review uses. Next to the setup skill's `SKILL.md` are four files it reads when a step names them: `commands.md`, `releases.md`, `offers.md` and `other-plugins.md`. |
+| `plugins/lessons-learned/` | The Claude Code plugin: the setup and review skills, its four hooks with `hooks/hooks.json`, the three templates, and `agents/refuter.md`, the tool-less agent the review uses. Next to the setup skill's `SKILL.md` are four files it reads when a step names them: `commands.md`, `releases.md`, `offers.md` and `other-plugins.md`. |
 | `plugins/lessons-learned-codex/` | The Codex plugin, which Antigravity also accepts: the same gate, lint hook and templates (not the scope check), its own setup skill (with the same four files beside it), its own review skill, which starts no other agent, and its own `hooks/hooks.json`. |
 | `.claude-plugin/`, `.agents/plugins/` | The Claude Code and Codex marketplace files. |
 | `docs/` | The images in this README: the animated icon, the badges, the terminal recording (`hero-demo.svg`), the four feature screens and the architecture diagram. They're left out of release archives. |

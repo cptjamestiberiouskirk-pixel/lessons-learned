@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A fourth hook in the Claude Code plugin, the done gate (`hooks/done-gate.mjs`), at the end of a turn. It acts only in a repo whose `PLAYBOOK.md` has a section headed `## The done gate` that lists the repo's test commands, which setup doesn't add. When the turn changed a code file and ran none of them, it asks once: run the test, or say in the reply why it was not run. It checks the main session only, starts no program and writes nothing. After it has asked, a Stop hook of yours that skips when `stop_hook_active` is true skips the next reply (README, "The done gate"). `LESSONS_DONE_GATE=off` turns it off.
+
 ## 0.8.0 (2026-12-14)
 
 The Claude Code plugin gets a third hook, the scope check. A lesson can name the test or hook that enforces its rule (`Enforced by`), the script gets `--review`, `--corrections` and `--recent`, and both plugins get a review skill. All four skills run a check before their first command, and setup never runs the repo's own script. The entries below give each change. The gate, both setup skills and the docs list 0.8.0's script as a release from this version on. The root `README.md` describes release 0.8.0: where it said a feature was new on `main`, it now says new in 0.8.0, and its release badge reads v0.8.0.
