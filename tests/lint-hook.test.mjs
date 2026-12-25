@@ -491,7 +491,7 @@ test('the path helpers are the same text as the gate\'s', () => {
 
 test('hooks.json starts the lint hook after Edit, Write and MultiEdit, in exec form, and both copies of it are the same', () => {
   const hooks = JSON.parse(readFileSync(join(PLUGIN, 'hooks/hooks.json'), 'utf8'));
-  assert.deepEqual(Object.keys(hooks.hooks), ['PreToolUse', 'PostToolUse']);
+  assert.deepEqual(Object.keys(hooks.hooks), ['PreToolUse', 'PostToolUse', 'Stop']);
   const entries = hooks.hooks.PostToolUse;
   assert.deepEqual(entries.map((e) => e.matcher), ['Edit|Write|MultiEdit']);
   const [h] = entries[0].hooks;
