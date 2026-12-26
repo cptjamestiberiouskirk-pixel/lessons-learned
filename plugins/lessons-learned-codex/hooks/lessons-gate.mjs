@@ -2490,16 +2490,22 @@ const texts = (content) => (Array.isArray(content) ? content.filter((c) => c && 
 const ESCAPED = {n: '\n', r: '\r', t: '\t', b: '\b', f: '\f'};
 const QUOTED = /"|\\(?:u([0-9a-fA-F]{4})|([^]))/g;
 // The matches are taken one at a time, as replace() finds all of them before it
-// calls its function, with no look at the clock until then.
+// calls its function, with no look at the clock until then. The pieces are
+// joined as they come, as joining them all at the end is one long step too.
 function unquoted(text) {
-  const out = [];
+  let out = '';
+  let pieces = [];
   let at = 0;
   QUOTED.lastIndex = 0;
   for (let m; (m = QUOTED.exec(text)) !== null; at = QUOTED.lastIndex) {
     tick();
-    out.push(text.slice(at, m.index), m[0] === '"' ? '\n' : m[1] ? String.fromCharCode(parseInt(m[1], 16)) : ESCAPED[m[2]] ?? m[2]);
+    pieces.push(text.slice(at, m.index), m[0] === '"' ? '\n' : m[1] ? String.fromCharCode(parseInt(m[1], 16)) : ESCAPED[m[2]] ?? m[2]);
+    if (pieces.length > 0xffff) {
+      out += pieces.join('');
+      pieces = [];
+    }
   }
-  return out.join('') + text.slice(at);
+  return out + pieces.join('') + text.slice(at);
 }
 
 // The lookups that the results in these records show the model, each as its

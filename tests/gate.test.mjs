@@ -3029,14 +3029,19 @@ test('a look that reads many records of the call stops at the deadline', () => {
       "import {syncBuiltinESMExports} from 'node:module';",
       'const now = performance.now.bind(performance);',
       'let on = 0;',
-      'performance.now = () => now() + on;',
+      // Node 18 doesn't let a plain assignment change it.
+      "Object.defineProperty(performance, 'now', {value: () => now() + on});",
       'const read = fs.readSync;',
       'fs.readSync = (fd, buf, at, length, pos) => { if (length > 1_000_000) on = Number(process.env.GATE_JUMP); return read(fd, buf, at, length, pos); };',
       'syncBuiltinESMExports();',
       '',
     ].join('\n'),
   );
-  const look = (jump) => gate(p, {LESSONS_GATE_WAIT_MS: '1', GATE_JUMP: jump}, ['--import', pathToFileURL(preload).href]).reason;
+  const look = (jump) => {
+    const g = gate(p, {LESSONS_GATE_WAIT_MS: '1', GATE_JUMP: jump}, ['--import', pathToFileURL(preload).href]);
+    assert.equal(g.status, 0, g.stderr);
+    return g.reason;
+  };
   assert.equal(look('0'), null, 'a look that ends in time');
   assert.equal(look('60000'), REASON_LATE, 'a look the deadline passes in');
 });
