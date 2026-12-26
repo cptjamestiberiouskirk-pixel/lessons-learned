@@ -461,8 +461,9 @@ test('codex: a gate out of time denies the call', () => {
 });
 
 // Q160: see tests/gate.test.mjs. Codex records each command as the argv of the
-// user's shell, so the lookup must be that shell's whole script.
-test('codex: a lookup in an earlier command counts only when it was the whole command', () => {
+// user's shell, and all it printed; the model gets what its exec call shows.
+const SHOWN = ['PLAYBOOK "Part 1": follow its steps (2 matching lessons), section 3', 'lesson 4: Run "the hook test" in C:\\repo.', '-- node dev/lessons.mjs --section <number> prints a section\'s steps', '-- record the ones that apply by number, never by name: node dev/lessons.mjs --checked none', '-- 3 match; 5 lessons: 3 open, 2 promoted, 0 closed'].join('\n');
+test('codex: a lookup in an earlier command counts only when the command lets its output show that it ended', () => {
   const root = makeRepo();
   const alone = REASON_LOOKUP.replace('run `node dev/lessons.mjs <2-4 topic words>` from', "the lookup in this turn doesn't count, because it was piped, redirected or chained, so its output may have been cut. Run `node dev/lessons.mjs <2-4 topic words>` as its own command, not piped, redirected or chained (a plain `cd <folder> &&` before it and `2>&1` after it are fine), from");
   assert.notEqual(alone, REASON_LOOKUP);
@@ -472,9 +473,32 @@ test('codex: a lookup in an earlier command counts only when it was the whole co
   const only = {pwsh: [`${LOOKUP} > $null`, `${LOOKUP} | Select-Object -First 5`, `$null = ${LOOKUP}`], bash: [`${LOOKUP} > /dev/null`, `${LOOKUP} &>/dev/null`]};
   const counts = [LOOKUP, `${LOOKUP} 2>&1`, `cd "${dir}" && ${LOOKUP}`, `node dev/lessons.mjs --dir "${dir}" --full hook`, 'node dev/lessons.mjs --section 3 hook', `${LOOKUP}; echo done`, `${LOOKUP}\necho done`, `echo start; ${LOOKUP}`, `cd "${dir}"\n${LOOKUP}`, `${LOOKUP};`];
   for (const [shell, argv] of Object.entries(argvs)) {
-    for (const cmd of [...refused, ...only[shell]]) assert.equal(patch(root, (r) => r.say(LINE).ran(cmd, {argv: argv(cmd)})).reason, alone, `${shell}: ${JSON.stringify(cmd)}`);
-    for (const cmd of counts) assert.equal(patch(root, (r) => r.say(LINE).ran(cmd, {argv: argv(cmd)})).deny, false, `${shell}: ${JSON.stringify(cmd)}`);
+    for (const cmd of [...refused, ...only[shell]]) assert.equal(patch(root, (r) => r.say(LINE).ran(cmd, {argv: argv(cmd), output: SHOWN})).reason, alone, `${shell}: ${JSON.stringify(cmd)}`);
+    for (const cmd of counts) assert.equal(patch(root, (r) => r.say(LINE).ran(cmd, {argv: argv(cmd), output: SHOWN})).deny, false, `${shell}: ${JSON.stringify(cmd)}`);
   }
+});
+
+test('codex: a lookup next to other commands counts when it ended well and the model was shown all of it', () => {
+  const root = makeRepo();
+  const reason = (why, how) => REASON_LOOKUP.replace('run `node dev/lessons.mjs <2-4 topic words>` from', `the lookup in this turn doesn't count, because ${why}. Run \`node dev/lessons.mjs <2-4 topic words>\` as its own command, ${how}, from`);
+  const CUT = reason("the call's result doesn't show its output up to its last line, so it failed or its output was cut", 'with no other command in the call');
+  const FAILED = reason('the call that ran it ended with an error', 'and see that the call ends without one');
+  const all = `# Playbook\r\n${SHOWN.replaceAll('\n', '\r\n')}\r\n`;
+  // The command's record, then what the model was shown: `told`, or nothing.
+  const run = (cmd, told, o = {}) => patch(root, (r) => {
+    r.say(LINE).ran(cmd, {argv: [PWSH_EXE, '-NoProfile', '-Command', cmd], output: all, only: 'item', ...o});
+    if (told !== null) r.push('response_item', {type: 'custom_tool_call_output', call_id: 'call_1', output: [{type: 'input_text', text: 'Script completed\nOutput:\n'}, {type: 'input_text', text: told}]});
+  });
+  const beside = `Get-Content PLAYBOOK.md\n${LOOKUP}`;
+  for (const cmd of [beside, `${LOOKUP}; echo done`, LOOKUP]) {
+    assert.equal(run(cmd, all).deny, false, `${cmd}: shown as text`);
+    assert.equal(run(cmd, JSON.stringify([{status: 'fulfilled', value: {exit_code: 0, output: all}}])).deny, false, `${cmd}: shown as JSON`);
+    assert.equal(run(cmd, `Warning: truncated output (original token count: 900)\n\n${all.slice(0, 120)}…700 tokens truncated…${all.slice(-90)}`).reason, CUT, `${cmd}: cut for the model`);
+    assert.equal(run(cmd, 'ok').reason, CUT, `${cmd}: not shown`);
+    assert.equal(run(cmd, null).reason, CUT, `${cmd}: no result yet`);
+  }
+  for (const cmd of [beside, LOOKUP]) assert.equal(run(cmd, all, {status: 'failed', exitCode: 1}).reason, FAILED, `${cmd}: a saved lookup shown, and the lookup failed`);
+  assert.equal(run(`${LOOKUP}; echo done`, 'no LESSONS.md\ndone', {output: 'no LESSONS.md\ndone'}).reason, CUT, 'failed, then echo');
 });
 
 // PR 50, Codex round 2: the skills make the gate's lookup with the plugin's

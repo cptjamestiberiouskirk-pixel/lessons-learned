@@ -1514,7 +1514,7 @@ function quiet(words, dialect) {
       // A control character can clear a screen. So can an escape that echo -e
       // or printf reads, and bash makes many words of {1..9999} or a *.
       // A CR only goes back to its own line's start.
-      if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(t)) return false;
+      if (/[^\P{Cc}\t\n\r]/u.test(t)) return false;
       if (ps ? t.startsWith('@') : /\\(?![nt])|[*?[{]/.test(t) || (name === 'printf' && (/%(?![sd%])/.test(t) || t.startsWith('-')))) return false;
     }
     return true;
@@ -2207,7 +2207,8 @@ function lookupIn(text) {
   if (end < 0) return null;
   const found = Number(END_LINE.exec(lines[end])[1]);
   let i = end - 1;
-  if (lines[i]?.startsWith('-- record the ones that apply by number')) i--;
+  const record = lines[i]?.startsWith('-- record the ones that apply by number') === true;
+  if (record) i--;
   if (lines[i]?.startsWith('-- node dev/lessons.mjs --section ')) i--;
   const cut = /^-- (?:(\d+) more sections?)?(?: and )?(?:(\d+) more lessons?)? match(?:es)?, not printed/.exec(lines[i] ?? '');
   const rest = /^\.\.\. and \d+ more, not printed/.test(lines[i] ?? '');
@@ -2217,7 +2218,8 @@ function lookupIn(text) {
   let open = 0;
   let count = lessons;
   const all = () => (rest ? pointers + open >= FULL_LINES : sections ? pointers >= TOP_LINES : count >= found);
-  let whole = true;
+  // Each release that says "match" prints the line about --checked too.
+  let whole = record || lines[end].includes(' shown; ');
   while (whole && !all()) {
     tick();
     const line = lines[i] ?? '';

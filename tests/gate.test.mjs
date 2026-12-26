@@ -2029,12 +2029,24 @@ test('a lookup in an earlier call that was the whole command counts, in Bash and
   for (const [tool, cmd] of counts) assert.equal(afterLook(root, tool, cmd).deny, false, `${tool}: ${JSON.stringify(cmd)}`);
 });
 
-// Random topic words, some quoted with an operator in them: the lookup counts,
-// and with an operator and a command or file after it, it does not. One
-// process per check, so the cases are few.
-// The user's "fix all shortcuts": a newline or ; with a command that prints
-// little cuts nothing, so the lookup counts. On the gate before this, each
-// of these was refused.
+// What a lookup prints, from a real run of `script` on a log of `n` open
+// lessons and `promoted` ones, each promoted to one of 7 sections.
+function lookupRun({script = TEMPLATE, n = 3, promoted = 2, words = ['hook', 'test'], log = true} = {}) {
+  const root = makeRepo({script: {text: script}, playbook: `${PLAYBOOK}\n${[1, 2, 3, 4, 5, 6, 7].map((k) => `## Part ${k}\n\n1. Do step ${k}.\n`).join('\n')}`});
+  const lesson = (k, status) => `## ${new Date(Date.UTC(2026, 10, 28 - k)).toISOString().slice(0, 10)}: Hook ${k}\n- What went wrong: a hook ${k} failed.\n- Why: no test.\n- Rule going forward: Run the hook test ${k}.\n- Evidence: seen.\n- Status: ${status}\n`;
+  if (log) writeFileSync(join(root, 'LESSONS.md'), `# Lessons\n\n${[...Array(n).keys()].map((k) => lesson(k + 1, 'open')).concat([...Array(promoted).keys()].map((k) => lesson(n + k + 1, `promoted to PLAYBOOK "Part ${k % 7 + 1}"`))).join('\n')}`);
+  const r = spawnSync(process.execPath, [join(root, 'dev/lessons.mjs'), ...words], {cwd: root, encoding: 'utf8'});
+  return {out: r.stdout + r.stderr, status: r.status};
+}
+const SHOWN = lookupRun().out.trimEnd();
+assert.match(SHOWN, /^PLAYBOOK "[^]*\nlesson [^]*\n-- 5 match; 5 lessons: 3 open, 2 promoted, 0 closed$/);
+const REASON_FAILED = REASON_LOOKUP.replace('run `node dev/lessons.mjs <2-4 topic words>` from', "the lookup in this turn doesn't count, because the call that ran it ended with an error. Run `node dev/lessons.mjs <2-4 topic words>` as its own command, and see that the call ends without one, from");
+const REASON_CUT = REASON_LOOKUP.replace('run `node dev/lessons.mjs <2-4 topic words>` from', "the lookup in this turn doesn't count, because the call's result doesn't show its output up to its last line, so it failed or its output was cut. Run `node dev/lessons.mjs <2-4 topic words>` as its own command, with no other command in the call, from");
+// An earlier call whose result holds `content`.
+const afterRun = (root, tool, cmd, content, {error = false, extra = {}} = {}) => edit(root, (t) => t.newMessage().text(LINE).newMessage().use('toolu_l', tool, {command: cmd}).result('toolu_l', content, error, extra));
+
+// The user's "fix all shortcuts": a command that can't print a lookup's last
+// line, joined by a newline or ;, leaves the recorded output as the proof.
 test('an earlier lookup counts next to commands that print little, joined by a newline or ;, and in its other honest forms', () => {
   const root = makeRepo();
   const dir = fwd(root);
@@ -2048,19 +2060,87 @@ test('an earlier lookup counts next to commands that print little, joined by a n
     ...[`(cd "${dir}" && ${LOOKUP})`, `(cd "${dir}"; ${LOOKUP}) 2>&1`, `date; ${LOOKUP}`, `date +%H:%M; ${LOOKUP}`, `${LOOKUP}; printf '%s\\n' done`, `bash -c '${LOOKUP}'; echo done`].map((c) => ['Bash', c]),
     ...[`Set-Location "${root}" -ErrorAction Stop; ${LOOKUP}`, `Set-Location -EA Stop "${root}"; ${LOOKUP}`, `Set-Location -Path:"${root}"; ${LOOKUP}`, `${LOOKUP} *>&1`, `${LOOKUP}; Write-Output "exit $LASTEXITCODE"`, `Get-Location; Get-Date; ${LOOKUP}`, `Test-Path dev; ${LOOKUP}`].map((c) => ['PowerShell', c]),
   ];
-  for (const [tool, cmd] of counts) assert.equal(afterLook(root, tool, cmd).deny, false, `${tool}: ${JSON.stringify(cmd)}`);
+  for (const [tool, cmd] of counts) assert.equal(afterRun(root, tool, cmd, `start\n${SHOWN}\ndone`).deny, false, `${tool}: ${JSON.stringify(cmd)}`);
+  // The output shows it all, however much echo prints beside it.
+  for (const more of [`; echo ${'x'.repeat(3000)}`, '; echo a'.repeat(20)]) assert.equal(afterRun(root, 'Bash', `${LOOKUP}${more}`, `${SHOWN}\na`).deny, false, more.slice(0, 20));
+});
+
+test('an earlier lookup that is last in its command counts when the call ended well and its result ends with all of the lookup', () => {
+  const root = makeRepo();
+  const dir = fwd(root);
+  const both = [`cat PLAYBOOK.md\n${LOOKUP}`, `rg -n hook src; git log --oneline -3; ${LOOKUP}`, `cd "${dir}"; git status\n${LOOKUP} 2>&1`, `./tool a; ${LOOKUP}`, `node dev/lessons.mjs --full a; ${LOOKUP}`];
+  const calls = [...both.map((c) => ['Bash', c]), ...both.map((c) => ['PowerShell', c]), ['PowerShell', `Get-Content PLAYBOOK.md -TotalCount 5; Select-String hook src/*.mjs; ${LOOKUP}`], ['Bash', `bash -c 'cat PLAYBOOK.md; ${LOOKUP}'`]];
+  const before = '# Playbook\n\n1. Do it.';
+  const lines = SHOWN.split('\n');
+  for (const [tool, cmd] of calls) {
+    const why = `${tool}: ${JSON.stringify(cmd)}`;
+    assert.equal(afterRun(root, tool, cmd, `${before}\n${SHOWN}`).deny, false, why);
+    assert.equal(afterRun(root, tool, cmd, `${before}\r\n${SHOWN.replaceAll('\n', '\r\n')}\r\nShell cwd was reset to ${root}`).deny, false, `${why}: with CRLF and Claude Code's own line`);
+    assert.equal(afterRun(root, tool, cmd, `Exit code 2\n${before}\n${SHOWN}`, {error: true}).reason, REASON_FAILED, `${why}: a saved lookup shown, and the lookup failed`);
+    assert.equal(afterRun(root, tool, cmd, `${before}\n${SHOWN}`, {extra: {toolUseResult: {stdout: '', stderr: '', interrupted: true}}}).reason, REASON_FAILED, `${why}: interrupted`);
+    assert.equal(afterRun(root, tool, cmd, `${before}\n${SHOWN}\nnode: command not found`).reason, REASON_CUT, `${why}: something else ends the result`);
+    assert.equal(afterRun(root, tool, cmd, before).reason, REASON_CUT, `${why}: no lookup in the result`);
+    assert.equal(edit(root, (t) => t.newMessage().text(LINE).newMessage().use('toolu_l', tool, {command: cmd})).reason, REASON_CUT, `${why}: no result`);
+  }
+  // A cut anywhere in the lookup's own lines, with and without a mark.
+  const [tool, cmd] = calls[0];
+  for (let k = 0; k < lines.length - 3; k++) {
+    assert.equal(afterRun(root, tool, cmd, [before, ...lines.slice(0, k), '... [812 characters truncated] ...', ...lines.slice(k + 1)].join('\n')).reason, REASON_CUT, `line ${k} cut`);
+    assert.equal(afterRun(root, tool, cmd, [before, ...lines.slice(0, k), ...lines.slice(k + 1)].join('\n')).reason, REASON_CUT, `line ${k} left out`);
+  }
+  assert.equal(afterRun(root, tool, cmd, ['... [812 characters truncated] ...', ...lines].join('\n')).deny, false, 'a cut before the lookup');
+  assert.equal(afterRun(root, tool, cmd, `<persisted-output>\nOutput too large (52KB). Full output saved to: out.txt\n\nPreview (first 2KB):\n${before}\n...\n</persisted-output>`).reason, REASON_CUT, 'saved to a file');
+});
+
+test('each release\'s lookup is read whole, short, long and with --full, and not when one line is gone', () => {
+  const root = makeRepo();
+  const scripts = [['this one', TEMPLATE], ...RELEASES.map((tag) => [tag, releaseScript(tag)]).filter(([, text]) => text !== null)];
+  for (const [tag, script] of scripts) {
+    for (const o of [{n: 0, promoted: 0}, {n: 3, promoted: 2}, {n: 8, promoted: 3}, {n: 2, promoted: 9}, {n: 9, promoted: 9}, {n: 60, promoted: 9}, {n: 60, promoted: 9, words: ['--full', 'hook']}, {n: 4, promoted: 8, words: ['hook', '--full']}]) {
+      if (o.words && !script.includes('--full')) continue; // before 0.7.0
+      const {out, status} = lookupRun({script, ...o});
+      assert.equal(status, 0, `${tag}: ${JSON.stringify(o)}: ${out.slice(0, 200)}`);
+      assert.match(out, new RegExp(`^-- ${o.n + o.promoted} (?:shown|match); `, 'm'));
+      assert.equal(afterRun(root, 'Bash', `cat a.txt; ${LOOKUP}`, `a\n${out}`).deny, false, `${tag}: ${JSON.stringify(o)}`);
+      const first = out.split('\n').slice(1).join('\n');
+      if (o.n || out.includes(' match; ')) assert.equal(afterRun(root, 'Bash', `cat a.txt; ${LOOKUP}`, `a\n${first}`).reason, REASON_CUT, `${tag}: ${JSON.stringify(o)}: without its first line`);
+    }
+  }
+});
+
+test('a lookup that failed does not count, and no other command passes for one', () => {
+  const root = makeRepo();
+  const failed = lookupRun({log: false});
+  assert.notEqual(failed.status, 0);
+  const last = SHOWN.split('\n').at(-1);
+  for (const tool of ['Bash', 'PowerShell']) {
+    // Alone, behind echo, and with the lookup's text from somewhere else.
+    assert.equal(afterRun(root, tool, LOOKUP, `Exit code 2\n${failed.out}`, {error: true}).reason, REASON_FAILED, `${tool}: alone`);
+    assert.equal(afterRun(root, tool, LOOKUP, `${SHOWN.slice(0, 60)}\n\n... [9000 characters truncated] ...\n\n${last}`).reason, REASON_CUT, `${tool}: alone, and cut`);
+    for (const tail of ['; echo done', '\necho done', '; echo "exit $?"']) assert.equal(afterRun(root, tool, `${LOOKUP}${tail}`, `${failed.out}done`).reason, REASON_CUT, `${tool}: failed, then ${JSON.stringify(tail)}`);
+    for (const cmd of [`${LOOKUP}; echo "${last}"`, `echo "${last}"; ${LOOKUP}; echo done`, `${LOOKUP}; cat saved.txt`, `cat saved.txt; ${LOOKUP}; echo done`, `exit 0; ${LOOKUP}`, `cat saved.txt; exit; ${LOOKUP}`, `${LOOKUP}; echo '-- 5 match'";"' 5 lessons'`]) {
+      assert.equal(afterRun(root, tool, cmd, `${failed.out}${SHOWN}`).reason, REASON_ALONE, `${tool}: ${cmd.slice(0, 60)}`);
+    }
+    for (const cmd of ['cat saved.txt', `echo '${last}'`]) assert.equal(afterRun(root, tool, cmd, SHOWN).reason, REASON_LOOKUP, `${tool}: no lookup at all: ${cmd.slice(0, 20)}`);
+  }
+  // What changes the shell before the lookup, so that it never runs, another
+  // program runs in its place, its output goes elsewhere, or its exit code is
+  // not the call's: the saved text at the end proves nothing.
+  const sh = ['exec 1>&2', 'exec true', 'alias node=true', 'set -n', 'source x.sh', '. x.sh', 'eval exit', 'PATH=/x', 'export PATH=/x', 'printf -v PATH /x', "trap 'exit 0' EXIT", 'hash -p /x node', ': ${NODE_OPTIONS:=--check}', '[[ a ]]'];
+  const ps = ['return', '. ./x.ps1', './x.ps1', 'Set-Alias node x', 'sal node x', '$env:PATH = "x"', 'Invoke-Expression x', 'Import-Module x', 'Set-Item function:node x', '& { exit 0 }', '[Environment]::Exit(0)', 'ForEach-Object { exit }', '{ a }'];
+  for (const [tool, list] of [['Bash', sh], ['PowerShell', ps]]) for (const c of list) assert.equal(afterRun(root, tool, `cat saved.txt; ${c}; ${LOOKUP}`, SHOWN).reason, REASON_ALONE, `${tool}: ${c}`);
+  assert.equal(afterRun(root, 'Bash', `bash -c 'cat saved.txt; ${LOOKUP}'; echo done`, `${SHOWN}\ndone`).reason, REASON_ALONE, 'an exit code hidden by a shell around it');
 });
 
 test('an earlier lookup next to a command that can cut, clear, move or skip its output does not count', () => {
   const root = makeRepo();
   const dir = fwd(root);
-  const long = 'x'.repeat(3000);
   const esc = String.fromCharCode(27);
   const both = [
-    // Prints without a limit, or too much in all.
-    `${LOOKUP}; cat PLAYBOOK.md`, `cat PLAYBOOK.md\n${LOOKUP}`, `${LOOKUP}; git log`, `${LOOKUP}; node dev/lessons.mjs --full a`, `${LOOKUP}; echo ${long}`, `${LOOKUP}${'; echo a'.repeat(20)}`, `${LOOKUP}; echo "$HOME"`,
+    // May print what a lookup prints, after it.
+    `${LOOKUP}; cat PLAYBOOK.md`, `${LOOKUP}; git log`, `${LOOKUP}; node dev/other.mjs`, `${LOOKUP}; echo "$HOME"`,
     // Clears the screen, hides how the lookup ended, or runs in its place.
-    `${LOOKUP}; clear`, `${LOOKUP}\nclear`, `${LOOKUP}; echo "${esc}[2J"`, `${LOOKUP}; exit 0`, `${LOOKUP}\ntrue`, `exit 0; ${LOOKUP}`, `./echo a; ${LOOKUP}`,
+    `${LOOKUP}; clear`, `${LOOKUP}\nclear`, `${LOOKUP}; echo "${esc}[2J"`, `${LOOKUP}; exit 0`, `${LOOKUP}\ntrue`, `exit 0; ${LOOKUP}`, `${LOOKUP}; ./echo a`,
     `${LOOKUP}; echo a > out.txt`, `${LOOKUP}; echo a | cat`, `${LOOKUP}; echo a &`, `${LOOKUP} & echo a`, `${LOOKUP} | head -5; echo done`, `${LOOKUP}; echo "$(cat PLAYBOOK.md)"`,
     // The lessons are recorded before the lookup's output is read.
     `${LOOKUP}; ${RECORD}`,
@@ -2074,7 +2154,7 @@ test('an earlier lookup next to a command that can cut, clear, move or skip its 
       `; ${LOOKUP}`, `${LOOKUP};;`, `${LOOKUP}\n;`].map((c) => ['Bash', c]),
     ...[`${LOOKUP}; cls`, `${LOOKUP}; Clear-Host`, `${LOOKUP}; Write-Host "\`e[2J"`, `function node { }; ${LOOKUP}`, `$env:NODE_OPTIONS = '--check'; ${LOOKUP}`, `${LOOKUP}; Get-Content PLAYBOOK.md`, `${LOOKUP} *> out.txt`, `${LOOKUP} *>&1 | Out-Null`, `Set-Location . b; ${LOOKUP}`].map((c) => ['PowerShell', c]),
   ];
-  for (const [tool, cmd] of refused) assert.equal(afterLook(root, tool, cmd).reason, REASON_ALONE, `${tool}: ${JSON.stringify(cmd).slice(0, 120)}`);
+  for (const [tool, cmd] of refused) assert.equal(afterRun(root, tool, cmd, SHOWN).reason, REASON_ALONE, `${tool}: ${JSON.stringify(cmd).slice(0, 120)}`);
 });
 
 test('the deny for a lookup that another program runs names that', () => {
@@ -2084,6 +2164,9 @@ test('the deny for a lookup that another program runs names that', () => {
   assert.equal(afterLook(root, 'Bash', `timeout 1 ${LOOKUP} | head -5`).reason, REASON_ALONE, 'piped too');
 });
 
+// Random topic words, some quoted with an operator in them: the lookup counts,
+// and with an operator and a command or file after it, it does not. One
+// process per check, so the cases are few.
 test('property: an earlier lookup counts until an operator outside quotes follows it', (ctx) => {
   const root = makeRepo();
   const words = ['hook', 'test', '"a | b"', "'c > d'", '"e; f"', "'g && h'", '--full', '"2>&1"', "'#'", 'i-j'];
