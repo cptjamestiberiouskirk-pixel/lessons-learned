@@ -501,6 +501,18 @@ test('codex: a lookup next to other commands counts when it ended well and the m
   assert.equal(run(`${LOOKUP}; echo done`, 'no LESSONS.md\ndone', {output: 'no LESSONS.md\ndone'}).reason, CUT, 'failed, then echo');
 });
 
+// The gate reads each result once and keeps where a lookup was last shown. A
+// result from before the lookup shows an earlier one with the same lines.
+test('codex: a result shows only a lookup that ran before it', () => {
+  const root = makeRepo();
+  const second = (r) => r.say(LINE).ran(LOOKUP, {output: SHOWN}).ran('git commit -m x').say(LINE).ran(LOOKUP, {output: SHOWN, only: 'item'});
+  const show = (r, text) => r.push('response_item', {type: 'custom_tool_call_output', call_id: 'call_2', output: [{type: 'input_text', text}]});
+  assert.match(patch(root, second).reason, /the call's result doesn't show its output up to its last line/, 'only the lookup before the commit was shown');
+  assert.equal(patch(root, (r) => show(second(r), SHOWN)).deny, false, 'shown again');
+  const escaped = SHOWN.replaceAll('"', String.fromCharCode(92) + 'u0022').replaceAll('\n', String.fromCharCode(92) + 'n').replaceAll('C:' + String.fromCharCode(92), 'C:' + String.fromCharCode(92, 92));
+  assert.equal(patch(root, (r) => show(second(r), `{"output":"${escaped}"}`)).deny, false, 'shown in JSON with its quotes as unicode escapes');
+});
+
 // PR 50, Codex round 2: the skills make the gate's lookup with the plugin's
 // own templates/lessons.mjs and --dir at the repo, never the repo's script.
 // Codex starts the hook from a `node -e` that imports it, so the hook has no
@@ -658,6 +670,39 @@ test('time: a Codex command of many newlines is read in linear time', {timeout: 
   t2.diagnostic(g.shown);
   assert.ok(g.ratio < 8, g.shown);
 });
+
+// Both fail on the gate before this, which searched every later result of the
+// turn again for each lookup: once where each result shows another lookup than
+// the turn's, and once where one result, a JSON string, shows them all, after
+// many others. The other lookups are most of the text, as reading a lookup's
+// command takes far longer than a look at one result.
+for (const [name, others] of [['none of its results', 60], ['one result', 60]]) {
+  test(`time: a Codex turn of many lookups, shown by ${name}, is read in linear time`, {timeout: 600_000}, (t2) => {
+    const root = makeRepo();
+    const shown = (k) => SHOWN.replace(/^/, `lesson ${k}: a\n`).replace(/-- \d+ match; \d+ lessons: \d+ open/, (all) => all.replace(/\d+/g, (d) => Number(d) + 1));
+    const run = (n) => {
+      const r = new Rollout(root).prompt().say(LINE);
+      const result = (text) => r.push('response_item', {type: 'custom_tool_call_output', call_id: 'call_1', output: [{type: 'input_text', text}]});
+      for (let k = 0; k < n; k++) {
+        r.ran(LOOKUP, {output: shown(k), only: 'item'});
+      }
+      const rest = Array.from({length: others * n}, (_, k) => shown(n + k));
+      if (name === 'one result') result(JSON.stringify([...rest, ...Array.from({length: n}, (_, k) => shown(k))].map((output) => ({output}))));
+      else rest.forEach(result);
+      const p = patchOf(join(root, 'x.txt'));
+      r.calling('x');
+      const path = r.write();
+      return () => {
+        const g = gate(payload(r, path, 'apply_patch', p), {env: CLOCK_ENV});
+        assert.equal(g.deny, name !== 'one result', g.reason);
+        return g.ms;
+      };
+    };
+    const g = growth(run(60), run(240), run(1));
+    t2.diagnostic(g.shown);
+    assert.ok(g.ratio < 8, g.shown);
+  });
+}
 
 // Every command in the turn is a git command in the gated repo, so each one
 // is read. Fails on the codex-judge-quadratic mutant (dev/release-state.md),

@@ -2117,6 +2117,7 @@ test('a lookup that failed does not count, and no other command passes for one',
     // Alone, behind echo, and with the lookup's text from somewhere else.
     assert.equal(afterRun(root, tool, LOOKUP, `Exit code 2\n${failed.out}`, {error: true}).reason, REASON_FAILED, `${tool}: alone`);
     assert.equal(afterRun(root, tool, LOOKUP, `${SHOWN.slice(0, 60)}\n\n... [9000 characters truncated] ...\n\n${last}`).reason, REASON_CUT, `${tool}: alone, and cut`);
+    assert.equal(afterRun(root, tool, LOOKUP, `${failed.out}[exited with code 2]`).reason, REASON_FAILED, `${tool}: alone, and only its text says so`);
     for (const tail of ['; echo done', '\necho done', '; echo "exit $?"']) assert.equal(afterRun(root, tool, `${LOOKUP}${tail}`, `${failed.out}done`).reason, REASON_CUT, `${tool}: failed, then ${JSON.stringify(tail)}`);
     for (const cmd of [`${LOOKUP}; echo "${last}"`, `echo "${last}"; ${LOOKUP}; echo done`, `${LOOKUP}; cat saved.txt`, `cat saved.txt; ${LOOKUP}; echo done`, `exit 0; ${LOOKUP}`, `cat saved.txt; exit; ${LOOKUP}`, `${LOOKUP}; echo '-- 5 match'";"' 5 lessons'`]) {
       assert.equal(afterRun(root, tool, cmd, `${failed.out}${SHOWN}`).reason, REASON_ALONE, `${tool}: ${cmd.slice(0, 60)}`);
@@ -3325,6 +3326,59 @@ for (const tool of ['Bash', 'PowerShell']) {
     assert.ok(g.ratio < 8, g.shown);
   });
 }
+
+// The loops that read what stands beside a lookup and what its result shows.
+// Each shape names the slow version it fails on: a mutant of this gate that
+// copies the rest of a list at each of its entries, or for "${" the gate before
+// the search for one stopped at the next.
+const BESIDE = [
+  ['many ; after it', 'ops-slice', 'PowerShell', 10_000, (n) => `${LOOKUP}${';'.repeat(n)}`, () => SHOWN],
+  ['many cd before it', 'cmds-slice', 'Bash', 15_000, (n) => `${'cd .\n'.repeat(n)}${LOOKUP}`, () => SHOWN],
+  ['a command of many words before it', 'args-slice', 'Bash', 10_000, (n) => `cat${' a'.repeat(n)}\n${LOOKUP}`, () => SHOWN],
+  ['a cd of many options before it', 'folders-slice', 'PowerShell', 4_000, (n) => `cd${' -EA Stop'.repeat(n)} .; ${LOOKUP}`, () => SHOWN],
+  ['many ${ in a word before it', 'the gate before', 'Bash', 6_000, (n) => `cat "${'${a'.repeat(n)}"\n${LOOKUP}`, () => SHOWN],
+  ['many lessons in its result', 'back-slice', 'Bash', 10_000, () => `cat a; ${LOOKUP}`, (n) => `${'lesson 1: a\n'.repeat(n)}-- record the ones that apply by number\n-- ${n} match; ${n} lessons: ${n} open, 0 promoted, 0 closed`],
+  ['many lines after its own', 'ends-slice', 'Bash', 10_000, () => `cat a; ${LOOKUP}`, (n) => `${SHOWN}${'\n'.repeat(n)}`],
+];
+for (const [name, slow, tool, quarter, cmd, content] of BESIDE) {
+  test(`time: an earlier lookup with ${name} is read in linear time`, {timeout: 600_000}, (t2) => {
+    const root = makeRepo();
+    const run = (n) => {
+      const look = (t) => t.newMessage().text(LINE).newMessage().use('toolu_l', tool, {command: cmd(n)}).result('toolu_l', content(n));
+      return () => {
+        const g = edit(root, look, {env: CLOCK_ENV});
+        assert.equal(g.deny, false, g.reason);
+        return g.ms;
+      };
+    };
+    const g = growth(run(quarter), run(4 * quarter), run(1));
+    t2.diagnostic(g.shown);
+    assert.ok(g.ratio < 8, `as ${slow}: ${g.shown}`);
+  });
+}
+
+// Fails on the results-again mutant, which reads the turn's results again for
+// each lookup. Most of the results are other calls' (with words that make the
+// gate keep them), as reading a lookup's command takes far longer than a look
+// at one result.
+test('time: a turn of many lookups and their results is read in linear time', {timeout: 600_000}, (t2) => {
+  const root = makeRepo();
+  const run = (n) => {
+    const look = (t) => {
+      t.newMessage().text(LINE);
+      for (let k = 0; k < n; k++) t.newMessage().use(`toolu_${k}`, 'Bash', {command: `cat ${k}; ${LOOKUP}`}).result(`toolu_${k}`, 'no lookup');
+      for (let k = 0; k < 60 * n; k++) t.result(`toolu_r${k}`, '1 promoted, 0 closed');
+    };
+    return () => {
+      const g = edit(root, look, {env: CLOCK_ENV});
+      assert.equal(g.reason, REASON_CUT);
+      return g.ms;
+    };
+  };
+  const g = growth(run(100), run(400), run(1));
+  t2.diagnostic(g.shown);
+  assert.ok(g.ratio < 8, g.shown);
+});
 
 // Fails on the gate before this, which parsed a line that names the call
 // without being its record once for each time it names it.

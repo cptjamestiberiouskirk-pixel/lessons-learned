@@ -1545,8 +1545,9 @@ function inert(words, dialect) {
   if (!/^[\w./\\~][\w./\\~: +-]*$/.test(name) || assignment(name) || KEYWORDS.has(name) || CD.has(name) || POP.has(name) || (ps ? PS_STATE : SH_STATE).has(name)) return false;
   for (const a of args) {
     tick();
-    // A script block, and an expansion that sets a variable.
-    if (ps ? /^[{}]/.test(a.text) : a.dyn && (a.text.includes('((') || /\$\{[^}=]*=/.test(a.text))) return false;
+    // A script block, and an expansion that sets a variable. The search from one
+    // ${ stops at the next, which finds what it would have.
+    if (ps ? /^[{}]/.test(a.text) : a.dyn && (a.text.includes('((') || /\$\{(?:(?!\$\{)[^}=])*=/.test(a.text))) return false;
   }
   if (!ps) return name !== 'printf' || !args.some((a) => a.text.startsWith('-v'));
   if (/\.psm?1$/.test(name)) return false;
@@ -1630,11 +1631,12 @@ const runs = {
 // itself or as what a shell that can runs (Codex's records hold each command
 // so). Else `why` says why not, as a key of NOT_WHOLE: 'joined' when a pipe, a
 // redirect or another command may have cut its output or hidden how it ended,
-// or it has a keyword or a variable it is assigned to before it; 'wrapper' for a program other than env that runs it; 'before' for a variable setting or `time`; 'option' for
-// an option to node, the shell or env that may keep it from running or
-// printing. An option outranks the others, as such a lookup counts nowhere
-// (verdict). `around` is the `why` of the commands this one is in, and `outer`
-// their `way`.
+// or it has a keyword or a variable it is assigned to before it; 'wrapper' for
+// a program other than env that runs it; 'before' for a variable setting or
+// `time`; 'option' for an option to node, the shell or env that may keep it
+// from running or printing. An option outranks the others, as such a lookup
+// counts nowhere (verdict). `around` is the `why` of the commands this one is
+// in, and `outer` their `way`.
 function walk(command, dialect, cwd, out = [], depth = 0, legacy = false, split = null, around = null, outer = {last: true, alone: true, bare: true}) {
   if (depth > MAX_DEPTH || typeof command !== 'string') return out;
   inTime();
@@ -2060,7 +2062,7 @@ const mayRunGit = (line) => line.includes('lessons.mjs') || JSON_CR.test(line) |
 // background, that end in an error or were cut, or that hold a lookup's last
 // line (RESULT_MARKS). The tests on the raw text use quoted words, never a key with
 // its colon, so JSON written with spaces passes them the same.
-const RESULT_MARKS = [' promoted, ', '"is_error":true', '"is_error": true', '"interrupted":true', '"interrupted": true', '... [', '<persisted-output>'];
+const RESULT_MARKS = [' promoted, ', '"is_error":true', '"is_error": true', '"interrupted":true', '"interrupted": true', '[exited with code ', '... [', '<persisted-output>'];
 function readTurn(fd, size, modern) {
   const found = [];
   let start = null;
@@ -2195,17 +2197,9 @@ const CUT_MARK = /^(?:\.\.\. \[[\d,]+ [a-z]+ [a-z]+\] \.\.\.|<persisted-output>)
 // What Claude Code adds after a command's output.
 const ADDED = /^(?:|Shell cwd was reset to .*|\[exited with code 0\]|\[This command modified \d+ files? you've previously read: .*)$/;
 
-// The last lookup's output in `text`: null when its last line isn't there,
-// else {block, whole, after}: its lines, whether they are all there, and the
-// lines after them.
-function lookupIn(text) {
-  const lines = text.replace(/\r\n/g, '\n').split('\n');
-  let end = lines.length - 1;
-  for (; end >= 0; end--) {
-    tick();
-    if (END_LINE.test(lines[end])) break;
-  }
-  if (end < 0) return null;
+// Counts a lookup's lines back from its last one, `lines[end]`: where its first
+// line stands, and whether all of its lines are there.
+function countBack(lines, end) {
   const found = Number(END_LINE.exec(lines[end])[1]);
   let i = end - 1;
   const record = lines[i]?.startsWith('-- record the ones that apply by number') === true;
@@ -2240,11 +2234,28 @@ function lookupIn(text) {
   }
   whole &&= rest || sections ? count + sections <= found : count === found;
   whole &&= lessons === 0 || open === TOP_LINES;
-  let to = end + 1;
-  if (lines[to]?.startsWith('-- size-budget: this lookup is about ')) to++;
-  if (/^lessons: the log has \d+ format problem/.test(lines[to] ?? '')) to++;
-  return {block: lines.slice(i + 1, to).join('\n'), whole, after: lines.slice(to)};
+  return {from: i + 1, whole};
 }
+
+// Each lookup's output in `text`, the last one first: {block, whole, after}, its
+// lines up to END_LINE, whether they are all there, and the lines after what
+// the script prints. A lookup's lines end where the one before it does, so
+// reading them all takes no longer than reading the text.
+function* lookupsIn(text) {
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  for (let end = lines.length - 1; end >= 0; end--) {
+    tick();
+    if (!END_LINE.test(lines[end])) continue;
+    const {from, whole} = countBack(lines, end);
+    let to = end + 1;
+    if (lines[to]?.startsWith('-- size-budget: this lookup is about ')) to++;
+    if (/^lessons: the log has \d+ format problem/.test(lines[to] ?? '')) to++;
+    yield {block: lines.slice(from, end + 1).join('\n'), whole, after: () => lines.slice(to)};
+  }
+}
+
+// The last lookup's output in `text`, or null when no lookup's last line is there.
+const lookupIn = (text) => lookupsIn(text).next().value ?? null;
 
 // Why a lookup's call doesn't show its whole output, as a key of NOT_WHOLE, or
 // null when it does. `way` is the lookup's (ways). `run` is the call's result:
@@ -2260,7 +2271,7 @@ function fault(way, run) {
   if (own === null) return way.bare && !CUT_MARK.test(run.text) ? null : 'cut';
   if (!run.seen(own.block)) return 'cut';
   if (!own.whole) return way.bare && !CUT_MARK.test(run.text) ? null : 'cut';
-  return way.alone || own.after.every((l) => ADDED.test(l)) ? null : 'cut';
+  return way.alone || own.after().every((l) => (tick(), ADDED.test(l))) ? null : 'cut';
 }
 
 // The results in these records, by their call's id, as fault() takes them.
@@ -2317,9 +2328,10 @@ function judge(records, id, ctx) {
 // lookup or record before its first such commit or push counts. A lookup in an
 // earlier call counts only when its command lets the call's result show that it
 // ran to its end (its `why` is null), when it wasn't in the background
-// (`hidden` says how it got there), and when the result does show it (fault). A lookup behind an option that may keep it from running counts
-// nowhere. When only lookups that don't count are there, `cut` says why the
-// last of them doesn't.
+// (`hidden` says how it got there), and when the result does show it (fault).
+// A lookup behind an option that may keep it from running counts nowhere. When
+// only lookups that don't count are there, `cut` says why the last of them
+// doesn't.
 function verdict(ctx) {
   let line = false;
   let lookup = false;
@@ -2473,24 +2485,39 @@ function readCodexTurn(fd, size, turnId) {
 // blocks of an AgentMessage item.
 const texts = (content) => (Array.isArray(content) ? content.filter((c) => c && (c.type === 'output_text' || c.type === 'Text') && typeof c.text === 'string').map((c) => c.text) : []);
 
-// Whether a later result in the turn shows the model `block`, lines of the
-// output of the command at `from`. Codex records a command's whole output, but
-// the model gets only what its exec call prints of it, cut to that call's
-// limit, as plain text or in a JSON string.
-function told(records, from, block) {
-  const text = [block, ...['\n', '\r\n'].map((n) => JSON.stringify(block.replaceAll('\n', n)).slice(1, -1))];
-  for (let k = from + 1; k < records.length; k++) {
+// `text` read as JSON strings: each escape as what it stands for, and each quote
+// that isn't escaped, where a string starts or ends, as the end of a line.
+const ESCAPED = {n: '\n', r: '\r', t: '\t', b: '\b', f: '\f'};
+const unquoted = (text) => text.replace(/"|\\(?:u([0-9a-fA-F]{4})|([^]))/g, (all, hex, c) => {
+  tick();
+  if (all === '"') return '\n';
+  return hex ? String.fromCharCode(parseInt(hex, 16)) : ESCAPED[c] ?? c;
+});
+
+// The lookups that the results in these records show the model, each as its
+// lines (lookupsIn), with the place of the last record that shows it. Codex
+// records a command's whole output, but the model gets only what its exec call
+// prints of it, cut to that call's limit, as plain text or in a JSON string.
+// Each result is read once here, not again for each lookup of the turn.
+function told(records) {
+  const out = new Map();
+  for (const [k, r] of records.entries()) {
     inTime();
-    const q = records[k].payload;
-    if (records[k].type !== 'response_item' || typeof q.type !== 'string' || !q.type.endsWith('_call_output')) continue;
+    const q = r.payload;
+    if (r.type !== 'response_item' || typeof q.type !== 'string' || !q.type.endsWith('_call_output')) continue;
     const parts = Array.isArray(q.output) ? q.output.map((x) => (x && typeof x.text === 'string' ? x.text : '')) : [typeof q.output === 'string' ? q.output : ''];
-    if (parts.some((p) => text.some((t) => p.replaceAll('\r\n', '\n').includes(t)))) return true;
+    for (const p of parts) {
+      for (const text of p.includes('"') ? [p, unquoted(p)] : [p]) {
+        for (const {block} of lookupsIn(text)) out.set(block, k);
+      }
+    }
   }
-  return false;
+  return out;
 }
 
 function judgeCodex(records, turnId, ctx) {
   const v = verdict(ctx);
+  let shown = null;
   for (const [k, r] of records.entries()) {
     inTime();
     const q = r.payload;
@@ -2505,7 +2532,7 @@ function judgeCodex(records, turnId, ctx) {
         if (!c) continue;
         ctx.seen.note(c);
         const text = typeof item.aggregated_output === 'string' ? item.aggregated_output : '';
-        v.ran(ctx.read(c, 'sh', fileUrl(item.cwd) ?? ctx.cwd), null, {text, ok: item.status === 'completed' && item.exit_code === 0, seen: (block) => told(records, k, block)});
+        v.ran(ctx.read(c, 'sh', fileUrl(item.cwd) ?? ctx.cwd), null, {text, ok: item.status === 'completed' && item.exit_code === 0, seen: (block) => (shown ??= told(records)).get(block) > k});
       }
     }
   }
