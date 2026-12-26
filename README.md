@@ -438,7 +438,7 @@ It reads words, not meaning, so it can be wrong both ways. After it has refused 
 
 ### The done gate (Claude Code only, new on `main`)
 
-The done gate (`hooks/done-gate.mjs`) asks for a test before the agent calls code finished. When a turn changed a code file in the repo and ran none of the repo's test commands, it holds up the end of the turn once and tells the agent to run the test, or to say in its reply why it was not run. The next stop always passes, so it costs at most one more reply. It doesn't run a test itself.
+The done gate (`hooks/done-gate.mjs`) asks for a test before the agent calls code finished. When a turn changed a code file in the repo and ran none of the repo's test commands, it holds up the end of the turn once and tells the agent to run the test, or to say in its reply why it was not run. The next stop always passes, so it costs at most one more reply. In a `claude -p` run, the reply written after the block replaces the earlier one as the run's result. It doesn't run a test itself.
 
 It is off until you name your test commands. To turn it on in a repo, add this section to its `PLAYBOOK.md`, with your own commands and folders (setup doesn't add it):
 
@@ -469,6 +469,7 @@ What it doesn't see:
 - A file changed by a shell command that Claude Code didn't record as changed, or changed through another tool. Files that a call with a git merge, pull, checkout, switch, rebase, reset, restore, stash, cherry-pick or revert changed don't count.
 - Subagents. Their own turns are not checked, and a change made only by a subagent doesn't count for the main session.
 - A turn longer than 32 MB of transcript: it passes.
+- Code changed in an earlier turn. The gate reads back only to the turn's start, so when you interrupt a turn that changed code and then say "continue", a turn with no change of its own gets no ask.
 - A file outside the session's own repo: the one whose `.git` is nearest at or above the session's current folder. A change in another repo, or in another worktree of the same one, gets no ask.
 - What the reply says. A reply that already gives the reason no test ran is still asked once.
 - Code changed after another Stop hook has blocked the stop. `stop_hook_active` is then true, and the gate lets every such stop through. It keeps no record of its own, so that it never asks twice in a row rests on Claude Code sending that field.
