@@ -249,6 +249,7 @@ function readPayload() {
 function listed(text) {
   const commands = [];
   const folders = [];
+  const spans = []; // the commands as written
   for (const line of text.split('\n')) {
     const m = /^\s*(?:[-*+]|\d+[.)])\s+`([^`]{1,500})`/.exec(line);
     if (!m || /[<>]/.test(m[1])) continue;
@@ -256,9 +257,12 @@ function listed(text) {
     if (/^\S+[\\/]$/.test(span)) {
       const parts = span.split(/[\\/]/).filter((x) => x !== '' && x !== '.');
       if (parts.length && !parts.includes('..')) folders.push(`${foldAscii(parts.join('/'))}/`);
-    } else if (span) commands.push(span.split(/\s+/).map((w) => w.replace(/^(["'])(.*)\1$/, '$2')));
+    } else if (span) {
+      commands.push(span.split(/\s+/).map((w) => w.replace(/^(["'])(.*)\1$/, '$2')));
+      spans.push(span);
+    }
   }
-  return {commands, folders};
+  return {commands, folders, spans};
 }
 
 // Without a folder list, every file of the repo is code but these.
@@ -285,9 +289,11 @@ function codeFile(raw, cwd, root, folders) {
 // started from another with -c. What a command makes up when it runs (a
 // variable, an alias, a script that starts the test) is not seen.
 
-// The commands of `text`, each a list of its words.
-function commandsOf(text, ps, depth = 0) {
+// The commands of `text`, each a list of its words. `begins` is called with
+// each one's text and the place in it where the command begins.
+function commandsOf(text, ps, begins, depth = 0) {
   const out = [];
+  let start = 0; // where the command being read begins
   let words = [];
   let word = null; // null between words, so '' is a word of its own
   const docs = []; // here-documents that start at the next newline
@@ -297,12 +303,16 @@ function commandsOf(text, ps, depth = 0) {
   };
   const end = () => {
     endWord();
-    if (words.length) out.push(words);
+    if (words.length) {
+      begins(text, start);
+      out.push(words);
+    }
     words = [];
   };
   const esc = ps ? '`' : '\\';
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
+    if (word === null && !words.length) start = i;
     if (ps && c === '@' && word === null && /^@(["'])[ \t]*\r?\n/.test(text.slice(i, i + 80))) {
       const close = text.indexOf(`\n${text[i + 1]}@`, i + 2);
       word = '';
@@ -323,7 +333,7 @@ function commandsOf(text, ps, depth = 0) {
         if (text[j] === esc && j + 1 < text.length && (ps || /["\\$`\n]/.test(text[j + 1]))) j++;
         else if (text[j] === '$' && text[j + 1] === '(') {
           const close = closing(text, j + 1);
-          if (depth < MAX_DEPTH) out.push(...commandsOf(text.slice(j + 2, close), ps, depth + 1));
+          if (depth < MAX_DEPTH) out.push(...commandsOf(text.slice(j + 2, close), ps, begins, depth + 1));
           s += text.slice(j, close);
           j = close;
         }
@@ -356,7 +366,7 @@ function commandsOf(text, ps, depth = 0) {
     else word = (word ?? '') + c;
   }
   end();
-  return depth < MAX_DEPTH ? out.flatMap((w) => inner(strip(w), ps, depth)) : out.map(strip);
+  return depth < MAX_DEPTH ? out.flatMap((w) => inner(strip(w), ps, begins, depth)) : out.map(strip);
 }
 
 // The place of the bracket that closes the one at `from`, or the text's end.
@@ -385,7 +395,7 @@ function strip(words) {
 }
 
 // A command, or the commands of the shell it starts with -c.
-function inner(words, ps, depth) {
+function inner(words, ps, begins, depth) {
   if (!words.length) return [];
   const p = program(words[0]);
   let at = -1;
@@ -394,11 +404,11 @@ function inner(words, ps, depth) {
   else if (p === 'cmd') at = words.findIndex((w, i) => i > 0 && /^\/[ck]$/i.test(w));
   if (at < 0 || at + 1 >= words.length) return [words];
   const sh = p.endsWith('sh') && p !== 'pwsh';
-  return commandsOf(sh ? words[at + 1] : words.slice(at + 1).join(' '), !sh, depth + 1);
+  return commandsOf(sh ? words[at + 1] : words.slice(at + 1).join(' '), !sh, begins, depth + 1);
 }
 
-// Whether a command is a listed one: it starts with the listed words. A
-// listed last word that ends in "/" stands for any path under that folder.
+// Whether a command's words are a listed one's: it starts with them. A listed
+// last word that ends in "/" stands for any path under that folder.
 function matcher(commands, root) {
   const top = foldAscii(withSep(root).split(sep).join('/'));
   const plain = (w) => {
@@ -414,6 +424,20 @@ function matcher(commands, root) {
       return got[i] === w || (i === want.length - 1 && w.endsWith('/') && got[i].startsWith(w));
     }));
   };
+}
+
+// Whether a listed command stands in `text` as it was written, whole, from
+// `at`, the place where a command begins. The words above can't tell this for
+// one that sets a variable, joins commands or starts a shell (`CI=1 npm test`,
+// `cd app && npm test`, `bash -c "npm test"`): the turn's commands are split
+// and unwrapped. Doing the same to the listed one would let a part of it, or
+// the test without its variable, count for the whole.
+function asWritten(spans) {
+  return (text, at) => spans.some((s) => {
+    if (!text.startsWith(s, at)) return false;
+    const next = at + s.length;
+    return s.endsWith('/') || next === text.length || /[\s;&|<>)]/.test(text[next]);
+  });
 }
 
 // Git commands that change files to another version: not the turn's own work.
@@ -444,8 +468,9 @@ function outcome(r, b) {
 // The code files the current turn changed, in order, or none if a listed
 // command ran in it. None also when the turn's start isn't in the part read:
 // a test may have run before it.
-function untested(path, modern, root, {commands, folders}) {
+function untested(path, modern, root, {commands, folders, spans}) {
   const isTest = matcher(commands, root);
+  const isWritten = asWritten(spans);
   const results = new Map();
   const files = new Set();
   let started = false;
@@ -474,8 +499,10 @@ function untested(path, modern, root, {commands, folders}) {
           if (res && !res.failed && !res.refused) changed = [input.file_path ?? input.notebook_path];
         } else if (SHELL_TOOLS.has(b.name) && typeof input.command === 'string') {
           if (res && res.refused) continue;
-          const run = input.command.length > MAX_COMMAND ? [] : commandsOf(input.command, SHELL_TOOLS.get(b.name));
-          if (run.some(isTest)) return (tested = true);
+          let written = false;
+          const begins = (text, at) => (written ||= isWritten(text, at));
+          const run = input.command.length > MAX_COMMAND ? [] : commandsOf(input.command, SHELL_TOOLS.get(b.name), begins);
+          if (written || run.some(isTest)) return (tested = true);
           if (res && !run.some(movesGit)) changed = res.changed;
         }
         for (const raw of changed) {

@@ -140,6 +140,51 @@ test('a test before the change, in the background, with a red result or without 
   assert.equal(after1((t) => t.edit().sh('npm test', {}, {is_error: true}, 'Exit code 1\n1 failed')), null);
   assert.equal(after1((t) => t.edit().use('Bash', {command: 'npm test'}, 'toolu_open')), null);
 });
+// A listed command that sets a variable, joins commands or starts a shell
+// counts when it runs as it is listed, whole. A part of it doesn't count.
+const WRITTEN = [
+  ['CI=1 npm test', [
+    'CI=1 npm test', 'CI=1 npm test 2>&1 | tail -5', 'cd src && CI=1 npm test', 'git status\nCI=1 npm test -- --watch=false', 'echo "$(CI=1 npm test)"', "bash -c 'CI=1 npm test'", '(CI=1 npm test)',
+  ], ['npm test', 'CI=0 npm test', 'CI=1 npm testing', 'CI=1 npm run build', 'CI=1', 'echo CI=1 npm test', 'echo "CI=1 npm test"', '# CI=1 npm test']],
+  ['cd app && npm test', [
+    'cd app && npm test', 'cd app && npm test 2>&1 | tail -5', 'git status; cd app && npm test', 'cd app && npm test>out.txt', "bash -c 'cd app && npm test'", '(cd app && npm test)',
+  ], [
+    'cd app', 'npm test', 'npm test || true', 'cd app; echo npm test', 'cd app || npm test', 'cd app && npm testing', 'cd app && npm test:lint', 'cd app && npm run build', 'cd app && echo npm test',
+    'echo cd app && npm test', 'echo "cd app && npm test"', "git commit -m 'cd app && npm test'", '# cd app && npm test', "cat > notes.md <<'EOF'\ncd app && npm test\nEOF",
+  ]],
+  ['bash -c "npm test"', ['bash -c "npm test"', 'cd src && bash -c "npm test" | tail -5', 'timeout 60 true; bash -c "npm test"'], [
+    'npm test', 'bash -c "npm testing"', 'bash -c "echo npm test"', 'bash', 'echo bash -c "npm test"', "echo 'bash -c \"npm test\"'", '# bash -c "npm test"',
+  ]],
+  ['CI=1 node --test tests/', ['CI=1 node --test tests/', 'CI=1 node --test tests/a.test.mjs'], ['CI=1 node --test src/a.js', 'CI=1 node --test testsuite/a.js']],
+];
+for (const [item, runs, others] of WRITTEN) {
+  const list = playbook([`- \`${item}\``, '- `src/`']);
+  for (const c of runs) test(`listed as ${JSON.stringify(item)}, a test: ${JSON.stringify(c)}`, () => assert.equal(after1((t) => t.edit().sh(c), list), null));
+  for (const c of others) test(`listed as ${JSON.stringify(item)}, not a test: ${JSON.stringify(c)}`, () => assert.equal(after1((t) => t.edit().sh(c), list), A));
+}
+test('a listed command that joins two or starts a shell counts in PowerShell too, whole only', () => {
+  for (const c of ['cd app && npm test', 'bash -c "npm test"']) {
+    const list = playbook([`- \`${c}\``, '- `src/`']);
+    assert.equal(after1((t) => t.edit().ps(c), list), null, c);
+    assert.equal(after1((t) => t.edit().ps(`Write-Output '${c}'`), list), A, c);
+    assert.equal(after1((t) => t.edit().ps('npm test'), list), A, c);
+  }
+});
+test('the parts of a listed command in two calls don\'t count for the whole', () => {
+  assert.equal(after1((t) => t.edit().sh('cd app').sh('npm test'), playbook(['- `cd app && npm test`', '- `src/`'])), A);
+});
+test('property: a listed command after random text in quotes, a comment or a here-document is not run', () => {
+  let seed = 20261226;
+  const pick = (from) => from[(seed = (seed * 48271) % 2147483647) % from.length];
+  const root = makeRepo(playbook(['- `cd app && npm test`', '- `CI=1 npm test`', '- `bash -c "npm test"`', '- `src/`']));
+  const t = turn(root).prompt().edit();
+  for (let k = 0; k < 300; k++) {
+    const text = Array.from({length: k % 12}, () => pick(['a', ' ', ';', '&&', '|', '(', ')', '{', '}', '"', '$(', '#', '`', '\\', '<', '>'])).join('');
+    const item = pick(['cd app && npm test', 'CI=1 npm test', 'bash -c "npm test"']);
+    t.sh(pick([`echo '${text}${item}'`, `# ${text}${item}`, `cat <<'EOF'\n${text}${item}\nEOF`]));
+  }
+  assert.equal(stop(root, t), A);
+});
 const REFUSED = [
   ['a rule', {toolDenialKind: 'permission-rule'}, 'Permission denied'],
   ['a kind not seen before', {toolDenialKind: 'some-new-kind'}, 'No'],

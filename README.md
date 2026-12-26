@@ -457,7 +457,7 @@ Code folders:
 ```
 
 - Only list items that start with a code span are read. One with no space that ends in `/` is a code folder. Any other is a test command.
-- A command counts when it starts with the listed words, so `npm test -- --watch=false` counts for `npm test`. A last word that ends in `/` stands for any path under that folder.
+- A command counts when it starts with the listed words, so `npm test -- --watch=false` counts for `npm test`. A last word that ends in `/` stands for any path under that folder. A listed command that sets a variable, joins commands or starts a shell (`CI=1 npm test`, `cd app && npm test`, `bash -c "npm test"`) counts only where a command begins with it exactly as listed, so `cd app` or `npm test` alone doesn't count for it.
 - Any file in a listed folder is code, notes and HTML included. With no folders listed, every file in the repo is code except `.md`, `.markdown`, `.txt`, `.htm` and `.html`.
 
 To turn it off in one repo, remove the section. To turn it off everywhere, set `LESSONS_DONE_GATE=off` as below.
