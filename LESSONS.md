@@ -20,6 +20,27 @@ A good entry: its rule says what to do next time, and someone who wasn't in the 
 
 A rule that a test or a hook can check is better checked than written again. When you add or promote a lesson, write that test or hook where one is possible, and name it in Enforced by, so a lookup shows it. A lesson is closed only with a test or hook there that checks its whole rule: `--check` reports a closed lesson whose Enforced by says hand. `node dev/lessons.mjs --review` proposes lessons to promote together and to close, and changes nothing.
 
+## 2026-12-26: A clock look in one hook's helper broke the test that keeps two hooks' helpers the same
+- What went wrong: in PR 75 I added `tick()` to the gate's `patchTargets`. The lint hook holds the same function, and a test requires the same text in both. No suite ran before the push, as another session held the test lock, so CI failed on Linux and Windows.
+- Why: I chose the tests to run by hand from the gate's own two test files, and didn't look for others that read the gate's text.
+- Rule going forward: before a change to a function in `plugins/lessons-learned/hooks`, search `tests/` for its name. When a suite can't run before a push, run the body of each test that the search finds.
+- Evidence: `tests/lint-hook.test.mjs`, search "the path helpers are the same text as the gate"
+- Status: open
+
+## 2026-12-26: Asking the release check for its help ran the whole check
+- What went wrong: I ran `node dev/release-check.mjs --help` to see its options, on a busy PC where another session held the test lock. It has no help and started every check. I stopped it after about two minutes, with no result.
+- Why: I took for granted that the script knows `--help`.
+- Rule going forward: to learn a dev script's options, read its `process.argv` lines or the comment at its top. Don't run it with a flag you haven't seen there.
+- Evidence: `dev/release-check.mjs`, search "--allow-skip"
+- Status: open
+
+## 2026-12-26: The gate's whole-command rule went in with a loop that was quadratic in newlines
+- What went wrong: `isOne`, new in PR 75, took the newlines at a command's start off a list with `shift`, one at a time, and never looked at the clock. A review found it before the merge: 400,000 newlines in one earlier command took the gate 35 seconds, past the 10 seconds after which Codex lets the call run. Two more went in later, in commits not yet pushed: each lookup searched all later results of the turn, and a regex read to the end of a word from each `${` in it. The timing runs this rule asks for found both. The fix for the first then read a result's quotes with a `replace` whose function looked at the clock: 2,000,000 quotes took 671 ms before its first look.
+- Why: `shift` moves all that is left of a long list each time. The PR's tests were about which forms count, and none timed the new loop. `replace` finds every match before it calls its function.
+- Rule going forward: a change to the gate that adds a loop or a regex search over something as long as a command, a result or a turn gets a timing test for it in the same change, and the loop looks at the clock (`tick` or `inTime`). Items come off the front of a list with an index and one `slice`, never with `shift` in a loop, and the matches of a long text one at a time with `exec`, never with a `replace` that takes a function.
+- Evidence: `tests/gate.test.mjs`, search "command of many newlines is read in linear time"
+- Status: promoted to PLAYBOOK "Writing a timing test"
+
 ## 2026-12-14: Two runs of an uncatchable mutant used an unchanged copy
 - What went wrong: in Q255 my script to change a mutant in a WSL copy of `dev/mutants.mjs` matched nothing, twice. The bash line ran it anyway, and it read "caught".
 - Why: the search text was typed from memory, and the line went on past the failed change.
@@ -58,9 +79,9 @@ A rule that a test or a hook can check is better checked than written again. Whe
 - Status: open
 
 ## 2026-12-13: The fix for Node 18's missing --test-timeout was never run on Node 18, and 11 of PR 53's tests failed there
-- What went wrong: the owner's WSL check of PR 53 at 878ef75, on Node 18.19.1, failed 11 tests the PR added. The release check's own run and `dev/mutants.mjs` still passed `--test-timeout`, `dev/crash-corpus.mjs` used `import.meta.dirname`, and a file Node 18 ended with a signal has no exitCode field, so it was not read as a file. On Node 18.18.0, which prints no location field, a stopped file was run again for the wrong time. The rest expected Node 22 and 24's TAP.
+- What went wrong: the owner's WSL check of PR 53 at 878ef75, on Node 18.19.1, failed 11 tests the PR added. The release check's own run and `dev/mutants.mjs` still passed `--test-timeout`, `dev/crash-corpus.mjs` used `import.meta.dirname`, and a file Node 18 ended with a signal has no exitCode field, so it was not read as a file. On Node 18.18.0, which prints no location field, a stopped file was run again for the wrong time. The rest expected Node 22 and 24's TAP. Again on 2026-12-26 (PR 75): two new tests were pushed without a run on Node 18 and failed only in CI's Node 18.18.0 job. Each preloads code that assigns to `performance.now`, which is read-only there, so the hook ended with exit 1. One of them had first taken that hook's empty output for a call let through.
 - Why: the suite ran only on Node 22 and 24, here and in CI. The lesson before says no Node 18 could be run here, but builds from nodejs.org, SHA-256 checked, run here.
-- Rule going forward: before a push that changes `dev/` or `tests/`, run the whole suite on the oldest Node the docs name as well as on CI's, and give each test that runs Node that node's real output where its TAP differs. CI now runs Node 18.18 on Linux too, after a push.
+- Rule going forward: before a push that changes `dev/` or `tests/`, run the whole suite on the oldest Node the docs name as well as on CI's, and give each test that runs Node that node's real output where its TAP differs. CI now runs Node 18.18 on Linux too, after a push. A test that preloads code into a hook checks the hook's exit status, and sets a built-in's method with `Object.defineProperty`.
 - Enforced by: hand
 - Evidence: `tests/tap.test.mjs`, search "a file Node 18.18 stopped at its limit, with no location field"
 - Status: promoted to PLAYBOOK "Testing on more than one system"
@@ -503,7 +524,7 @@ A rule that a test or a hook can check is better checked than written again. Whe
 - What went wrong: in Q83, after round 3's code reviewer handed back its report, five Edits of the hook were denied with the gate's lookup reason. A lookup had run in that turn. The session ran it again, was denied again, and took the gate to be at fault. Its `Lessons checked:` line was in its thinking only, never in its reply's text. After this entry was written, two Edits of `PLAYBOOK.md` were denied the same way. The next one, after a line written in the reply's text, passed. Then a second commit in a row was denied with a line in text, as the commit before it had used up the lookup. In Q87 round 4's fix (the Q87 session's transcript, lines 61717 to 61997), three messages that held a paragraph and then the line were recorded with the paragraph as thinking and without the line. The gate denied 9 of the first two messages' 11 calls. The line written alone, in the next message, was recorded as text, and its 9 calls and the third message's 13 passed. Q87's review round 2 had shown that a new turn, which a hand-back starts, uses up the lookup as well as the line.
 - Why: CONFIRMED from the transcript and the installed gate's code. In this repo the deny names the lookup when either the lookup or the line is missing. A subagent's hand-back starts a turn (its record's `origin.kind` is `peer`), and the gate takes only a task notification as a wake-up that goes on with the turn before, so the line was needed again. The gate's `verdict` also clears the line and the lookup after each commit or push to a gated repo.
 - Rule going forward: when the gate denies a call in this repo, check both the lookup and a `Lessons checked:` line in the reply's text just before the call, not in thinking. After a subagent's hand-back or another session's message, write the line again before the next gated call. A commit or a push uses up both, so run the lookup and write the line again before the next gated call.
-- Evidence: `plugins/lessons-learned/hooks/lessons-gate.mjs`, search "deny(needLookup ? REASON_LOOKUP : REASON_LINE);"
+- Evidence: `plugins/lessons-learned/hooks/lessons-gate.mjs`, search "? REASON_LINE : cut ? NOT_WHOLE[cut] : REASON_LOOKUP"
 - Status: promoted to PLAYBOOK "Working with the lessons gate"
 
 ## 2026-11-25: A copy of the old hook went through a pipe, against a PLAYBOOK step

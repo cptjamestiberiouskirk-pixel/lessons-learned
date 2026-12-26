@@ -460,6 +460,59 @@ test('codex: a gate out of time denies the call', () => {
   assert.equal(command(root, 'ls -la', () => {}, {env: late}).deny, false, 'no git: not read');
 });
 
+// Q160: see tests/gate.test.mjs. Codex records each command as the argv of the
+// user's shell, and all it printed; the model gets what its exec call shows.
+const SHOWN = ['PLAYBOOK "Part 1": follow its steps (2 matching lessons), section 3', 'lesson 4: Run "the hook test" in C:\\repo.', '-- node dev/lessons.mjs --section <number> prints a section\'s steps', '-- record the ones that apply by number, never by name: node dev/lessons.mjs --checked none', '-- 3 match; 5 lessons: 3 open, 2 promoted, 0 closed'].join('\n');
+test('codex: a lookup in an earlier command counts only when the command lets its output show that it ended', () => {
+  const root = makeRepo();
+  const alone = REASON_LOOKUP.replace('run `node dev/lessons.mjs <2-4 topic words>` from', "the lookup in this turn doesn't count, because it was piped, redirected or chained, so its output may have been cut. Run `node dev/lessons.mjs <2-4 topic words>` as its own command, not piped, redirected or chained (a plain `cd <folder> &&` before it and `2>&1` after it are fine), from");
+  assert.notEqual(alone, REASON_LOOKUP);
+  const argvs = {pwsh: (c) => [PWSH_EXE, '-NoProfile', '-Command', c], bash: (c) => ['/bin/bash', '-lc', c]};
+  const dir = root.split(sep).join('/');
+  const refused = [`${LOOKUP} | head -5`, `${LOOKUP} > out.txt`, `${LOOKUP} && echo done`, `${LOOKUP} || echo failed`, `${LOOKUP}; cat PLAYBOOK.md`, `${LOOKUP}\nclear`, `${LOOKUP}; ${'node dev/lessons.mjs --checked none'}`];
+  const only = {pwsh: [`${LOOKUP} > $null`, `${LOOKUP} | Select-Object -First 5`, `$null = ${LOOKUP}`], bash: [`${LOOKUP} > /dev/null`, `${LOOKUP} &>/dev/null`]};
+  const counts = [LOOKUP, `${LOOKUP} 2>&1`, `cd "${dir}" && ${LOOKUP}`, `node dev/lessons.mjs --dir "${dir}" --full hook`, 'node dev/lessons.mjs --section 3 hook', `${LOOKUP}; echo done`, `${LOOKUP}\necho done`, `echo start; ${LOOKUP}`, `cd "${dir}"\n${LOOKUP}`, `${LOOKUP};`];
+  for (const [shell, argv] of Object.entries(argvs)) {
+    for (const cmd of [...refused, ...only[shell]]) assert.equal(patch(root, (r) => r.say(LINE).ran(cmd, {argv: argv(cmd), output: SHOWN})).reason, alone, `${shell}: ${JSON.stringify(cmd)}`);
+    for (const cmd of counts) assert.equal(patch(root, (r) => r.say(LINE).ran(cmd, {argv: argv(cmd), output: SHOWN})).deny, false, `${shell}: ${JSON.stringify(cmd)}`);
+  }
+});
+
+test('codex: a lookup next to other commands counts when it ended well and the model was shown all of it', () => {
+  const root = makeRepo();
+  const reason = (why, how) => REASON_LOOKUP.replace('run `node dev/lessons.mjs <2-4 topic words>` from', `the lookup in this turn doesn't count, because ${why}. Run \`node dev/lessons.mjs <2-4 topic words>\` as its own command, ${how}, from`);
+  const CUT = reason("the call's result doesn't show its output up to its last line, so it failed or its output was cut", 'with no other command in the call');
+  const FAILED = reason('the call that ran it ended with an error', 'and see that the call ends without one');
+  const all = `# Playbook\r\n${SHOWN.replaceAll('\n', '\r\n')}\r\n`;
+  // The command's record, then what the model was shown: `told`, or nothing.
+  const run = (cmd, told, o = {}) => patch(root, (r) => {
+    r.say(LINE).ran(cmd, {argv: [PWSH_EXE, '-NoProfile', '-Command', cmd], output: all, only: 'item', ...o});
+    if (told !== null) r.push('response_item', {type: 'custom_tool_call_output', call_id: 'call_1', output: [{type: 'input_text', text: 'Script completed\nOutput:\n'}, {type: 'input_text', text: told}]});
+  });
+  const beside = `Get-Content PLAYBOOK.md\n${LOOKUP}`;
+  for (const cmd of [beside, `${LOOKUP}; echo done`, LOOKUP]) {
+    assert.equal(run(cmd, all).deny, false, `${cmd}: shown as text`);
+    assert.equal(run(cmd, JSON.stringify([{status: 'fulfilled', value: {exit_code: 0, output: all}}])).deny, false, `${cmd}: shown as JSON`);
+    assert.equal(run(cmd, `Warning: truncated output (original token count: 900)\n\n${all.slice(0, 120)}…700 tokens truncated…${all.slice(-90)}`).reason, CUT, `${cmd}: cut for the model`);
+    assert.equal(run(cmd, 'ok').reason, CUT, `${cmd}: not shown`);
+    assert.equal(run(cmd, null).reason, CUT, `${cmd}: no result yet`);
+  }
+  for (const cmd of [beside, LOOKUP]) assert.equal(run(cmd, all, {status: 'failed', exitCode: 1}).reason, FAILED, `${cmd}: a saved lookup shown, and the lookup failed`);
+  assert.equal(run(`${LOOKUP}; echo done`, 'no LESSONS.md\ndone', {output: 'no LESSONS.md\ndone'}).reason, CUT, 'failed, then echo');
+});
+
+// The gate reads each result once and keeps where a lookup was last shown. A
+// result from before the lookup shows an earlier one with the same lines.
+test('codex: a result shows only a lookup that ran before it', () => {
+  const root = makeRepo();
+  const second = (r) => r.say(LINE).ran(LOOKUP, {output: SHOWN}).ran('git commit -m x').say(LINE).ran(LOOKUP, {output: SHOWN, only: 'item'});
+  const show = (r, text) => r.push('response_item', {type: 'custom_tool_call_output', call_id: 'call_2', output: [{type: 'input_text', text}]});
+  assert.match(patch(root, second).reason, /the call's result doesn't show its output up to its last line/, 'only the lookup before the commit was shown');
+  assert.equal(patch(root, (r) => show(second(r), SHOWN)).deny, false, 'shown again');
+  const escaped = SHOWN.replaceAll('"', String.fromCharCode(92) + 'u0022').replaceAll('\n', String.fromCharCode(92) + 'n').replaceAll('C:' + String.fromCharCode(92), 'C:' + String.fromCharCode(92, 92));
+  assert.equal(patch(root, (r) => show(second(r), `{"output":"${escaped}"}`)).deny, false, 'shown in JSON with its quotes as unicode escapes');
+});
+
 // PR 50, Codex round 2: the skills make the gate's lookup with the plugin's
 // own templates/lessons.mjs and --dir at the repo, never the repo's script.
 // Codex starts the hook from a `node -e` that imports it, so the hook has no
@@ -596,6 +649,100 @@ const growth = (small, full, fixed) => {
   }
   return judge(S, {platform: process.platform, floor: FLOOR});
 };
+
+// PR 75's review, finding 1, as its probe ran it: one earlier command of many
+// newlines. See "time: a Bash command of many newlines" in tests/gate.test.mjs.
+test('time: a Codex command of many newlines is read in linear time', {timeout: 600_000}, (t2) => {
+  const root = makeRepo();
+  const run = (n) => {
+    const r = new Rollout(root).prompt();
+    r.ran(`echo dev/lessons.mjs${'\n'.repeat(n)}echo b`, {only: 'item'});
+    const p = patchOf(join(root, 'x.txt'));
+    r.calling('x');
+    const path = r.write();
+    return () => {
+      const g = gate(payload(r, path, 'apply_patch', p), {env: CLOCK_ENV});
+      assert.equal(g.reason, REASON_LOOKUP);
+      return g.ms;
+    };
+  };
+  const g = growth(run(100_000), run(400_000), run(1));
+  t2.diagnostic(g.shown);
+  assert.ok(g.ratio < 8, g.shown);
+});
+
+// Both fail on the gate before this, which searched every later result of the
+// turn again for each lookup: once where each result shows another lookup than
+// the turn's, and once where one result, a JSON string, shows them all, after
+// many others. The other lookups are most of the text, as reading a lookup's
+// command takes far longer than a look at one result.
+for (const [name, others] of [['none of its results', 60], ['one result', 60]]) {
+  test(`time: a Codex turn of many lookups, shown by ${name}, is read in linear time`, {timeout: 600_000}, (t2) => {
+    const root = makeRepo();
+    const shown = (k) => SHOWN.replace(/^/, `lesson ${k}: a\n`).replace(/-- \d+ match; \d+ lessons: \d+ open/, (all) => all.replace(/\d+/g, (d) => Number(d) + 1));
+    const run = (n) => {
+      const r = new Rollout(root).prompt().say(LINE);
+      const result = (text) => r.push('response_item', {type: 'custom_tool_call_output', call_id: 'call_1', output: [{type: 'input_text', text}]});
+      for (let k = 0; k < n; k++) {
+        r.ran(LOOKUP, {output: shown(k), only: 'item'});
+      }
+      const rest = Array.from({length: others * n}, (_, k) => shown(n + k));
+      if (name === 'one result') result(JSON.stringify([...rest, ...Array.from({length: n}, (_, k) => shown(k))].map((output) => ({output}))));
+      else rest.forEach(result);
+      const p = patchOf(join(root, 'x.txt'));
+      r.calling('x');
+      const path = r.write();
+      return () => {
+        const g = gate(payload(r, path, 'apply_patch', p), {env: CLOCK_ENV});
+        assert.equal(g.deny, name !== 'one result', g.reason);
+        return g.ms;
+      };
+    };
+    const g = growth(run(60), run(240), run(1));
+    t2.diagnostic(g.shown);
+    assert.ok(g.ratio < 8, g.shown);
+  });
+}
+
+// A deadline ends only work that looks at the clock. A regex replace with a
+// function finds every match of a text before it first calls the function, so a
+// result of many quotes was one piece of work without a look, as long as the
+// result makes it. A preload notes the CPU time at each look. The longest piece
+// between two looks is judged as a share of the whole run, as a piece that grows
+// with the text keeps its share at any size. Fails on the gate before this, which
+// read a result's quotes with such a replace.
+test('time: a Codex result of many quotes is read with looks at the clock all along', {timeout: 600_000}, (t2) => {
+  const root = makeRepo();
+  const dir = scratch();
+  const preload = join(dir, 'looks.mjs');
+  writeFileSync(
+    preload,
+    [
+      "import {writeFileSync} from 'node:fs';",
+      'const cpu = () => { const u = process.cpuUsage(); return (u.user + u.system) / 1000; };',
+      'const now = performance.now.bind(performance);',
+      'let first = null, last = 0, longest = 0;',
+      'const look = () => { const c = cpu(); if (first === null) first = c; else longest = Math.max(longest, c - last); last = c; };',
+      // Node 18 doesn't let a plain assignment change it.
+      "Object.defineProperty(performance, 'now', {value: () => (look(), now())});",
+      "process.on('exit', () => { look(); writeFileSync(process.env.GATE_LOOKS, JSON.stringify({longest, whole: last - first})); });",
+      '',
+    ].join('\n'),
+  );
+  const r = new Rollout(root).prompt().say(LINE).ran(`cat PLAYBOOK.md; ${LOOKUP}`, {output: SHOWN, only: 'item'});
+  r.push('response_item', {type: 'custom_tool_call_output', call_id: 'call_1', output: [{type: 'input_text', text: `" promoted, ${'"'.repeat(4_000_000)}`}]});
+  const p = patchOf(join(root, 'x.txt'));
+  r.calling('x');
+  const path = r.write();
+  const looks = join(dir, 'looks.json');
+  const g = gate(payload(r, path, 'apply_patch', p), {env: {NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`, GATE_LOOKS: looks}});
+  assert.equal(g.status, 0, g.stderr);
+  assert.match(g.reason ?? '', /the call's result doesn't show its output up to its last line/);
+  const {longest, whole} = JSON.parse(readFileSync(looks, 'utf8'));
+  const shown = `${longest.toFixed(0)} of ${whole.toFixed(0)} ms`;
+  t2.diagnostic(`longest piece between two looks: ${shown}`);
+  assert.ok(longest < whole / 4, shown);
+});
 
 // Every command in the turn is a git command in the gated repo, so each one
 // is read. Fails on the codex-judge-quadratic mutant (dev/release-state.md),
