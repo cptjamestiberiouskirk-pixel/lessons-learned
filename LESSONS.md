@@ -35,11 +35,11 @@ A rule that a test or a hook can check is better checked than written again. Whe
 - Status: open
 
 ## 2026-12-26: The gate's whole-command rule went in with a loop that was quadratic in newlines
-- What went wrong: `isOne`, new in PR 75, took the newlines at a command's start off a list with `shift`, one at a time, and never looked at the clock. A review found it before the merge: 400,000 newlines in one earlier command took the gate 35 seconds, past the 10 seconds after which Codex lets the call run.
+- What went wrong: `isOne`, new in PR 75, took the newlines at a command's start off a list with `shift`, one at a time, and never looked at the clock. A review found it before the merge: 400,000 newlines in one earlier command took the gate 35 seconds, past the 10 seconds after which Codex lets the call run. Two more went in later, in commits not yet pushed: each lookup searched all later results of the turn, and a regex read to the end of a word from each `${` in it. The timing runs this rule asks for found both.
 - Why: `shift` moves all that is left of a long list each time. The PR's tests were about which forms count, and none timed the new loop.
-- Rule going forward: a change to the gate that adds a loop over something as long as a command or a turn gets a timing test for that loop in the same change, and the loop looks at the clock (`tick` or `inTime`). Items come off the front of a list with an index and one `slice`, never with `shift` in a loop.
+- Rule going forward: a change to the gate that adds a loop or a regex search over something as long as a command, a result or a turn gets a timing test for it in the same change, and the loop looks at the clock (`tick` or `inTime`). Items come off the front of a list with an index and one `slice`, never with `shift` in a loop.
 - Evidence: `tests/gate.test.mjs`, search "command of many newlines is read in linear time"
-- Status: open
+- Status: promoted to PLAYBOOK "Writing a timing test"
 
 ## 2026-12-14: Two runs of an uncatchable mutant used an unchanged copy
 - What went wrong: in Q255 my script to change a mutant in a WSL copy of `dev/mutants.mjs` matched nothing, twice. The bash line ran it anyway, and it read "caught".
