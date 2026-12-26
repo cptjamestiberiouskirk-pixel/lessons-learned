@@ -469,6 +469,11 @@ What it doesn't see:
 - A file changed by a shell command that Claude Code didn't record as changed, or changed through another tool. Files that a call with a git merge, pull, checkout, switch, rebase, reset, restore, stash, cherry-pick or revert changed don't count.
 - Subagents. Their own turns are not checked, and a change made only by a subagent doesn't count for the main session.
 - A turn longer than 32 MB of transcript: it passes.
+- A file outside the session's own repo: the one whose `.git` is nearest at or above the session's current folder. A change in another repo, or in another worktree of the same one, gets no ask.
+- What the reply says. A reply that already gives the reason no test ran is still asked once.
+- Code changed after another Stop hook has blocked the stop. `stop_hook_active` is then true, and the gate lets every such stop through. It keeps no record of its own, so that it never asks twice in a row rests on Claude Code sending that field.
+- Some test runs that are written another way, which cost one extra ask: a path that differs from the listed one (`node --test tests` for a listed `node --test tests/`), a word such as `sudo` or `wsl` in front, or a command on a line after a `<<` that starts no here-document, as in `$((1<<2))`.
+- Who wrote the list. A repo can bring this section in its own `PLAYBOOK.md`, and the message then tells the agent to run a test command listed there. The gate itself runs nothing, and Claude Code's normal permission check still applies to the command.
 
 A known clash: Claude Code sets `stop_hook_active` on every stop that follows a block. If you have another Stop hook that skips its check when `stop_hook_active` is true, it doesn't check the reply written after the done gate has asked. Change that hook first, or leave the done gate off in that repo.
 

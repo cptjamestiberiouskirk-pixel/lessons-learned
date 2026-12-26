@@ -178,9 +178,9 @@ Code folders:
 ```
 
 - It doesn't run a test, or tell whether one passed. A listed command that started in the turn counts, also in the background. A background task's notification starts a new turn.
-- It doesn't see a test that a script starts, a file change by a shell command that Claude Code didn't record, or a subagent's work.
-- After it has blocked, `stop_hook_active` is true: another Stop hook that skips its check then doesn't check the next reply.
-- `LESSONS_DONE_GATE=off` turns it off; `LESSONS_GATE=off` doesn't. [The root README](https://github.com/cptjamestiberiouskirk-pixel/lessons-learned#readme) lists the rules for the section and all the limits.
+- It doesn't see a test that a script starts, a file change by a shell command that Claude Code didn't record, a subagent's work, or a change outside the session's own repo (another worktree included). It doesn't read the reply, so one that already gives the reason is still asked once.
+- It lets a stop through when `stop_hook_active` is true, also when another Stop hook blocked. After it has blocked, another Stop hook that skips its check on that field doesn't check the next reply.
+- `LESSONS_DONE_GATE=off` turns it off; `LESSONS_GATE=off` doesn't. [The root README](https://github.com/cptjamestiberiouskirk-pixel/lessons-learned#readme) lists the rules for the section and the other known limits.
 
 ## Limits
 

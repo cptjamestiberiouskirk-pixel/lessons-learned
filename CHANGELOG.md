@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- A fourth hook in the Claude Code plugin, the done gate (`hooks/done-gate.mjs`), at the end of a turn. It acts only in a repo whose `PLAYBOOK.md` has a section headed `## The done gate` that lists the repo's test commands, which setup doesn't add. When the turn changed a code file and ran none of them, it asks once: run the test, or say in the reply why it was not run. It checks the main session only, starts no program and writes nothing. After it has asked, a Stop hook of yours that skips when `stop_hook_active` is true skips the next reply (README, "The done gate"). `LESSONS_DONE_GATE=off` turns it off.
+- A fourth hook in the Claude Code plugin, the done gate (`hooks/done-gate.mjs`), at the end of a turn. It acts only in a repo whose `PLAYBOOK.md` has a section headed `## The done gate` that lists the repo's test commands, which setup doesn't add. When the turn changed a code file and ran none of them, it asks once: run the test, or say in the reply why it was not run. It checks the main session only, and only files of that session's own repo. It starts no program and writes nothing. After it has asked, a Stop hook of yours that skips when `stop_hook_active` is true skips the next reply (README, "The done gate"). `LESSONS_DONE_GATE=off` turns it off.
 
 ## 0.8.0 (2026-12-14)
 
