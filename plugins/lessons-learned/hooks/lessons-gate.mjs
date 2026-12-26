@@ -102,6 +102,7 @@ const NOT_WHOLE = {
   before: notWhole('a variable setting (such as `FOO=1`) or `time` came before it in its command', 'with nothing before it but, if needed, a plain `cd <folder> &&`'),
   option: notWhole('an option before the script or the command (such as `node --check` or `bash -n`) can keep it from running or printing', 'with no option between `node` and `dev/lessons.mjs`'),
   hidden: notWhole("it was started in the background, so the call didn't show its output", 'not in the background'),
+  moved: notWhole('Claude Code moved it to the background before it ended, so the call may not have shown its output', 'and let it finish'),
 };
 const REASON_LINE = `${DENY_MARK}, 'The lessons check'): write a short \`Lessons checked:\` line naming the lessons that apply, as your reply's text, and retry. A line in thinking or a quoted mention doesn't count. Here a \`node dev/lessons.mjs --checked\` record doesn't count either: the call is in a repo other than the session's, or that repo's dev/lessons.mjs isn't this plugin's. A new turn (any new message to you but a background task's notice) uses the line up, and so does any command with a \`git commit\` or \`git push\` in it, even one that fails or never reaches it. If this deny comes back, write the line again, starting it with exactly \`Lessons checked:\`.${OFF}`;
 const REASON_LATE = `${DENY_MARK}, 'The lessons check'): the gate ran out of time before it could read this turn up to the call, so it denies the call rather than let it through unread. Retry it in the next turn. If this deny keeps coming back, tell the user that the gate runs out of time in this session.${OFF}`;
@@ -1798,6 +1799,8 @@ async function waitForCall(fd, id) {
           if (i < 0) break;
           continue;
         }
+        // A window can hold a million short lines that name the call.
+        tick();
         const b = buf.indexOf(10, i);
         const r = parse(buf.subarray(a, b < 0 ? buf.length : b));
         const asst = r !== null && r.type === 'assistant';
@@ -1908,9 +1911,9 @@ const mayRunGit = (line) => line.includes('lessons.mjs') || JSON_CR.test(line) |
 // MAX_WINDOW bytes. Only lines that
 // can matter are parsed: assistant text that may hold the line and tool calls
 // that may be a lookup or a commit or push, user records that can start a
-// turn, and tool results of calls that never ran. The tests on the raw text
-// use quoted words, never a key with its colon, so JSON written with spaces
-// passes them the same.
+// turn, and tool results of calls that never ran or were moved to the
+// background. The tests on the raw text use quoted words, never a key with
+// its colon, so JSON written with spaces passes them the same.
 function readTurn(fd, size, modern) {
   const found = [];
   let start = null;
@@ -1920,7 +1923,7 @@ function readTurn(fd, size, modern) {
     const asst = (text || call) && line.includes('"assistant"');
     const user =
       line.includes('"user"') &&
-      ((modern ? line.includes('"turnPosition"') : !line.includes('"tool_result"')) || line.includes('"toolDenialKind"') || line.includes('<tool_use_error>') || line.includes(DENY_MARK));
+      ((modern ? line.includes('"turnPosition"') : !line.includes('"tool_result"')) || line.includes('"toolDenialKind"') || line.includes('<tool_use_error>') || line.includes(DENY_MARK) || line.includes('"backgroundTaskId"') || line.includes('moved to the background'));
     if (!asst && !user) return false;
     const r = parse(line);
     if (!r || r.isSidechain === true) return false;
@@ -1975,6 +1978,13 @@ function readBack(fd, size, take) {
   }
 }
 
+// The text of a tool_result block.
+function resultText(b) {
+  const c = b.content;
+  if (typeof c === 'string') return c;
+  return Array.isArray(c) ? c.map((x) => (x && typeof x.text === 'string' ? x.text : '')).join('\n') : '';
+}
+
 // The ids of tool calls in these records that never ran: refused by a hook,
 // a permission rule or the user (Claude Code marks those toolDenialKind), or
 // rejected by the tool before it started.
@@ -1985,8 +1995,7 @@ function notRun(records) {
     if (r.type !== 'user') continue;
     for (const b of blocks(r)) {
       if (b.type !== 'tool_result') continue;
-      const c = b.content;
-      const text = typeof c === 'string' ? c : Array.isArray(c) ? c.map((x) => (x && typeof x.text === 'string' ? x.text : '')).join('\n') : '';
+      const text = resultText(b);
       const refused = typeof r.toolDenialKind === 'string' && r.toolDenialKind !== '';
       const ours = b.is_error === true && [REASON_LOOKUP, ...Object.values(NOT_WHOLE), REASON_LINE, REASON_LATE, REASON_UNSEEN, ...OLD_REASONS].some((x) => text.includes(x));
       if (refused || ours || (b.is_error === true && text.trimStart().startsWith('<tool_use_error>'))) ids.add(b.tool_use_id);
@@ -1999,6 +2008,26 @@ function notRun(records) {
 // then holds no output of the command. Any value but one that says no counts.
 const inBackground = (input) => ![undefined, null, false, 'false'].includes(input.run_in_background);
 
+// The ids of shell calls that Claude Code moved to the background after they
+// started, at their timeout or to deliver a message: the result then holds
+// what the command had printed by then, or nothing. Claude Code names the
+// task in the record's toolUseResult, but not in every record, so the line it
+// writes in the result tells too.
+const MOVED = /^Command (?:was moved to the background|did not complete within its [0-9]+s timeout and was moved to the background) \(ID: /m;
+function movedToBackground(records) {
+  const ids = new Set();
+  for (const r of records) {
+    inTime();
+    if (r.type !== 'user') continue;
+    const task = r.toolUseResult?.backgroundTaskId;
+    for (const b of blocks(r)) {
+      if (b.type !== 'tool_result') continue;
+      if ((typeof task === 'string' && task !== '') || MOVED.test(resultText(b))) ids.add(b.tool_use_id);
+    }
+  }
+  return ids;
+}
+
 // Whether the turn holds the line, and a lookup of the session repo's script,
 // after its last commit or push to a gated repo (a call that never ran
 // doesn't count), up to the current call: a later call of the same message is
@@ -2008,6 +2037,7 @@ const inBackground = (input) => ![undefined, null, false, 'false'].includes(inpu
 // way if it is set.
 function judge(records, id, ctx) {
   const skip = notRun(records);
+  const moved = movedToBackground(records);
   const v = verdict(ctx);
   for (const r of records) {
     inTime();
@@ -2020,7 +2050,7 @@ function judge(records, id, ctx) {
         if (b.id === id) return v.finish();
         if (skip.has(b.id) || !SHELL_TOOLS.has(b.name) || !b.input || typeof b.input.command !== 'string') continue;
         ctx.seen.note(b.input.command);
-        v.ran(ctx.read(b.input.command, dialectOf(b.name), rcwd), inBackground(b.input));
+        v.ran(ctx.read(b.input.command, dialectOf(b.name), rcwd), inBackground(b.input) ? 'hidden' : moved.has(b.id) ? 'moved' : null);
       }
     }
   }
@@ -2033,21 +2063,22 @@ function judge(records, id, ctx) {
 // to a gated repo uses up the line and the lookup. Last, the current call: a
 // lookup or record before its first such commit or push counts. A lookup in an
 // earlier call counts only when it was the whole command (its `why` is null)
-// and not in the background: one that was piped, redirected or chained may
-// have shown the session only part of its output. A lookup behind an option
-// that may keep it from running counts nowhere. When only lookups that don't
-// count are there, `cut` says why the last of them doesn't.
+// and not in the background (`hidden` says how it got there): one that was
+// piped, redirected or chained may have shown the session only part of its
+// output. A lookup behind an option that may keep it from running counts
+// nowhere. When only lookups that don't count are there, `cut` says why the
+// last of them doesn't.
 function verdict(ctx) {
   let line = false;
   let lookup = false;
   let part = null;
-  const apply = (events, stopAtGated, hidden = false) => {
+  const apply = (events, stopAtGated, hidden = null) => {
     for (const e of events) {
       inTime();
       if (e.kind === 'lookup') {
         if (!ctx.isScript(e.script, e.dir)) continue;
-        if (e.why !== 'option' && (stopAtGated || (e.why === null && !hidden))) lookup = true;
-        else part = e.why ?? 'hidden';
+        if (e.why !== 'option' && (stopAtGated || (e.why ?? hidden) === null)) lookup = true;
+        else part = e.why ?? hidden;
       } else if (e.kind === 'record') {
         if (ctx.isScript(e.script, e.dir)) line = true;
       } else if (ctx.gated(e.dir)) {

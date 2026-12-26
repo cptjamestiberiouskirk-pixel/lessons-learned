@@ -2122,6 +2122,32 @@ test('a lookup Claude Code started in the background does not count, and the den
   assert.equal(edit(root, (t) => back('Bash', true, 'git commit -m x')(ready(t))).reason, REASON_LOOKUP, 'a commit uses the lookup up');
 });
 
+// Claude Code can also move a running command to the background: at its
+// timeout, or to deliver a message. It then writes backgroundTaskId in the
+// record's toolUseResult, or only the line below in the result (both seen in
+// this repo's sessions with Claude Code 2.1.330 to 2.1.358).
+test('a lookup Claude Code moved to the background after it started does not count, and the deny says so', () => {
+  const root = makeRepo();
+  const REASON_MOVED = notWhole('Claude Code moved it to the background before it ended, so the call may not have shown its output', 'and let it finish');
+  const task = {toolUseResult: {stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'b1'}};
+  const none = {toolUseResult: undefined};
+  const TIMED = 'Command did not complete within its 120s timeout and was moved to the background (ID: b1). Output is being written to: b1.output.';
+  const SENT = 'Command was moved to the background (ID: b1) after running for 180s. Output is being written to: b1.output.';
+  const ran = (tool, cmd, content, extra) => (t) => t.newMessage().text(LINE).newMessage().use('toolu_m', tool, {command: cmd}).result('toolu_m', content, false, extra);
+  for (const tool of ['Bash', 'PowerShell']) {
+    assert.equal(edit(root, ran(tool, LOOKUP, 'moved', task)).reason, REASON_MOVED, `${tool}: by the field`);
+    for (const said of [TIMED, SENT, `-- 0 shown\n${TIMED}`]) assert.equal(edit(root, ran(tool, LOOKUP, said, none)).reason, REASON_MOVED, `${tool}: by its text, ${said.slice(0, 40)}`);
+    assert.equal(edit(root, ran(tool, LOOKUP, [{type: 'text', text: SENT}], none)).reason, REASON_MOVED, `${tool}: by its text in a block`);
+    // The same words inside a line of what the lookup printed are no move.
+    assert.equal(edit(root, ran(tool, LOOKUP, `lesson 1: ${SENT}`, {})).deny, false, `${tool}: printed by the lookup`);
+  }
+  assert.equal(edit(root, ran('Bash', `${LOOKUP} | head -5`, SENT, task)).reason, REASON_ALONE, 'piped too');
+  assert.equal(edit(root, (t) => ran('Bash', LOOKUP, SENT, task)(t).lookup()).deny, false, 'a whole lookup after it');
+  // A record needs no output, and a commit counts wherever it ends.
+  assert.equal(edit(root, (t) => ran('Bash', RECORD, SENT, task)(t.lookup())).deny, false, 'a record');
+  assert.equal(edit(root, (t) => ran('Bash', 'git commit -m x', SENT, task)(ready(t))).reason, REASON_LOOKUP, 'a commit uses the lookup up');
+});
+
 // Finding 4: a prefix is no pipe, redirect or chain, so the reason named the
 // wrong thing to change.
 test('the deny for a lookup with a variable setting or time before it names that', () => {
@@ -2845,6 +2871,39 @@ test('a record that holds the call in a shape the gate does not read lets it thr
   await pause(500);
   appendFileSync(path, lateCall(t, root, id, input));
   assert.equal(reasonOf((await one.done).stdout), REASON_LOOKUP, 'the call in its own shape came later and was judged');
+});
+
+// One look can read a window of a million lines that name the call. Here the
+// deadline passes during the wait's last look, in 70,000 records the gate
+// can't read the call from: such a look that ends in time lets the call
+// through (the first run here), so one that doesn't must be a deny. A preload
+// moves the hook's clock on by a minute at the read of the window.
+test('a look that reads many records of the call stops at the deadline', () => {
+  const root = makeRepo();
+  const input = {file_path: join(root, 'x.txt'), content: 'x'};
+  const id = 'toolu_many_odd';
+  const t = new Transcript(root).prompt();
+  const odd = JSON.stringify({type: 'assistant', message: {content: id}});
+  for (let k = 0; k < 70_000; k++) t.lines.push(odd);
+  const p = payload(t, t.write(), 'Write', input, id, {cwd: root});
+  const preload = join(scratch(), 'jump.mjs');
+  writeFileSync(
+    preload,
+    [
+      "import fs from 'node:fs';",
+      "import {syncBuiltinESMExports} from 'node:module';",
+      'const now = performance.now.bind(performance);',
+      'let on = 0;',
+      'performance.now = () => now() + on;',
+      'const read = fs.readSync;',
+      'fs.readSync = (fd, buf, at, length, pos) => { if (length > 1_000_000) on = Number(process.env.GATE_JUMP); return read(fd, buf, at, length, pos); };',
+      'syncBuiltinESMExports();',
+      '',
+    ].join('\n'),
+  );
+  const look = (jump) => gate(p, {LESSONS_GATE_WAIT_MS: '1', GATE_JUMP: jump}, ['--import', pathToFileURL(preload).href]).reason;
+  assert.equal(look('0'), null, 'a look that ends in time');
+  assert.equal(look('60000'), REASON_LATE, 'a look the deadline passes in');
 });
 
 // The look for this session's records checks the deadline too. A 33 MB
