@@ -116,7 +116,7 @@ A finding that is wrong is silenced where it is, on a line of its own: `<!-- lin
 
 ## The lessons gate
 
-The plugin has three hooks: the gate, here, and the lint hook and the scope check, below. In a repo whose `PLAYBOOK.md` has the section "The lessons check", the gate runs before each edit (Edit, Write, MultiEdit, NotebookEdit), and before each Bash or PowerShell command that holds a `git commit` or `git push`. It denies the call until Claude has recorded the lessons checked in this turn, after its last commit or push to that repo. A turn that starts with a background task's notification carries on the turn before it.
+The plugin has four hooks: the gate, here, and the lint hook, the scope check and the done gate, below. In a repo whose `PLAYBOOK.md` has the section "The lessons check", the gate runs before each edit (Edit, Write, MultiEdit, NotebookEdit), and before each Bash or PowerShell command that holds a `git commit` or `git push`. It denies the call until Claude has recorded the lessons checked in this turn, after its last commit or push to that repo. A turn that starts with a background task's notification carries on the turn before it.
 
 What counts depends on the repo:
 
@@ -158,6 +158,29 @@ A third hook (`hooks/scope-check.mjs`), opt-in on its own: it acts only in a rep
 - It reads words, not meaning: a negation before the verb ("don't push the branch"), the verb as a noun ("before your push"), and a line that is a `git` or `gh` command pass.
 - After 2 denies in a turn it lets every later call in that turn through, so a sentence it misreads can't hold a session up. Unlike the gate, it counts again from a background task's notification, which starts a new turn. It counts them in the session's transcript, which it reads only when it has found a sentence to deny. With no transcript it can read, it lets the text through.
 - A subagent's calls pass, and so does the reply's own text. `LESSONS_SCOPE_CHECK=off` turns it off; `LESSONS_GATE=off` doesn't.
+
+## The done gate
+
+A fourth hook (`hooks/done-gate.mjs`), opt-in on its own: it acts only in a repo whose `PLAYBOOK.md` has a section headed `## The done gate` that lists the repo's test commands, which setup doesn't add. When a turn of the main session changed a code file and ran none of those commands, it blocks the stop once and asks Claude to run the test, or to say in the reply why it was not run. The next stop passes.
+
+```markdown
+## The done gate
+
+Test commands:
+
+- `npm test`
+- `node --test tests/`
+
+Code folders:
+
+- `src/`
+- `tests/`
+```
+
+- It doesn't run a test, or tell whether one passed. A listed command that started in the turn counts, also in the background. A background task's notification starts a new turn.
+- It doesn't see a test that a script starts, a file change by a shell command that Claude Code didn't record, a subagent's work, or a change outside the session's own repo (another worktree included). It doesn't read the reply, so one that already gives the reason is still asked once.
+- It lets a stop through when `stop_hook_active` is true, also when another Stop hook blocked. After it has blocked, another Stop hook that skips its check on that field doesn't check the next reply.
+- `LESSONS_DONE_GATE=off` turns it off; `LESSONS_GATE=off` doesn't. [The root README](https://github.com/cptjamestiberiouskirk-pixel/lessons-learned#readme) lists the rules for the section and the other known limits.
 
 ## Limits
 

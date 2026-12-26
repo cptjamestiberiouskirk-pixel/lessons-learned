@@ -20,6 +20,22 @@ A good entry: its rule says what to do next time, and someone who wasn't in the 
 
 A rule that a test or a hook can check is better checked than written again. When you add or promote a lesson, write that test or hook where one is possible, and name it in Enforced by, so a lookup shows it. A lesson is closed only with a test or hook there that checks its whole rule: `--check` reports a closed lesson whose Enforced by says hand. `node dev/lessons.mjs --review` proposes lessons to promote together and to close, and changes nothing.
 
+## 2026-12-26: A helper copied into all four hooks had a name the lessons gate already used
+- What went wrong: the new path helper was called `walk` and written into every hook, and the lessons gate already had a `walk`. That file no longer parsed. A hook that fails to load blocks nothing, so the gate would have been off with no message.
+- Why: only the hook I was reading was searched for the name, and `node --check` ran on the test files only.
+- Rule going forward: before a function is copied into several files, search each of them for its name, and after the write run `node --check` on every changed `.mjs` file.
+- Enforced by: hand
+- Evidence: ESLint, "Identifier 'walk' has already been declared"; `plugins/lessons-learned/hooks/lessons-gate.mjs`, search "function follow(path"
+- Status: open
+
+## 2026-12-26: A commit took its message from an older file of the same name
+- What went wrong: a docs commit on the done gate branch got the message of an earlier commit. It was seen before a push.
+- Why: writing the message file failed, as a file of that name was already there. The commit ran in the same batch and read the old one.
+- Rule going forward: commit with a message file only after the write of that file succeeded, in a later step, under a name that did not exist before. Read the message back with `git log -1` before the next step.
+- Enforced by: hand
+- Evidence: commit fe7b2a0 is the parent of the docs commit made again with its own message
+- Status: open
+
 ## 2026-12-14: Two runs of an uncatchable mutant used an unchanged copy
 - What went wrong: in Q255 my script to change a mutant in a WSL copy of `dev/mutants.mjs` matched nothing, twice. The bash line ran it anyway, and it read "caught".
 - Why: the search text was typed from memory, and the line went on past the failed change.

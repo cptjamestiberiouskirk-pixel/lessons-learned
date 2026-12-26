@@ -37,7 +37,7 @@ Several files are shared across both plugin copies and this repository. Tests fa
    node dev/lessons.mjs <2-4 topic words>
    ```
    Follow every matching rule and `node dev/lessons.mjs --section <number>` checklist.
-2. **Test fixes against old code first:** Any test added for a bug fix must fail on the code before the fix and pass after it. `LESSONS_SCRIPT=<old copy> node --test` swaps in an old script for the script's tests only. The hooks' tests take an old hook from `LESSONS_GATE_SCRIPT`, `LESSONS_LINT_HOOK` or `LESSONS_SCOPE_SCRIPT`. Any other change runs in a copy of the whole repo. See [dev/TESTING.md](dev/TESTING.md) and "Running a test against old code" in [PLAYBOOK.md](PLAYBOOK.md).
+2. **Test fixes against old code first:** Any test added for a bug fix must fail on the code before the fix and pass after it. `LESSONS_SCRIPT=<old copy> node --test` swaps in an old script for the script's tests only. The hooks' tests take an old hook from `LESSONS_GATE_SCRIPT`, `LESSONS_LINT_HOOK`, `LESSONS_SCOPE_SCRIPT` or `LESSONS_DONE_SCRIPT`. Any other change runs in a copy of the whole repo. See [dev/TESTING.md](dev/TESTING.md) and "Running a test against old code" in [PLAYBOOK.md](PLAYBOOK.md).
 3. **Plain, direct prose:** Keep documentation, skills, and comments concise with short sentences. Use no em dashes or en dashes. Shipped skills, hooks, and Codex manifests and READMEs must stay plain 7-bit ASCII.
 4. **User-visible changes:** Add an entry under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md) when behavior or user-facing documentation changes.
 
