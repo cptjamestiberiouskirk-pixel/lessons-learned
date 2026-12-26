@@ -468,9 +468,9 @@ test('codex: a lookup in an earlier command counts only when it was the whole co
   assert.notEqual(alone, REASON_LOOKUP);
   const argvs = {pwsh: (c) => [PWSH_EXE, '-NoProfile', '-Command', c], bash: (c) => ['/bin/bash', '-lc', c]};
   const dir = root.split(sep).join('/');
-  const refused = [`${LOOKUP} | head -5`, `${LOOKUP} > out.txt`, `${LOOKUP}; echo done`, `${LOOKUP} && echo done`, `${LOOKUP} || echo failed`, `${LOOKUP}\necho done`, `${LOOKUP}; ${'node dev/lessons.mjs --checked none'}`];
+  const refused = [`${LOOKUP} | head -5`, `${LOOKUP} > out.txt`, `${LOOKUP} && echo done`, `${LOOKUP} || echo failed`, `${LOOKUP}; cat PLAYBOOK.md`, `${LOOKUP}\nclear`, `${LOOKUP}; ${'node dev/lessons.mjs --checked none'}`];
   const only = {pwsh: [`${LOOKUP} > $null`, `${LOOKUP} | Select-Object -First 5`, `$null = ${LOOKUP}`], bash: [`${LOOKUP} > /dev/null`, `${LOOKUP} &>/dev/null`]};
-  const counts = [LOOKUP, `${LOOKUP} 2>&1`, `cd "${dir}" && ${LOOKUP}`, `node dev/lessons.mjs --dir "${dir}" --full hook`, 'node dev/lessons.mjs --section 3 hook'];
+  const counts = [LOOKUP, `${LOOKUP} 2>&1`, `cd "${dir}" && ${LOOKUP}`, `node dev/lessons.mjs --dir "${dir}" --full hook`, 'node dev/lessons.mjs --section 3 hook', `${LOOKUP}; echo done`, `${LOOKUP}\necho done`, `echo start; ${LOOKUP}`, `cd "${dir}"\n${LOOKUP}`, `${LOOKUP};`];
   for (const [shell, argv] of Object.entries(argvs)) {
     for (const cmd of [...refused, ...only[shell]]) assert.equal(patch(root, (r) => r.say(LINE).ran(cmd, {argv: argv(cmd)})).reason, alone, `${shell}: ${JSON.stringify(cmd)}`);
     for (const cmd of counts) assert.equal(patch(root, (r) => r.say(LINE).ran(cmd, {argv: argv(cmd)})).deny, false, `${shell}: ${JSON.stringify(cmd)}`);

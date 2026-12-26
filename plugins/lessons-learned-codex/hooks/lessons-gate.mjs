@@ -100,6 +100,7 @@ const notWhole = (why, how) => REASON_LOOKUP.replace(
 const NOT_WHOLE = {
   joined: notWhole('it was piped, redirected or chained, so its output may have been cut', 'not piped, redirected or chained (a plain `cd <folder> &&` before it and `2>&1` after it are fine)'),
   before: notWhole('a variable setting (such as `FOO=1`) or `time` came before it in its command', 'with nothing before it but, if needed, a plain `cd <folder> &&`'),
+  wrapper: notWhole('another program (such as `timeout` or `nohup`) ran it, which can stop it early or send its output elsewhere', 'with no other program before `node`'),
   option: notWhole('an option before the script or the command (such as `node --check` or `bash -n`) can keep it from running or printing', 'with no option between `node` and `dev/lessons.mjs`'),
   hidden: notWhole("it was started in the background, so the call didn't show its output", 'not in the background'),
   moved: notWhole('Claude Code moved it to the background before it ended, so the call may not have shown its output', 'and let it finish'),
@@ -926,6 +927,12 @@ function tokenize(input, dialect, legacy = false, split = null) {
   // typographic quote that could open or close a string, or --%, after which
   // pwsh reads ' as text.
   const ops = bodies.odd ? ['?'] : [];
+  // For each of them, how many commands were read before it.
+  const at = ops.map(() => 0);
+  const op = (o) => {
+    ops.push(o);
+    at.push(cmds.length);
+  };
   let words = [];
   let w = null;
   let dropNext = false;
@@ -957,7 +964,7 @@ function tokenize(input, dialect, legacy = false, split = null) {
   const end = () => {
     if (w && !dropNext) {
       if (dialect === 'sh') caseWord(w);
-      else if (dialect === 'ps' && w.text === '--%') ops.push('?');
+      else if (dialect === 'ps' && w.text === '--%') op('?');
       words.push(w);
     } else if (w) dropNext = false;
     w = null;
@@ -1194,7 +1201,7 @@ function tokenize(input, dialect, legacy = false, split = null) {
           j += 2;
         } else text += s[j++];
       }
-      if (j >= n) ops.push('?');
+      if (j >= n) op('?');
       add(legacy ? text : ansiC(s.slice(i + 2, Math.min(j, n))));
       i = j + 1;
       continue;
@@ -1209,7 +1216,7 @@ function tokenize(input, dialect, legacy = false, split = null) {
         if (k < 0) {
           text += s.slice(j);
           j = n;
-          ops.push('?');
+          op('?');
           break;
         }
         text += s.slice(j, k);
@@ -1221,7 +1228,7 @@ function tokenize(input, dialect, legacy = false, split = null) {
         j = k + 1;
         break;
       }
-      if (dialect === 'ps' && holdsAny(text, PS_SINGLE)) ops.push('?');
+      if (dialect === 'ps' && holdsAny(text, PS_SINGLE)) op('?');
       add(text);
       i = j;
       if (fresh) whole = i;
@@ -1255,7 +1262,7 @@ function tokenize(input, dialect, legacy = false, split = null) {
           add('`', true);
           j = k < 0 ? n : k + 1;
         } else {
-          if (dialect === 'ps' && PS_DOUBLE.includes(s[j])) ops.push('?');
+          if (dialect === 'ps' && PS_DOUBLE.includes(s[j])) op('?');
           add(s[j], dialect !== 'cmd' && isVar(j));
           j++;
         }
@@ -1264,7 +1271,7 @@ function tokenize(input, dialect, legacy = false, split = null) {
           j += 2;
         }
       }
-      if (j >= n) ops.push('?');
+      if (j >= n) op('?');
       i = j + 1;
       if (fresh) whole = i;
       continue;
@@ -1278,7 +1285,7 @@ function tokenize(input, dialect, legacy = false, split = null) {
     // PowerShell's ${name} is one variable.
     if (dialect === 'ps' && c === '$' && s[i + 1] === '{') {
       const k = s.indexOf('}', i + 2);
-      if (k < 0) ops.push('?');
+      if (k < 0) op('?');
       add(s.slice(i, k < 0 ? n : k + 1), true);
       i = k < 0 ? n : k + 1;
       continue;
@@ -1309,7 +1316,7 @@ function tokenize(input, dialect, legacy = false, split = null) {
     if (dialect === 'sh' && cases.length && (c === '(' || c === ')' || c === ';')) {
       // The word before it may be the esac that ends the case.
       end();
-      ops.push('?');
+      op('?');
       const top = cases.length - 1;
       // A case pattern: a ( before it opens no subshell, and its ) closes
       // none. Its words are dropped, as they are not a command.
@@ -1334,7 +1341,7 @@ function tokenize(input, dialect, legacy = false, split = null) {
     // try { git push } catch { }, ForEach-Object { git ... }.
     if (isNl(i) || c === ';' || c === '(' || c === ')' || (dialect === 'ps' && (c === '{' || c === '}'))) {
       brk();
-      ops.push(isNl(i) ? '\n' : c === ';' ? ';' : '|');
+      op(isNl(i) ? '\n' : c === ';' || (dialect === 'sh' && (c === '(' || c === ')')) ? c : '|');
       if (c === ')') after = i + 1;
       // In sh, ( ) is a subshell: a cd inside it ends with it.
       if (dialect === 'sh' && (c === '(' || c === ')')) cmds.push(c === '(' ? SUB_OPEN : SUB_CLOSE);
@@ -1344,7 +1351,7 @@ function tokenize(input, dialect, legacy = false, split = null) {
     if (c === '&' || c === '|') {
       if (c === '&' && s[i + 1] === '>') {
         end();
-        ops.push('>');
+        op('>');
         i += 2;
         if (s[i] === '>') i++;
         dropNext = true;
@@ -1352,7 +1359,7 @@ function tokenize(input, dialect, legacy = false, split = null) {
       }
       if (s[i + 1] === c) {
         brk();
-        ops.push(c === '&' ? '&&' : '|');
+        op(c === '&' ? '&&' : '|');
         i += 2;
         continue;
       }
@@ -1362,7 +1369,7 @@ function tokenize(input, dialect, legacy = false, split = null) {
         continue;
       }
       brk();
-      ops.push('|');
+      op('|');
       i++;
       continue;
     }
@@ -1370,12 +1377,20 @@ function tokenize(input, dialect, legacy = false, split = null) {
     if (dialect === 'ps' && c === '<' && s[i + 1] === '#') {
       end();
       const k = s.indexOf('#>', i + 2);
-      if (k < 0) ops.push('?');
+      if (k < 0) op('?');
       i = k < 0 ? n : k + 2;
       continue;
     }
+    // PowerShell's *>&1 sends every stream where the output goes, as 2>&1 does
+    // for errors. The * is no word.
+    if (c === '>' && dialect === 'ps' && w && w.text === '*' && /^\*>&1(?:$|[\s;&|)}])/.test(s.slice(i - 1, i + 4))) {
+      op('2>&1');
+      w = null;
+      i += 3;
+      continue;
+    }
     if (c === '>' || c === '<') {
-      ops.push(w && w.text === '2' && /^2>&1(?:$|[\s;&|)}])/.test(s.slice(i - 1, i + 4)) ? '2>&1' : '>');
+      op(w && w.text === '2' && /^2>&1(?:$|[\s;&|)}])/.test(s.slice(i - 1, i + 4)) ? '2>&1' : '>');
       if (w && /^\d+$/.test(w.text) && !w.dyn) w = null;
       else end();
       while (s[i] === '>' || s[i] === '<') i++;
@@ -1395,12 +1410,12 @@ function tokenize(input, dialect, legacy = false, split = null) {
       i++;
       continue;
     }
-    if (dialect === 'ps' && PS_QUOTES.includes(c)) ops.push('?');
+    if (dialect === 'ps' && PS_QUOTES.includes(c)) op('?');
     add(c);
     i++;
   }
   brk();
-  return {cmds, subs, ops};
+  return {cmds, subs, ops, at};
 }
 
 const program = (word) => basename(String(word).replace(/\\/g, '/')).toLowerCase().replace(/\.exe$/, '');
@@ -1450,24 +1465,117 @@ function move(from, word) {
   return tooLong(at) ? null : at;
 }
 
-// Whether a command, as tokenize read it, is one simple command, with at most
-// a cd to a folder it names and '&&' or ';' before it. It may redirect with
-// 2>&1 only, and newlines before or after it are nothing. Substitutions are
-// left out by the caller.
-function isOne(cmds, ops) {
-  const all = ops.filter((o) => o !== '2>&1');
-  // The newlines at both ends come off with one slice. Taken off the front one
-  // at a time, each moves all that is left (400,000 of them took 35 s).
-  let from = 0;
-  let to = all.length;
-  while (from < to && all[from] === '\n') from++;
-  while (to > from && all[to - 1] === '\n') to--;
-  const between = all.slice(from, to);
-  if (cmds.length === 1) return between.length === 0;
-  if (cmds.length !== 2 || between.length !== 1 || !['&&', ';'].includes(between[0])) return false;
-  const [first, ...args] = cmds[0];
-  const dirs = args.filter((a) => !a.text.startsWith('-') && a.text.toLowerCase() !== '/d');
-  return CD.has(program(first.text)) && dirs.length === 1 && !dirs[0].dyn;
+// The folders a cd, Set-Location or pushd names. PowerShell also takes one
+// joined to its parameter (-Path:<folder>), and -ErrorAction takes a value.
+function folders(args, dialect) {
+  const out = [];
+  for (let k = 0; k < args.length; k++) {
+    tick();
+    const t = args[k].text;
+    const joined = dialect === 'ps' ? /^-(?:literalpath|path):(.+)$/is.exec(t) : null;
+    if (joined) out.push({text: joined[1], dyn: args[k].dyn});
+    else if (dialect === 'ps' && /^-(?:erroraction|ea)$/i.test(t)) k++;
+    else if (t === '-' || (!t.startsWith('-') && t.toLowerCase() !== '/d')) out.push(args[k]);
+  }
+  return out;
+}
+
+// What a command next to a lookup can print, in characters: a number for the
+// few known to print little and to leave the lookup's output alone, and
+// Infinity for any other. Such a one may print so much that the tool cuts the
+// output (cat, rg, git log), clear it (clear), send it elsewhere (exec), hide
+// how the lookup ended (exit 0, true) or change what node runs (alias, a
+// variable setting). A name with a folder before it is some other program.
+const LITTLE = 300; // characters of a folder, a date, or a cd's error
+const MAX_BESIDE = 3000; // characters all commands beside a lookup may print
+function prints(words, dialect) {
+  const [first, ...args] = words;
+  if (first.dyn) return Infinity;
+  const name = dialect === 'sh' ? first.text : first.text.toLowerCase();
+  if (CD.has(name)) {
+    const [to, more] = folders(args, dialect);
+    if (to === undefined || more !== undefined || to.text === '-') return Infinity;
+    const here = dialect === 'ps' ? /^\$(?:pwd(?:\.path)?|\{pwd\})$/i : /^\$(?:PWD|\{PWD\})$/;
+    return !to.dyn || (dialect !== 'cmd' && here.test(to.text)) ? LITTLE : Infinity;
+  }
+  let size = LITTLE;
+  for (const a of args) {
+    tick();
+    size += a.text.length;
+  }
+  if (size > MAX_BESIDE || dialect === 'cmd') return Infinity;
+  const ps = dialect === 'ps';
+  if (name === 'echo' || (ps ? name === 'write-output' || name === 'write-host' : name === 'printf')) {
+    for (const a of args) {
+      // The exit code and the folder are short. Any other variable may not be.
+      let t = a.text;
+      if (a.dyn) {
+        t = t.replace(ps ? /\$(?:\?|lastexitcode\b|pwd\b)/gi : /\$(?:\?|PWD\b)/g, () => {
+          size += LITTLE;
+          return '';
+        });
+        if (/[$`]/.test(t)) return Infinity;
+      }
+      // A control character can clear a screen. So can an escape that echo -e
+      // or printf reads, and bash makes many words of {1..9999} or a *.
+      // A CR only goes back to its own line's start.
+      if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(t)) return Infinity;
+      if (ps ? t.startsWith('@') : /\\(?![nt])|[*?[{]/.test(t) || (name === 'printf' && /%(?![sd%])/.test(t))) return Infinity;
+    }
+    return size > MAX_BESIDE ? Infinity : size;
+  }
+  if (args.some((a) => a.dyn)) return Infinity;
+  if (name === 'pwd' || (ps && (name === 'get-location' || name === 'get-date' || name === 'test-path'))) return size;
+  // GNU date pads to a width (%9999Y) and reads a file's lines (-f).
+  if (name === 'date' && !ps) return args.every((a) => /^\+(?:%[A-Za-z]|[-:_ T./])*$/.test(a.text)) ? size : Infinity;
+  if (POP.has(name) && args.length === 0) return size;
+  return Infinity;
+}
+
+// Which one of a command's commands, as tokenize read them, shows the reader
+// all it prints: its place in `cmds`, or -1 for none. Only newlines and ';'
+// may stand between them, with one '&&' after a cd, and all the others must
+// print little (prints). It may redirect with 2>&1 only. In sh it may also be
+// in ( ) with a cd before it. Substitutions are left out by the caller.
+function shown(cmds, ops, at, dialect) {
+  if (cmds[0] === SUB_OPEN) {
+    if (cmds.length !== 4 || cmds[3] !== SUB_CLOSE || cmds[1] === SUB_CLOSE || cmds[2] === SUB_OPEN) return -1;
+    const all = ops.filter((o) => o !== '2>&1');
+    let from = 0;
+    let to = all.length;
+    while (from < to && all[from] === '\n') from++;
+    while (to > from && all[to - 1] === '\n') to--;
+    const [open, join, close, more] = all.slice(from, to);
+    const plain = open === '(' && (join === '&&' || join === ';') && close === ')' && more === undefined;
+    return plain && CD.has(cmds[1][0].text) && prints(cmds[1], dialect) !== Infinity ? 2 : -1;
+  }
+  // Where the last operator stood, and the one '&&'.
+  let last = 0;
+  let and = -1;
+  for (let k = 0; k < ops.length; k++) {
+    tick();
+    if (ops[k] === '2>&1') continue;
+    if (ops[k] === ';' && dialect !== 'cmd') {
+      // sh refuses the whole command at a ; with no command before it.
+      if (dialect === 'sh' && at[k] === last) return -1;
+    } else if (ops[k] === '&&') {
+      if (and >= 0 || at[k] === last) return -1;
+      and = at[k];
+    } else if (ops[k] !== '\n') return -1;
+    last = at[k];
+  }
+  if (and >= 0 && (and === cmds.length || !CD.has(program(cmds[and - 1][0].text)))) return -1;
+  let one = -1;
+  let size = 0;
+  for (let i = 0; i < cmds.length; i++) {
+    tick();
+    const n = prints(cmds[i], dialect);
+    if (n !== Infinity) size += n;
+    else if (one < 0) one = i;
+    else return -1;
+    if (size > MAX_BESIDE) return -1;
+  }
+  return one;
 }
 
 // Whether every word between a shell's name and its command (-c, -Command,
@@ -1485,20 +1593,20 @@ const runs = {
 // Each git commit or push and each lookup in a command, in order, with the
 // folder it runs in: git's -C <dir>, --work-tree or --git-dir, else the last
 // cd, Set-Location or pushd before it, else `cwd`. A lookup's `why` is null when
-// it is the whole command (isOne), or the whole script of a shell that is
-// (Codex's records hold each command so): then nothing cut its output. Else
-// it says why not, as a key of NOT_WHOLE: 'joined' when it is part of a longer
-// command, or has a keyword, a variable it is assigned to or a wrapper other
-// than env before it; 'before' for a variable setting or `time`; 'option' for
+// it shows the reader all it prints (shown), itself or as what a shell that does
+// runs (Codex's records hold each command so). Else it says why not, as a key
+// of NOT_WHOLE: 'joined' when a pipe, a redirect or another command may have
+// cut its output, or it has a keyword or a variable it is assigned to before
+// it; 'wrapper' for a program other than env that runs it; 'before' for a variable setting or `time`; 'option' for
 // an option to node, the shell or env that may keep it from running or
 // printing. An option outranks the others, as such a lookup counts nowhere
 // (verdict). `around` is what the commands this one is in say.
 function walk(command, dialect, cwd, out = [], depth = 0, legacy = false, split = null, around = null) {
   if (depth > MAX_DEPTH || typeof command !== 'string') return out;
   inTime();
-  const {cmds, subs, ops} = tokenize(command, dialect, legacy, split);
-  const part = around ?? (subs.length === 0 && isOne(cmds, ops) ? null : 'joined');
-  for (const body of subs) walk(body, dialect, cwd, out, depth + 1, legacy, split, part);
+  const {cmds, subs, ops, at: places} = tokenize(command, dialect, legacy, split);
+  const one = around === null && subs.length === 0 ? shown(cmds, ops, places, dialect) : -1;
+  for (const body of subs) walk(body, dialect, cwd, out, depth + 1, legacy, split, around ?? 'joined');
   let cur = cwd;
   let prev;
   const stack = [];
@@ -1507,7 +1615,8 @@ function walk(command, dialect, cwd, out = [], depth = 0, legacy = false, split 
     prev = cur;
     cur = to;
   };
-  for (const words of cmds) {
+  for (let i = 0; i < cmds.length; i++) {
+    const words = cmds[i];
     // Each command may join and resolve a path of up to MAX_PATH characters.
     inTime();
     if (words === SUB_OPEN) {
@@ -1519,7 +1628,7 @@ function walk(command, dialect, cwd, out = [], depth = 0, legacy = false, split 
       continue;
     }
     let k = 0;
-    let why = part;
+    let why = around ?? (i === one ? null : 'joined');
     // A folder for this one command (env -C, wsl --cd).
     let here = cur;
     for (;;) {
@@ -1554,7 +1663,7 @@ function walk(command, dialect, cwd, out = [], depth = 0, legacy = false, split 
       const wrapper = program(t);
       if (WRAPPERS.has(wrapper)) {
         const takesValue = WRAPPERS.get(wrapper);
-        if (wrapper !== 'env') why ??= 'joined';
+        if (wrapper !== 'env') why ??= 'wrapper';
         k++;
         while (k < words.length && (words[k].text.startsWith('-') || (wrapper === 'env' && assignment(words[k].text)))) {
           inTime();
@@ -1589,7 +1698,7 @@ function walk(command, dialect, cwd, out = [], depth = 0, legacy = false, split 
     }
     if (CD.has(name)) {
       // cd - goes back to the folder before the last cd, if this command named it.
-      const arg = args.find((a) => (a.text === '-' || !a.text.startsWith('-')) && a.text.toLowerCase() !== '/d');
+      const [arg] = folders(args, dialect);
       if (PUSH.has(name)) stack.push(cur);
       if (arg !== undefined && arg.text === '-' && !arg.dyn) {
         if (prev !== undefined) go(prev);
@@ -2432,9 +2541,9 @@ async function main() {
     return m.by.get(key);
   };
   for (const c of [ctx, ctxLegacy, ...ctxSplit]) c.read = reader(c);
-  // Where each reading finds only lookups that don't count, the deny says why
-  // (`cut`), as the first reading has it; it stops at the first that fails
-  // otherwise.
+  // Where a reading finds only lookups that don't count, the deny says why
+  // (`cut`), as the first such reading has it, also when another reading takes
+  // the lookup. Once one has failed, it stops at the first with no such why.
   let cut;
   const pass = (judgeWith) => {
     let ok = true;
@@ -2442,8 +2551,8 @@ async function main() {
       if (c.split && !seen.any) continue;
       const v = judgeWith(c);
       if (!v.line || (needLookup && !v.lookup)) ok = false;
-      cut = v.cut === null || cut === null ? null : (cut ?? v.cut);
-      if (!ok && cut === null) break;
+      if (!v.lookup) cut = v.cut === null || cut === null ? null : (cut ?? v.cut);
+      if (!ok && v.cut === null) break;
     }
     return ok;
   };

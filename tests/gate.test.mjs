@@ -1979,8 +1979,7 @@ test('a lookup in an earlier call that was piped, redirected or chained does not
   const both = [
     `${LOOKUP} | head -5`, `${LOOKUP}|tail -3`, `${LOOKUP} 2>&1 | head -5`,
     `${LOOKUP} > out.txt`, `${LOOKUP}>out.txt`, `${LOOKUP} >> out.txt`, `${LOOKUP} 2>err.txt`, `${LOOKUP} > out.txt 2>&1`,
-    `${LOOKUP}; echo done`, `${LOOKUP};echo done`, `${LOOKUP} && echo done`, `${LOOKUP} || echo failed`, `${LOOKUP}\necho done`,
-    `echo start; ${LOOKUP}`, `echo start && ${LOOKUP}`, `echo start\n${LOOKUP}`,
+    `${LOOKUP} && echo done`, `${LOOKUP} || echo failed`, `echo start && ${LOOKUP}`,
     `cd "${fwd(root)}" && ${LOOKUP} | head -5`, `cd "${fwd(root)}" || ${LOOKUP}`, `cd "${fwd(root)}" | ${LOOKUP}`, `cd "${fwd(root)}" && cd . && ${LOOKUP}`,
     `${LOOKUP} && ${RECORD}`, `(${LOOKUP})`, `${LOOKUP} &`, `cd - && ${LOOKUP}`,
     // A quote left open: the shell runs nothing.
@@ -1989,7 +1988,7 @@ test('a lookup in an earlier call that was piped, redirected or chained does not
   const refused = [
     ...both.map((c) => ['Bash', c]),
     ...both.map((c) => ['PowerShell', c]),
-    ...[`${LOOKUP} > /dev/null`, `${LOOKUP} >/dev/null 2>&1`, `${LOOKUP} &> /dev/null`, `${LOOKUP} |& head -5`, `${LOOKUP} 2>&1 >/dev/null`, `${LOOKUP} >&2`, `x=$(${LOOKUP})`, `echo "$(${LOOKUP})"`, `if ${LOOKUP}\nthen :\nfi`, `! ${LOOKUP}`, `timeout 1 ${LOOKUP}`, `case x in x) ${LOOKUP}`, `${LOOKUP} $'a | head`, `bash -c '${LOOKUP} | head -5'`, `bash -c '${LOOKUP}' | head -5`, `cd "$HERE" && ${LOOKUP}`, `${LOOKUP} "$(echo x)"`].map((c) => ['Bash', c]),
+    ...[`${LOOKUP} > /dev/null`, `${LOOKUP} >/dev/null 2>&1`, `${LOOKUP} &> /dev/null`, `${LOOKUP} |& head -5`, `${LOOKUP} 2>&1 >/dev/null`, `${LOOKUP} >&2`, `x=$(${LOOKUP})`, `echo "$(${LOOKUP})"`, `if ${LOOKUP}\nthen :\nfi`, `! ${LOOKUP}`, `case x in x) ${LOOKUP}`, `${LOOKUP} $'a | head`, `bash -c '${LOOKUP} | head -5'`, `bash -c '${LOOKUP}' | head -5`, `cd "$HERE" && ${LOOKUP}`, `${LOOKUP} "$(echo x)"`].map((c) => ['Bash', c]),
     ...[`${LOOKUP} > $null`, `${LOOKUP} *> $null`, `${LOOKUP} | Out-Null`, `${LOOKUP} | Select-Object -First 5`, `${LOOKUP} | Select-String rule`, `$null = ${LOOKUP}`, `$out = ${LOOKUP}`, `$out=${LOOKUP}`, `& { ${LOOKUP} }`, `Set-Location "$here"; ${LOOKUP}`, `pwsh -NoProfile -Command "${LOOKUP} | Out-Null"`].map((c) => ['PowerShell', c]),
   ];
   for (const [tool, cmd] of refused) assert.equal(afterLook(root, tool, cmd).reason, REASON_ALONE, `${tool}: ${JSON.stringify(cmd)}`);
@@ -2033,10 +2032,62 @@ test('a lookup in an earlier call that was the whole command counts, in Bash and
 // Random topic words, some quoted with an operator in them: the lookup counts,
 // and with an operator and a command or file after it, it does not. One
 // process per check, so the cases are few.
+// The user's "fix all shortcuts": a newline or ; with a command that prints
+// little cuts nothing, so the lookup counts. On the gate before this, each
+// of these was refused.
+test('an earlier lookup counts next to commands that print little, joined by a newline or ;, and in its other honest forms', () => {
+  const root = makeRepo();
+  const dir = fwd(root);
+  const both = [
+    `${LOOKUP}; echo done`, `${LOOKUP};echo done`, `${LOOKUP}\necho done`, `echo start; ${LOOKUP}`, `echo start\n${LOOKUP}`, `echo a; ${LOOKUP}; echo b`,
+    `${LOOKUP};`, `${LOOKUP} ;\n`, `cd "${dir}"\n${LOOKUP}`, `cd "${dir}";\n${LOOKUP}`, `cd "${dir}" &&\n${LOOKUP}`, `cd "${dir}" && ${LOOKUP}; echo done`,
+    `cd "$PWD" && ${LOOKUP}`, `pwd; ${LOOKUP}`, `${LOOKUP}; echo "exit $?"`, `echo "== lookup"\r\n${LOOKUP}\r\n`,
+  ];
+  const counts = [
+    ...both.map((c) => ['Bash', c]), ...both.map((c) => ['PowerShell', c]),
+    ...[`(cd "${dir}" && ${LOOKUP})`, `(cd "${dir}"; ${LOOKUP}) 2>&1`, `date; ${LOOKUP}`, `date +%H:%M; ${LOOKUP}`, `${LOOKUP}; printf '%s\\n' done`, `bash -c '${LOOKUP}'; echo done`].map((c) => ['Bash', c]),
+    ...[`Set-Location "${root}" -ErrorAction Stop; ${LOOKUP}`, `Set-Location -EA Stop "${root}"; ${LOOKUP}`, `Set-Location -Path:"${root}"; ${LOOKUP}`, `${LOOKUP} *>&1`, `${LOOKUP}; Write-Output "exit $LASTEXITCODE"`, `Get-Location; Get-Date; ${LOOKUP}`, `Test-Path dev; ${LOOKUP}`].map((c) => ['PowerShell', c]),
+  ];
+  for (const [tool, cmd] of counts) assert.equal(afterLook(root, tool, cmd).deny, false, `${tool}: ${JSON.stringify(cmd)}`);
+});
+
+test('an earlier lookup next to a command that can cut, clear, move or skip its output does not count', () => {
+  const root = makeRepo();
+  const dir = fwd(root);
+  const long = 'x'.repeat(3000);
+  const esc = String.fromCharCode(27);
+  const both = [
+    // Prints without a limit, or too much in all.
+    `${LOOKUP}; cat PLAYBOOK.md`, `cat PLAYBOOK.md\n${LOOKUP}`, `${LOOKUP}; git log`, `${LOOKUP}; node dev/lessons.mjs --full a`, `${LOOKUP}; echo ${long}`, `${LOOKUP}${'; echo a'.repeat(20)}`, `${LOOKUP}; echo "$HOME"`,
+    // Clears the screen, hides how the lookup ended, or runs in its place.
+    `${LOOKUP}; clear`, `${LOOKUP}\nclear`, `${LOOKUP}; echo "${esc}[2J"`, `${LOOKUP}; exit 0`, `${LOOKUP}\ntrue`, `exit 0; ${LOOKUP}`, `./echo a; ${LOOKUP}`,
+    `${LOOKUP}; echo a > out.txt`, `${LOOKUP}; echo a | cat`, `${LOOKUP}; echo a &`, `${LOOKUP} & echo a`, `${LOOKUP} | head -5; echo done`, `${LOOKUP}; echo "$(cat PLAYBOOK.md)"`,
+    // The lessons are recorded before the lookup's output is read.
+    `${LOOKUP}; ${RECORD}`,
+    `${LOOKUP} &&`, `cd "${dir}"\n&& ${LOOKUP}`,
+  ];
+  const refused = [
+    ...both.map((c) => ['Bash', c]), ...both.map((c) => ['PowerShell', c]),
+    ...[`exec >out.txt; ${LOOKUP}`, `trap 'clear' EXIT; ${LOOKUP}`, `alias node=true\n${LOOKUP}`, `node() { :; }\n${LOOKUP}`, `set -n; ${LOOKUP}`, `${LOOKUP}; echo {1..99999}`, `${LOOKUP}; echo *`, `${LOOKUP}; echo -e '\\033[2J'`, `${LOOKUP}; printf '%99999d' 1`, `${LOOKUP}; date +%99999Y`,
+      `(cd "${dir}" && ${LOOKUP}) | head -5`, `(cd "${dir}" && ${LOOKUP} | head -5)`, `(cd "${dir}" && ${LOOKUP}) > out.txt`, `(cd "${dir}" && ${LOOKUP}) &`, `(echo a && ${LOOKUP})`,
+      // bash refuses each whole, so nothing runs.
+      `; ${LOOKUP}`, `${LOOKUP};;`, `${LOOKUP}\n;`].map((c) => ['Bash', c]),
+    ...[`${LOOKUP}; cls`, `${LOOKUP}; Clear-Host`, `${LOOKUP}; Write-Host "\`e[2J"`, `function node { }; ${LOOKUP}`, `$env:NODE_OPTIONS = '--check'; ${LOOKUP}`, `${LOOKUP}; Get-Content PLAYBOOK.md`, `${LOOKUP} *> out.txt`, `${LOOKUP} *>&1 | Out-Null`, `Set-Location . b; ${LOOKUP}`].map((c) => ['PowerShell', c]),
+  ];
+  for (const [tool, cmd] of refused) assert.equal(afterLook(root, tool, cmd).reason, REASON_ALONE, `${tool}: ${JSON.stringify(cmd).slice(0, 120)}`);
+});
+
+test('the deny for a lookup that another program runs names that', () => {
+  const root = makeRepo();
+  const why = REASON_LOOKUP.replace('run `node dev/lessons.mjs <2-4 topic words>` from', "the lookup in this turn doesn't count, because another program (such as `timeout` or `nohup`) ran it, which can stop it early or send its output elsewhere. Run `node dev/lessons.mjs <2-4 topic words>` as its own command, with no other program before `node`, from");
+  for (const cmd of [`timeout 1 ${LOOKUP}`, `timeout -k 5 60 ${LOOKUP}`, `nohup ${LOOKUP}`, `cd . && timeout 60 ${LOOKUP}`]) assert.equal(afterLook(root, 'Bash', cmd).reason, why, cmd);
+  assert.equal(afterLook(root, 'Bash', `timeout 1 ${LOOKUP} | head -5`).reason, REASON_ALONE, 'piped too');
+});
+
 test('property: an earlier lookup counts until an operator outside quotes follows it', (ctx) => {
   const root = makeRepo();
   const words = ['hook', 'test', '"a | b"', "'c > d'", '"e; f"', "'g && h'", '--full', '"2>&1"', "'#'", 'i-j'];
-  const tails = [' | cat', '|cat', ' > out.txt', '>out.txt', '; echo x', ';echo x', ' && echo x', '\necho x', ' || echo x'];
+  const tails = [' | cat', '|cat', ' > out.txt', '>out.txt', ' && echo x', ' || echo x', '; cat x', '\ncat x'];
   const {seed, byte} = seeded(ctx);
   for (let i = 0; i < 8; i++) {
     let cmd = `${byte() % 2 ? 'cd . && ' : ''}node dev/lessons.mjs deploy`;
