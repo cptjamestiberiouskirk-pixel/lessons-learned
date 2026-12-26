@@ -156,12 +156,55 @@ const WRITTEN = [
     'npm test', 'bash -c "npm testing"', 'bash -c "echo npm test"', 'bash', 'echo bash -c "npm test"', "echo 'bash -c \"npm test\"'", '# bash -c "npm test"',
   ]],
   ['CI=1 node --test tests/', ['CI=1 node --test tests/', 'CI=1 node --test tests/a.test.mjs'], ['CI=1 node --test src/a.js', 'CI=1 node --test testsuite/a.js']],
+  ['(cd app && npm test)', [
+    '(cd app && npm test)', '(cd app && npm test) 2>&1 | tail -5', 'git status; (cd app && npm test)', 'git status && (cd app && npm test)', 'echo $(date)\n(cd app && npm test)', "bash -c '(cd app && npm test)'",
+  ], [
+    'cd app && npm test', 'npm test', '(npm test)', '(cd app)', '(cd app && npm testing)', '(cd app && npm test -- a)', '(cd app; npm test)', 'echo (cd app && npm test)', 'echo "(cd app && npm test)"',
+    "echo '(cd app && npm test)'", 'echo \\(cd app && npm test)', 'x=(cd app && npm test)', 'f() (cd app && npm test)', '# (cd app && npm test)', "cat > notes.md <<'EOF'\n(cd app && npm test)\nEOF",
+  ]],
+  ['{ npm test; }', ['{ npm test; }', '{ npm test; } 2>&1 | tail -5', 'cd src && { npm test; }', "bash -c '{ npm test; }'"], [
+    'npm test', '{ npm testing; }', '{ npm test -- a; }', '{ npm run build; }', 'echo { npm test; }', "echo '{ npm test; }'", 'f() { npm test; }', 'echo ${GREEN} { npm test; }', '# { npm test; }',
+  ]],
 ];
-for (const [item, runs, others] of WRITTEN) {
-  const list = playbook([`- \`${item}\``, '- `src/`']);
-  for (const c of runs) test(`listed as ${JSON.stringify(item)}, a test: ${JSON.stringify(c)}`, () => assert.equal(after1((t) => t.edit().sh(c), list), null));
-  for (const c of others) test(`listed as ${JSON.stringify(item)}, not a test: ${JSON.stringify(c)}`, () => assert.equal(after1((t) => t.edit().sh(c), list), A));
+// The same for PowerShell's call operator, and its brackets.
+const PS_WRITTEN = [
+  ['& .\\dev\\check.ps1', [
+    '& .\\dev\\check.ps1', '& .\\dev\\check.ps1 -Fast', 'Set-Location src; & .\\dev\\check.ps1', 'git status && & .\\dev\\check.ps1', 'if ($x) { & .\\dev\\check.ps1 }', 'pwsh -NoProfile -Command "& .\\dev\\check.ps1"',
+  ], [
+    '.\\dev\\check.ps1', '& .\\dev\\check.ps1.bak', '& .\\dev\\other.ps1', '&', "Write-Output '& .\\dev\\check.ps1'", 'Write-Output "& .\\dev\\check.ps1"', 'git status & .\\dev\\check.ps1', '# & .\\dev\\check.ps1',
+    "@'\n& .\\dev\\check.ps1\n'@ | Set-Content notes.md",
+  ]],
+  ['& "./dev/run tests.ps1"', ['& "./dev/run tests.ps1"', '& "./dev/run tests.ps1" -Fast | Select-Object -Last 5'], ['"./dev/run tests.ps1"', '& "./dev/run"', '& "./dev/run tests.ps1x"', 'Write-Output \'& "./dev/run tests.ps1"\'']],
+  ['(cd app && npm test)', ['(cd app && npm test)', '$x = 1; (cd app && npm test)'], ['npm test', 'cd app && npm test', "Write-Output '(cd app && npm test)'"]],
+  // A script block on its own runs nothing in PowerShell.
+  ['{ npm test; }', [], ['{ npm test; }', 'npm test']],
+];
+for (const [shell, tables] of [['sh', WRITTEN], ['ps', PS_WRITTEN]]) {
+  const where = shell === 'ps' ? ' in PowerShell' : '';
+  for (const [item, runs, others] of tables) {
+    const list = playbook([`- \`${item}\``, '- `src/`']);
+    for (const c of runs) test(`listed as ${JSON.stringify(item)}, a test${where}: ${JSON.stringify(c)}`, () => assert.equal(after1((t) => t.edit()[shell](c), list), null));
+    for (const c of others) test(`listed as ${JSON.stringify(item)}, not a test${where}: ${JSON.stringify(c)}`, () => assert.equal(after1((t) => t.edit()[shell](c), list), A));
+  }
 }
+test('a listed ./name or script is that file, not the shell\'s own test and not one in another folder', () => {
+  const CASES = [
+    ['./test.cmd', ['./test.cmd', '.\\test.cmd -a', 'test.cmd'], ['test -f src/a.js && echo yes', './test -a', 'other/test.cmd']],
+    ['./test', ['./test', '.\\test -a'], ['test -f src/a.js && echo yes', 'other/test', '/usr/bin/test -f src/a.js']],
+    ['test.bat', ['test.bat', '.\\test.bat -a'], ['test -f src/a.js && echo yes', 'other/test.bat']],
+    ['./run.sh', ['./run.sh', './run.sh -a'], ['other/dir/run.sh', '../run.sh', './run', 'run']],
+    ['dev/run.sh', ['dev/run.sh', './dev/run.sh -a'], ['run.sh', './run.sh', 'other/dev/run.sh']],
+  ];
+  for (const [item, runs, others] of CASES) {
+    const list = playbook([`- \`${item}\``, '- `src/`']);
+    for (const c of runs) assert.equal(after1((t) => t.edit().ps(c), list), null, `${item}: ${c}`);
+    for (const c of others) assert.equal(after1((t) => t.edit().sh(c), list), A, `${item}: ${c}`);
+  }
+  assert.equal(after1((t, root) => t.edit().sh(`"${join(root, 'test').replaceAll('\\', '/')}" -a`), playbook(['- `./test`', '- `src/`'])), null);
+});
+test('a listed bare name counts with .cmd and by a full path', () => {
+  for (const c of ['npm test', 'npm.cmd test', '/usr/local/bin/npm test', '"C:/Program Files/nodejs/npm.cmd" test']) assert.equal(after1((t) => t.edit().sh(c)), null, c);
+});
 test('a listed command that joins two or starts a shell counts in PowerShell too, whole only', () => {
   for (const c of ['cd app && npm test', 'bash -c "npm test"']) {
     const list = playbook([`- \`${c}\``, '- `src/`']);
@@ -195,6 +238,11 @@ for (const [who, extra, content] of REFUSED) {
   test(`a call refused by ${who} neither tests nor changes`, () => {
     assert.equal(after1((t) => t.edit().sh('npm test', extra, {is_error: true}, content)), A);
     assert.equal(after1((t, root) => t.call('Edit', {file_path: join(root, 'src/a.js')}, content, extra, {is_error: true})), null);
+    // A failed shell call still changes files, so only the refusal can keep
+    // this one's file out.
+    assert.equal(after1((t, root) => t.sh('sed -i s/a/b/ src/a.js', {...extra, toolUseResult: {bashEditDiff: {changedFiles: [join(root, 'src/a.js')]}}}, {is_error: true}, content)), null);
+    // Nor does an edit count that is marked as refused and not as an error.
+    if (extra.toolDenialKind) assert.equal(after1((t, root) => t.call('Edit', {file_path: join(root, 'src/a.js')}, content, extra)), null);
   });
 }
 

@@ -290,9 +290,15 @@ function codeFile(raw, cwd, root, folders) {
 // variable, an alias, a script that starts the test) is not seen.
 
 // The commands of `text`, each a list of its words. `begins` is called with
-// each one's text and the place in it where the command begins.
+// each one's text and the place in it where the command begins. It is also
+// called with the place of a mark that opens a command, for a listed one that
+// starts with it: PowerShell's & and (, and the ( and { of other shells. The
+// mark must stand where a command can begin: not after a word (`echo & x`),
+// not after a closing bracket (`f() { x; }`), and not doubled (`a && x`).
 function commandsOf(text, ps, begins, depth = 0) {
   const out = [];
+  const marks = ps ? '&(' : '({';
+  let free = true; // false after a closing bracket, until the next separator
   let start = 0; // where the command being read begins
   let words = [];
   let word = null; // null between words, so '' is a word of its own
@@ -351,6 +357,7 @@ function commandsOf(text, ps, begins, depth = 0) {
       i += m ? m[0].length - 1 : 1;
     } else if (c === '\n') {
       end();
+      free = true;
       while (docs.length) {
         const {tag, tabs} = docs.shift();
         for (let done = false; !done && i < text.length; ) {
@@ -361,8 +368,11 @@ function commandsOf(text, ps, begins, depth = 0) {
           i = nl;
         }
       }
-    } else if (';&|(){}'.includes(c)) end();
-    else if (/[\s<>]/.test(c)) endWord();
+    } else if (';&|(){}'.includes(c)) {
+      if (marks.includes(c) && free && word === null && !words.length && text[i - 1] !== c) begins(text, i);
+      end();
+      free = c !== ')' && c !== '}';
+    } else if (/[\s<>]/.test(c)) endWord();
     else word = (word ?? '') + c;
   }
   end();
@@ -409,18 +419,27 @@ function inner(words, ps, begins, depth) {
 
 // Whether a command's words are a listed one's: it starts with them. A listed
 // last word that ends in "/" stands for any path under that folder.
+//
+// The first word is the program. A listed bare name (`npm`) is that program
+// wherever it stands and with or without .exe, .cmd or .bat. One listed with a
+// path or a script's extension (`./test`, `test.bat`) is that file only: the
+// same name in another folder is another script, and `test` alone is the
+// shell's own command.
+const SCRIPT = /\.(?:sh|bash|zsh|cmd|bat|ps1|[cm]?js|[cm]?ts|py|rb|pl|php)$/i;
+const hasPath = (w) => /[\\/]/.test(w);
 function matcher(commands, root) {
   const top = foldAscii(withSep(root).split(sep).join('/'));
   const plain = (w) => {
     const s = foldAscii(native(w).replace(/\\/g, '/'));
     return s.startsWith(top) ? s.slice(top.length) : s.replace(/^(?:\.\/)+/, '');
   };
-  const wanted = commands.map((c) => c.map(plain));
+  const wanted = commands.map((c) => ({want: c.map(plain), path: hasPath(c[0]), script: SCRIPT.test(c[0])}));
   return (words) => {
     const got = words.map(plain);
-    return wanted.some((want) => want.every((w, i) => {
+    return wanted.some(({want, path, script}) => want.every((w, i) => {
       if (got[i] === undefined) return false;
-      if (i === 0) return got[0] === w || (!w.includes('/') && program(got[0]) === program(w));
+      if (i === 0 && !path && !script) return program(got[0]) === program(w);
+      if (i === 0) return got[0] === w && (script || hasPath(words[0]));
       return got[i] === w || (i === want.length - 1 && w.endsWith('/') && got[i].startsWith(w));
     }));
   };
