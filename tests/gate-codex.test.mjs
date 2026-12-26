@@ -704,6 +704,48 @@ for (const [name, others] of [['none of its results', 60], ['one result', 60]]) 
   });
 }
 
+// A deadline ends only work that looks at the clock. A regex replace with a
+// function finds every match of a text before it first calls the function, so a
+// result of many quotes was one piece of work without a look, as long as the
+// result makes it. A preload notes the CPU time at each look. The longest piece
+// between two looks is judged as a share of the whole run, best of three, as a
+// piece that grows with the text keeps its share at any size. Fails on the gate
+// before this, which read a result's quotes with such a replace.
+test('time: a Codex result of many quotes is read with looks at the clock all along', {timeout: 600_000}, (t2) => {
+  const root = makeRepo();
+  const dir = scratch();
+  const preload = join(dir, 'looks.mjs');
+  writeFileSync(
+    preload,
+    [
+      "import {writeFileSync} from 'node:fs';",
+      'const cpu = () => { const u = process.cpuUsage(); return (u.user + u.system) / 1000; };',
+      'const now = performance.now.bind(performance);',
+      'let first = null, last = 0, longest = 0;',
+      'const look = () => { const c = cpu(); if (first === null) first = c; else longest = Math.max(longest, c - last); last = c; };',
+      'performance.now = () => (look(), now());',
+      "process.on('exit', () => { look(); writeFileSync(process.env.GATE_LOOKS, JSON.stringify({longest, whole: last - first})); });",
+      '',
+    ].join('\n'),
+  );
+  const r = new Rollout(root).prompt().say(LINE).ran(`cat PLAYBOOK.md; ${LOOKUP}`, {output: SHOWN, only: 'item'});
+  r.push('response_item', {type: 'custom_tool_call_output', call_id: 'call_1', output: [{type: 'input_text', text: `" promoted, ${'"'.repeat(4_000_000)}`}]});
+  const p = patchOf(join(root, 'x.txt'));
+  r.calling('x');
+  const path = r.write();
+  const looks = join(dir, 'looks.json');
+  const runs = Array.from({length: 3}, () => {
+    const g = gate(payload(r, path, 'apply_patch', p), {env: {NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`, GATE_LOOKS: looks}});
+    assert.match(g.reason ?? '', /the call's result doesn't show its output up to its last line/);
+    return JSON.parse(readFileSync(looks, 'utf8'));
+  });
+  const share = Math.min(...runs.map((x) => x.longest / x.whole));
+  const shown = runs.map((x) => `${x.longest.toFixed(0)} of ${x.whole.toFixed(0)} ms`).join(', ');
+  t2.diagnostic(`longest piece between two looks: ${shown}`);
+  assert.ok(share < 0.25, shown);
+});
+
+
 // Every command in the turn is a git command in the gated repo, so each one
 // is read. Fails on the codex-judge-quadratic mutant (dev/release-state.md),
 // which walks every earlier command of the turn again for each command.

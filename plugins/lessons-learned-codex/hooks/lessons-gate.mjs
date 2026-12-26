@@ -2488,11 +2488,19 @@ const texts = (content) => (Array.isArray(content) ? content.filter((c) => c && 
 // `text` read as JSON strings: each escape as what it stands for, and each quote
 // that isn't escaped, where a string starts or ends, as the end of a line.
 const ESCAPED = {n: '\n', r: '\r', t: '\t', b: '\b', f: '\f'};
-const unquoted = (text) => text.replace(/"|\\(?:u([0-9a-fA-F]{4})|([^]))/g, (all, hex, c) => {
-  tick();
-  if (all === '"') return '\n';
-  return hex ? String.fromCharCode(parseInt(hex, 16)) : ESCAPED[c] ?? c;
-});
+const QUOTED = /"|\\(?:u([0-9a-fA-F]{4})|([^]))/g;
+// The matches are taken one at a time, as replace() finds all of them before it
+// calls its function, with no look at the clock until then.
+function unquoted(text) {
+  const out = [];
+  let at = 0;
+  QUOTED.lastIndex = 0;
+  for (let m; (m = QUOTED.exec(text)) !== null; at = QUOTED.lastIndex) {
+    tick();
+    out.push(text.slice(at, m.index), m[0] === '"' ? '\n' : m[1] ? String.fromCharCode(parseInt(m[1], 16)) : ESCAPED[m[2]] ?? m[2]);
+  }
+  return out.join('') + text.slice(at);
+}
 
 // The lookups that the results in these records show the model, each as its
 // lines (lookupsIn), with the place of the last record that shows it. Codex
