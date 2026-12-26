@@ -20,6 +20,13 @@ A good entry: its rule says what to do next time, and someone who wasn't in the 
 
 A rule that a test or a hook can check is better checked than written again. When you add or promote a lesson, write that test or hook where one is possible, and name it in Enforced by, so a lookup shows it. A lesson is closed only with a test or hook there that checks its whole rule: `--check` reports a closed lesson whose Enforced by says hand. `node dev/lessons.mjs --review` proposes lessons to promote together and to close, and changes nothing.
 
+## 2026-12-26: A clock look in one hook's helper broke the test that keeps two hooks' helpers the same
+- What went wrong: in PR 75 I added `tick()` to the gate's `patchTargets`. The lint hook holds the same function, and a test requires the same text in both. No suite ran before the push, as another session held the test lock, so CI failed on Linux and Windows.
+- Why: I chose the tests to run by hand from the gate's own two test files, and didn't look for others that read the gate's text.
+- Rule going forward: before a change to a function in `plugins/lessons-learned/hooks`, search `tests/` for its name. When a suite can't run before a push, run the body of each test that the search finds.
+- Evidence: `tests/lint-hook.test.mjs`, search "the path helpers are the same text as the gate"
+- Status: open
+
 ## 2026-12-26: Asking the release check for its help ran the whole check
 - What went wrong: I ran `node dev/release-check.mjs --help` to see its options, on a busy PC where another session held the test lock. It has no help and started every check. I stopped it after about two minutes, with no result.
 - Why: I took for granted that the script knows `--help`.

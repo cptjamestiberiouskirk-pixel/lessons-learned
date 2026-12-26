@@ -2114,7 +2114,6 @@ function patchTargets(patch) {
   const out = [];
   let parts = 0;
   for (const raw of patch.split('\n')) {
-    tick();
     const m = PATCH_FILE.exec(raw);
     if (!m) continue;
     // trim also takes off a CR before the line break.
