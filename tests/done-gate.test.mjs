@@ -98,6 +98,26 @@ test('asks after a shell change that Claude Code recorded, also when the command
   }
   assert.equal(after1((t, root) => t.sh('sed -i s/a/b/ src/a.js; exit 3', {toolUseResult: {bashEditDiff: {changedFiles: [join(root, 'src/a.js')]}}}, {is_error: true}, 'Exit code 3')), A);
 });
+// The record of a failed command that changed files, as Claude Code 2.1.354
+// wrote it: every key is kept, and text and paths are replaced. The list is on
+// the record, and toolUseResult is the error's text.
+test('asks after a failed shell command whose changes are on the record itself', () => {
+  const failed = (root, lists, more = {}) => ({
+    promptId: 'p', uuid: 'u', timestamp: '2026-12-26T00:00:00.000Z', toolUseResult: 'Error: Exit code 1', sandboxed: false, sourceToolAssistantUUID: 'u0',
+    bashEditDiff: {files: [], moreFiles: 1, ...lists, shared: true, screened: true},
+    permissionDecision: {decision: 'accept', source: 'config', reasonType: 'rule'}, userType: 'external', entrypoint: 'cli', version: '2.1.354', gitBranch: 'main', slug: 's', dataFlowOn: true, ...more,
+  });
+  const ran = (lists, more) => after1((t, root) => t.sh('node build.mjs', failed(root, lists(join(root, 'src/a.js')), more), {is_error: true}, 'Exit code 1'));
+  assert.equal(ran((f) => ({changedFiles: [f], createdFiles: [f]})), A);
+  assert.equal(ran((f) => ({changedFiles: [f], changedLines: [{added: 1, removed: 0}]})), A);
+  assert.equal(ran(() => ({unavailable: true})), null);
+  assert.equal(ran((f) => ({changedFiles: [f]}), {toolDenialKind: 'permission-rule'}), null);
+});
+test('names the files of one shell call in the order Claude Code lists them, after those of earlier calls', () => {
+  const lists = (root, changed, created) => ({toolUseResult: {bashEditDiff: {changedFiles: changed.map((f) => join(root, f)), createdFiles: created.map((f) => join(root, f))}}});
+  assert.equal(after1((t, root) => t.sh('x', lists(root, ['src/b.js', 'src/a.js', 'src/c.js'], ['src/b.js']))), reason('`src/b.js`, `src/a.js`, `src/c.js`'));
+  assert.equal(after1((t, root) => t.edit('src/z.js').sh('x', lists(root, ['src/b.js', 'src/a.js'], []))), reason('`src/z.js`, `src/b.js`, `src/a.js`'));
+});
 test('asks when the test ran in an earlier turn, or before a background notice', () => {
   assert.equal(after1((t) => t.sh('npm test').prompt('next').edit()), A);
   assert.equal(after1((t) => t.sh('npm test').notice().edit()), A);
@@ -282,6 +302,15 @@ test('files a git merge, pull or checkout brought in are not the turn\'s work', 
   const bring = (command) => after1((t, root) => t.sh(command, {toolUseResult: {bashEditDiff: {changedFiles: [join(root, 'src/a.js')]}}}));
   for (const c of ['git pull', 'git -C . merge origin/main', 'git fetch && git checkout main']) assert.equal(bring(c), null, c);
   assert.equal(bring('git log -1 && echo x > src/a.js'), A);
+});
+test('files that gh pr checkout or git am brought in are not the turn\'s work', () => {
+  const bring = (command) => after1((t, root) => t.sh(command, {toolUseResult: {bashEditDiff: {changedFiles: [join(root, 'src/a.js')]}}}));
+  for (const c of ['gh pr checkout 5', 'gh -R o/r pr checkout 5', 'gh pr -R o/r checkout 5', 'gh co 5', 'git am x.patch', 'git am --3way < x.patch', 'git --git-dir .git checkout main']) assert.equal(bring(c), null, c);
+  for (const c of ['gh pr view 5 > src/a.js', 'gh pr diff checkout > src/a.js', 'git apply x.patch', 'gh api checkout > src/a.js', 'git show am > src/a.js']) assert.equal(bring(c), A, c);
+});
+test('git\'s own files are not code without a folder list', () => {
+  for (const f of ['.git/COMMIT_EDITMSG', '.git/info/exclude', '.git']) assert.equal(after1((t) => t.edit(f), playbook(COMMANDS)), null, f);
+  for (const f of ['.gitignore', '.github/workflows/tests.yml', 'src/x.git/a']) assert.equal(after1((t) => t.edit(f), playbook(COMMANDS)), reason(`\`${f}\``), f);
 });
 test('a subagent\'s records in the same file are left out', () => {
   assert.equal(after1((t, root) => t.use('Edit', {file_path: join(root, 'src/a.js')}, 'toolu_side', {isSidechain: true}).result('toolu_side')), null);

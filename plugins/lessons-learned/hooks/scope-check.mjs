@@ -23,7 +23,7 @@
 // environment turns it off. A call from a subagent (agent_id) passes: see
 // the README.
 
-import {closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync} from 'node:fs';
+import {closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, readlinkSync, realpathSync} from 'node:fs';
 import {basename, dirname, isAbsolute, join, resolve, sep} from 'node:path';
 
 const HEADING = '## Text for the user or a session';
@@ -169,9 +169,65 @@ const native = (p) => {
   return m ? `${m[1].toUpperCase()}:\\${p.slice(m[0].length)}` : p;
 };
 
+// Where `path` leads, with every link on the way and at its end followed by
+// hand: `at` is the part that is there, with no link in it, and `rest` the
+// names after it that are not. Null when a link leads to a network or device
+// path, when what a link names isn't there, when Windows won't say what a name
+// in a repo is, or after 40 links.
+//
+// The system's own lookups (realpath, open, and lstat of a name below a link)
+// go where a link leads, and on Windows that contacts the host of a network
+// path. lstat and readlink of the link itself don't. So the names are looked
+// at one by one from the top, and a link's target is read as text before
+// anything there is touched. A drive letter mapped to a share looks like any
+// other drive here.
+function follow(path, links = {left: 40}) {
+  const win = process.platform === 'win32';
+  const p = win || !isAbsolute(path) ? resolve(path) : path;
+  if (unc(p)) return null;
+  const top = win ? p.slice(0, 3) : '/';
+  const names = p.slice(top.length).split(win ? /[\\/]/ : '/').filter((x) => x !== '' && x !== '.');
+  let at = top;
+  for (let k = 0; k < names.length; k++) {
+    if (names[k] === '..') {
+      at = dirname(at);
+      continue;
+    }
+    const next = join(at, names[k]);
+    let link;
+    try {
+      link = lstatSync(next).isSymbolicLink();
+    } catch (e) {
+      if (!win || !['EPERM', 'EACCES'].includes(e.code)) return {at, rest: names.slice(k)};
+      // On Windows a sandbox can keep this process from looking at a folder
+      // above the repo and still let it use the repo: that one is taken as a
+      // plain folder. In a repo it could be a link, so the walk ends there.
+      if (findRoot(at)) return null;
+    }
+    if (!link) {
+      at = next;
+      continue;
+    }
+    if (links.left-- <= 0) return null;
+    let to = readlinkSync(next);
+    if (win) {
+      to = to.replace(/^\\\\\?\\(?=[A-Za-z]:\\)/, '');
+      if (/^[\\/]\?/.test(to)) return null; // a device path (\??\...)
+      if (/^[\\/](?![\\/])/.test(to)) to = at.slice(0, 2) + to; // from the drive's top
+    }
+    if (unc(to)) return null;
+    const there = follow(isAbsolute(to) ? to : withSep(at) + to, links);
+    if (!there || there.rest.length) return null;
+    at = there.at;
+  }
+  return {at, rest: []};
+}
+
 function realOf(p) {
   try {
-    const r = realpathSync.native(p);
+    const to = follow(p);
+    if (!to || to.rest.length) return null;
+    const r = realpathSync.native(to.at);
     return unc(r) ? null : r;
   } catch {
     return null;
@@ -181,21 +237,15 @@ function realOf(p) {
 // The real path of a target that may not exist yet: the nearest existing
 // folder's real path, with the missing names joined back on.
 function nearestReal(target) {
-  let p = resolve(target);
-  const rest = [];
-  for (;;) {
-    try {
-      lstatSync(p);
-      break;
-    } catch {
-      const up = dirname(p);
-      if (up === p) return null;
-      rest.unshift(basename(p));
-      p = up;
-    }
+  let to;
+  try {
+    to = follow(resolve(target));
+  } catch {
+    return null;
   }
-  const real = realOf(p);
+  const real = to && realOf(to.at);
   if (!real) return null;
+  const {rest} = to;
   return rest.length ? join(real, ...rest) : real;
 }
 

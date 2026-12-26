@@ -3,6 +3,7 @@
 ## Unreleased
 
 - A fourth hook in the Claude Code plugin, the done gate (`hooks/done-gate.mjs`), at the end of a turn. It acts only in a repo whose `PLAYBOOK.md` has a section headed `## The done gate` that lists the repo's test commands, which setup doesn't add. When the turn changed a code file and ran none of them, it asks once: run the test, or say in the reply why it was not run. It checks the main session only, and only files of that session's own repo. It starts no program and writes nothing. After it has asked, a Stop hook of yours that skips when `stop_hook_active` is true skips the next reply (README, "The done gate"). `LESSONS_DONE_GATE=off` turns it off.
+- Security: no hook follows a link in a repo to a network share any more. The lessons gate, the lint hook (both plugins) and the scope check resolved a path before they turned a network path away, so on Windows a link to `\\host\share` in a repo made the system contact that host. All hooks now read where each link on a path leads before anything there is touched (`SECURITY.md`, "The hooks follow a link only after reading where it leads").
 
 ## 0.8.0 (2026-12-14)
 

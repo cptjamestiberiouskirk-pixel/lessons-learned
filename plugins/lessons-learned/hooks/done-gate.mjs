@@ -23,7 +23,7 @@
 // (tests/done-gate.test.mjs compares them): a hook file runs when it is
 // imported, so neither can import the other, or lessons-gate.mjs.
 
-import {closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync} from 'node:fs';
+import {closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, readlinkSync, realpathSync} from 'node:fs';
 import {basename, dirname, isAbsolute, join, resolve, sep} from 'node:path';
 
 const HEADING = '## The done gate';
@@ -63,9 +63,65 @@ const native = (p) => {
   return m ? `${m[1].toUpperCase()}:\\${p.slice(m[0].length)}` : p;
 };
 
+// Where `path` leads, with every link on the way and at its end followed by
+// hand: `at` is the part that is there, with no link in it, and `rest` the
+// names after it that are not. Null when a link leads to a network or device
+// path, when what a link names isn't there, when Windows won't say what a name
+// in a repo is, or after 40 links.
+//
+// The system's own lookups (realpath, open, and lstat of a name below a link)
+// go where a link leads, and on Windows that contacts the host of a network
+// path. lstat and readlink of the link itself don't. So the names are looked
+// at one by one from the top, and a link's target is read as text before
+// anything there is touched. A drive letter mapped to a share looks like any
+// other drive here.
+function follow(path, links = {left: 40}) {
+  const win = process.platform === 'win32';
+  const p = win || !isAbsolute(path) ? resolve(path) : path;
+  if (unc(p)) return null;
+  const top = win ? p.slice(0, 3) : '/';
+  const names = p.slice(top.length).split(win ? /[\\/]/ : '/').filter((x) => x !== '' && x !== '.');
+  let at = top;
+  for (let k = 0; k < names.length; k++) {
+    if (names[k] === '..') {
+      at = dirname(at);
+      continue;
+    }
+    const next = join(at, names[k]);
+    let link;
+    try {
+      link = lstatSync(next).isSymbolicLink();
+    } catch (e) {
+      if (!win || !['EPERM', 'EACCES'].includes(e.code)) return {at, rest: names.slice(k)};
+      // On Windows a sandbox can keep this process from looking at a folder
+      // above the repo and still let it use the repo: that one is taken as a
+      // plain folder. In a repo it could be a link, so the walk ends there.
+      if (findRoot(at)) return null;
+    }
+    if (!link) {
+      at = next;
+      continue;
+    }
+    if (links.left-- <= 0) return null;
+    let to = readlinkSync(next);
+    if (win) {
+      to = to.replace(/^\\\\\?\\(?=[A-Za-z]:\\)/, '');
+      if (/^[\\/]\?/.test(to)) return null; // a device path (\??\...)
+      if (/^[\\/](?![\\/])/.test(to)) to = at.slice(0, 2) + to; // from the drive's top
+    }
+    if (unc(to)) return null;
+    const there = follow(isAbsolute(to) ? to : withSep(at) + to, links);
+    if (!there || there.rest.length) return null;
+    at = there.at;
+  }
+  return {at, rest: []};
+}
+
 function realOf(p) {
   try {
-    const r = realpathSync.native(p);
+    const to = follow(p);
+    if (!to || to.rest.length) return null;
+    const r = realpathSync.native(to.at);
     return unc(r) ? null : r;
   } catch {
     return null;
@@ -75,21 +131,15 @@ function realOf(p) {
 // The real path of a target that may not exist yet: the nearest existing
 // folder's real path, with the missing names joined back on.
 function nearestReal(target) {
-  let p = resolve(target);
-  const rest = [];
-  for (;;) {
-    try {
-      lstatSync(p);
-      break;
-    } catch {
-      const up = dirname(p);
-      if (up === p) return null;
-      rest.unshift(basename(p));
-      p = up;
-    }
+  let to;
+  try {
+    to = follow(resolve(target));
+  } catch {
+    return null;
   }
-  const real = realOf(p);
+  const real = to && realOf(to.at);
   if (!real) return null;
+  const {rest} = to;
   return rest.length ? join(real, ...rest) : real;
 }
 
@@ -265,8 +315,10 @@ function listed(text) {
   return {commands, folders, spans};
 }
 
-// Without a folder list, every file of the repo is code but these.
+// Without a folder list, every file of the repo is code but these: notes, and
+// git's own files (.git/COMMIT_EDITMSG).
 const NOTES = /\.(?:md|markdown|txt|html?)$/i;
+const GIT_OWN = /^\.git(?:\/|$)/;
 
 // The path of `raw` from the repo's top folder, if it is a code file of this
 // repo (and not of a repo inside it), else null.
@@ -278,7 +330,7 @@ function codeFile(raw, cwd, root, folders) {
   const base = withSep(root);
   if (!real || !real.startsWith(base) || findRoot(dirname(real)) !== root) return null;
   const rel = real.slice(base.length).split(sep).join('/');
-  const code = folders.length ? folders.some((f) => foldAscii(rel).startsWith(f)) : !NOTES.test(rel);
+  const code = folders.length ? folders.some((f) => foldAscii(rel).startsWith(f)) : !NOTES.test(rel) && !GIT_OWN.test(foldAscii(rel));
   return code ? rel : null;
 }
 
@@ -459,13 +511,19 @@ function asWritten(spans) {
   });
 }
 
-// Git commands that change files to another version: not the turn's own work.
-const GIT_MOVES = new Set(['merge', 'pull', 'checkout', 'switch', 'rebase', 'reset', 'stash', 'restore', 'cherry-pick', 'revert']);
+// Commands that bring in files from git, not the turn's own work.
+const GIT_MOVES = new Set(['merge', 'pull', 'checkout', 'switch', 'rebase', 'reset', 'stash', 'restore', 'cherry-pick', 'revert', 'am']);
+// The options before a subcommand whose value is a word of its own.
+const TAKES = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '-R', '--repo']);
 function movesGit(words) {
-  if (program(words[0] ?? '') !== 'git') return false;
-  let i = 1;
-  while (i < words.length && words[i].startsWith('-')) i += words[i] === '-C' || words[i] === '-c' ? 2 : 1;
-  return GIT_MOVES.has(words[i]);
+  const said = [];
+  for (let i = 1; i < words.length && said.length < 2; i++) {
+    if (TAKES.has(words[i])) i++;
+    else if (!words[i].startsWith('-')) said.push(words[i]);
+  }
+  const p = program(words[0] ?? '');
+  if (p === 'gh') return said[0] === 'co' || (said[0] === 'pr' && said[1] === 'checkout');
+  return p === 'git' && GIT_MOVES.has(said[0]);
 }
 
 // ---- The turn -------------------------------------------------------------------
@@ -479,8 +537,10 @@ function outcome(r, b) {
   const text = typeof c === 'string' ? c : Array.isArray(c) ? c.map((x) => (x && typeof x.text === 'string' ? x.text : '')).join('\n') : '';
   const failed = b.is_error === true;
   const refused = (typeof r.toolDenialKind === 'string' && r.toolDenialKind !== '') || (failed && /^\s*(?:<tool_use_error>|PreToolUse:\S+ hook error)/.test(text));
-  const diff = r.toolUseResult && typeof r.toolUseResult === 'object' ? r.toolUseResult.bashEditDiff : null;
-  const changed = diff && typeof diff === 'object' ? [diff.changedFiles, diff.createdFiles].flatMap((x) => (Array.isArray(x) ? x : [])) : [];
+  // For a command that failed, toolUseResult is its error's text, and the
+  // record itself holds the diff.
+  const diff = [r.toolUseResult, r].map((x) => (x && typeof x === 'object' ? x.bashEditDiff : null)).find((x) => x && typeof x === 'object');
+  const changed = diff ? [...new Set([diff.changedFiles, diff.createdFiles].flatMap((x) => (Array.isArray(x) ? x : [])))] : [];
   return {refused, failed, changed};
 }
 
@@ -524,7 +584,8 @@ function untested(path, modern, root, {commands, folders, spans}) {
           if (written || run.some(isTest)) return (tested = true);
           if (res && !run.some(movesGit)) changed = res.changed;
         }
-        for (const raw of changed) {
+        // Last first, as the calls are: the list is turned round at the end.
+        for (const raw of changed.reverse()) {
           const rel = codeFile(raw, r.cwd, root, folders);
           if (rel !== null) files.add(rel);
         }

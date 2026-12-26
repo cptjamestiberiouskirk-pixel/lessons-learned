@@ -459,7 +459,7 @@ Code folders:
 - Only list items that start with a code span are read. One with no space that ends in `/` is a code folder. Any other is a test command. An item with `<` or `>` in it (a placeholder or a redirect, such as `npm test 2>&1`), or over 500 characters, is ignored, and so is a folder with a `..` part. If no command is left, the gate is off.
 - A command counts when it starts with the listed words, so `npm test -- --watch=false` counts for `npm test`. A last word that ends in `/` stands for any path under that folder. A program listed by its bare name (`npm`) also counts as `npm.cmd` or by its full path. One listed with a path or a script's extension (`./test`, `run.sh`) counts only as that file.
 - A listed command that sets a variable, joins commands, starts a shell or opens with a bracket or PowerShell's `&` (`CI=1 npm test`, `cd app && npm test`, `bash -c "npm test"`, `(cd app && npm test)`, `& .\dev\check.ps1`) counts only where a command begins with it exactly as listed, so `cd app` or `npm test` alone doesn't count for it.
-- Any file in a listed folder is code, notes and HTML included. With no folders listed, every file in the repo is code except `.md`, `.markdown`, `.txt`, `.htm` and `.html`.
+- Any file in a listed folder is code, notes and HTML included. With no folders listed, every file in the repo is code except `.md`, `.markdown`, `.txt`, `.htm` and `.html`, and git's own files in `.git`.
 
 To turn it off in one repo, remove the section. To turn it off everywhere, set `LESSONS_DONE_GATE=off` as below.
 
@@ -467,7 +467,7 @@ What it doesn't see:
 
 - Whether the test passed, covered the change, or ran after the last edit. Any listed command that started in the turn counts, also in the background, and also one that failed. A background task's notice starts a new turn, so a test run before the notice doesn't count for changes after it.
 - A test started by a script or a variable, or by a tool other than Bash, PowerShell and Monitor. List the script too. A turn that ends while its test is still to come is asked as well.
-- A file changed by a shell command that Claude Code didn't record as changed, or changed through another tool. Files that a call with a git merge, pull, checkout, switch, rebase, reset, restore, stash, cherry-pick or revert changed don't count.
+- A file changed by a shell command that Claude Code didn't record as changed, or changed through another tool. Claude Code often records nothing for a command that failed. Files changed by a call with a git merge, pull, checkout, switch, rebase, reset, restore, stash, cherry-pick, revert or am, or with `gh pr checkout`, don't count, and neither does anything else that same call changed. `git apply` does count.
 - Subagents. Their own turns are not checked, and a change made only by a subagent doesn't count for the main session. A test only a subagent ran doesn't count either.
 - A turn longer than 32 MB of transcript: it passes.
 - Code changed in an earlier turn. The gate reads back only to the turn's start, so when you interrupt a turn that changed code and then say "continue", a turn with no change of its own gets no ask.
