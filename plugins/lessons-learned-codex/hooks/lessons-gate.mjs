@@ -2060,7 +2060,7 @@ const mayRunGit = (line) => line.includes('lessons.mjs') || JSON_CR.test(line) |
 // background, that end in an error or were cut, or that hold a lookup's last
 // line (RESULT_MARKS). The tests on the raw text use quoted words, never a key with
 // its colon, so JSON written with spaces passes them the same.
-const RESULT_MARKS = [' promoted, ', '"is_error":true', '"is_error": true', '"interrupted":true', '"interrupted": true', ' truncated] ...', '<persisted-output>'];
+const RESULT_MARKS = [' promoted, ', '"is_error":true', '"is_error": true', '"interrupted":true', '"interrupted": true', '... [', '<persisted-output>'];
 function readTurn(fd, size, modern) {
   const found = [];
   let start = null;
@@ -2188,9 +2188,10 @@ const TOP_LINES = 5; // LOOKUP_TOP in templates/lessons.mjs
 const FULL_LINES = 50; // its MAX_SHOWN
 const POINTER = /^PLAYBOOK ".*": follow its steps \((\d+) matching lessons?\)/;
 const TITLE = /^(?:lesson \d+: )?\d{4}-\d\d-\d\d "/;
-// Claude Code's marks for a result it cut: a line of its own in the middle, or
-// the text around the start of one it saved to a file.
-const CUT_MARK = /^(?:\.\.\. \[[\d,]+ [a-z]+ truncated\] \.\.\.|<persisted-output>)$/m;
+// Claude Code's marks for a result it cut: a line of its own in the middle that
+// counts what is gone, "... [<n> characters ...] ...", or the text around the
+// start of one it saved to a file.
+const CUT_MARK = /^(?:\.\.\. \[[\d,]+ [a-z]+ [a-z]+\] \.\.\.|<persisted-output>)$/m;
 // What Claude Code adds after a command's output.
 const ADDED = /^(?:|Shell cwd was reset to .*|\[exited with code 0\]|\[This command modified \d+ files? you've previously read: .*)$/;
 
