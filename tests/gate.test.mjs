@@ -1347,6 +1347,16 @@ test('the gate looks at the clock between repo lookups', () => {
   assert.equal(edit(root, said, {env: {LESSONS_GATE_DEADLINE_MS: '1'}}).reason, REASON_LATE, 'out of time');
 });
 
+// The turn's text is as long as the session makes it, and the gate read and
+// searched it with no look at the clock. Each mention here costs a read of the
+// 200 characters a label may have. The gate before this let the edit through,
+// seconds after its deadline.
+test('the gate looks at the clock as it reads the turn\'s text', {timeout: 60_000}, () => {
+  const root = makeRepo({script: 'other'});
+  const long = (t) => t.newMessage().text('Lessons checked ('.repeat(600_000)).newMessage().text(LINE);
+  assert.equal(edit(root, long, {env: {LESSONS_GATE_DEADLINE_MS: '500'}}).reason, REASON_LATE);
+});
+
 test('a call the gate denied for lack of time never ran', () => {
   const root = makeRepo();
   const denied = (t) => ready(t).newMessage().use('toolu_p', 'Bash', {command: 'git push'}).result('toolu_p', `PreToolUse:Bash hook error: ${REASON_LATE}`, true);
@@ -2037,6 +2047,91 @@ test('property: an earlier lookup counts until an operator outside quotes follow
       assert.equal(afterLook(root, tool, cmd).deny, false, `${tool}: ${JSON.stringify(cmd)}, GATE_SEED=${seed}`);
       assert.equal(afterLook(root, tool, cmd + tail).reason, REASON_ALONE, `${tool}: ${JSON.stringify(cmd + tail)}, GATE_SEED=${seed}`);
     }
+  }
+});
+
+// PR 75's review, finding 3: forms that show nothing of the lookup, or run
+// none, and still counted. pwsh reads U+2018 to U+201B as ' and U+201C to
+// U+201E as ", and it runs nothing of a command with a block comment, a
+// here-string or a ${ left open (each checked with its own parser). The
+// gate before this let each edit through.
+const notWhole = (why, how) => REASON_LOOKUP.replace('run `node dev/lessons.mjs <2-4 topic words>` from', `the lookup in this turn doesn't count, because ${why}. Run \`node dev/lessons.mjs <2-4 topic words>\` as its own command, ${how}, from`);
+const REASON_BEFORE = notWhole('a variable setting (such as `FOO=1`) or `time` came before it in its command', 'with nothing before it but, if needed, a plain `cd <folder> &&`');
+const REASON_OPTION = notWhole('an option before the script or the command (such as `node --check` or `bash -n`) can keep it from running or printing', 'with no option between `node` and `dev/lessons.mjs`');
+const REASON_HIDDEN = notWhole("it was started in the background, so the call didn't show its output", 'not in the background');
+
+test('an earlier lookup in PowerShell with a typographic quote, a --% or an open comment, here-string or ${ does not count', () => {
+  const root = makeRepo();
+  const refused = [];
+  for (const k of [0x2018, 0x2019, 0x201a, 0x201b]) refused.push(`${LOOKUP} ${String.fromCharCode(k)}a' | Out-Null #'`, `${LOOKUP} 'a${String.fromCharCode(k)} | Out-Null ${String.fromCharCode(k)}b'`);
+  for (const k of [0x201c, 0x201d, 0x201e]) refused.push(`${LOOKUP} ${String.fromCharCode(k)}a" | Out-Null #"`, `${LOOKUP} "a${String.fromCharCode(k)} | Out-Null ${String.fromCharCode(k)}b"`);
+  const curly = String.fromCharCode(0x2019);
+  refused.push(
+    `${LOOKUP} <# | Out-Null`, `${LOOKUP} $\{a | Out-Null`, `${LOOKUP} @'\nx'`,
+    // pwsh ends this here-string at the typographic quote, and pipes.
+    `${LOOKUP} @'\nx\n${curly}@ | Out-Null <#\n'@ #>`,
+    // After --% pwsh reads ' as text, so the pipe is one.
+    `${LOOKUP} --% ' | Out-Null #'`,
+  );
+  for (const cmd of refused) assert.equal(afterLook(root, 'PowerShell', cmd).reason, REASON_ALONE, JSON.stringify(cmd));
+  const counts = [
+    // One that can't end the string it is in, or in a comment, is text.
+    ['PowerShell', `${LOOKUP} "it${curly}s"`], ['PowerShell', `${LOOKUP} 'a${String.fromCharCode(0x201d)}'`], ['PowerShell', `${LOOKUP} # it${curly}s`],
+    ['PowerShell', `${LOOKUP} <# it${curly}s #>`], ['PowerShell', `${LOOKUP} @'\nx\n'@`], ['PowerShell', `${LOOKUP} $\{a}`],
+    // bash reads them as text everywhere.
+    ['Bash', `${LOOKUP} it${curly}s`],
+  ];
+  for (const [tool, cmd] of counts) assert.equal(afterLook(root, tool, cmd).deny, false, `${tool}: ${JSON.stringify(cmd)}`);
+});
+
+// node --check only parses the script, and bash -n only reads the command. An
+// option not known to leave the lookup running and printing is refused too.
+test('a lookup behind an option of node, a shell or env that may keep it from running does not count, and the deny says so', () => {
+  const root = makeRepo();
+  const both = ['node --check dev/lessons.mjs hook', 'node -c dev/lessons.mjs hook', 'node -v dev/lessons.mjs hook', 'node --no-warnings --check dev/lessons.mjs hook', 'node --check -- dev/lessons.mjs hook', 'cd . && node --check dev/lessons.mjs hook'];
+  const refused = [
+    ...both.map((c) => ['Bash', c]),
+    ...both.map((c) => ['PowerShell', c]),
+    ...[`bash -nc '${LOOKUP}'`, `bash -n -c '${LOOKUP}'`, `bash -o noexec -c '${LOOKUP}'`, `bash --version -c '${LOOKUP}'`, `env --version ${LOOKUP}`].map((c) => ['Bash', c]),
+    ['PowerShell', `pwsh -Version -c "${LOOKUP}"`],
+  ];
+  for (const [tool, cmd] of refused) assert.equal(afterLook(root, tool, cmd).reason, REASON_OPTION, `${tool}: ${JSON.stringify(cmd)}`);
+  const counts = [
+    ['Bash', 'node -- dev/lessons.mjs hook'], ['Bash', `bash -euo pipefail -c '${LOOKUP}'`], ['Bash', `bash --norc -lc '${LOOKUP}'`], ['Bash', `env -C . ${LOOKUP}`], ['Bash', `cmd //d //c "${LOOKUP}"`],
+    ['PowerShell', `pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "${LOOKUP}"`],
+  ];
+  for (const [tool, cmd] of counts) assert.equal(afterLook(root, tool, cmd).deny, false, `${tool}: ${JSON.stringify(cmd)}`);
+  // Nor before the commit in the same command, where a cut lookup does.
+  const said = (t) => t.newMessage().text(LINE);
+  assert.equal(command(root, 'node --check dev/lessons.mjs hook; git commit -m x', said).reason, REASON_OPTION, 'in the current command');
+  assert.equal(edit(root, (t) => t.call('toolu_o', 'Bash', {command: both[0]}).lookup().record()).deny, false, 'a whole lookup after it');
+});
+
+test('a lookup Claude Code started in the background does not count, and the deny says so', () => {
+  const root = makeRepo();
+  const back = (tool, value, cmd = LOOKUP) => (t) => t.newMessage().text(LINE).call('toolu_b', tool, {command: cmd, run_in_background: value}, 'Command running in background with ID: b1');
+  for (const tool of ['Bash', 'PowerShell']) {
+    assert.equal(edit(root, back(tool, true)).reason, REASON_HIDDEN, tool);
+    assert.equal(edit(root, back(tool, 'true')).reason, REASON_HIDDEN, `${tool}: as a string`);
+    assert.equal(edit(root, back(tool, false)).deny, false, `${tool}: false`);
+  }
+  assert.equal(edit(root, back('Bash', true, `${LOOKUP} | head -5`)).reason, REASON_ALONE, 'piped too');
+  assert.equal(edit(root, (t) => back('Bash', true)(t).lookup()).deny, false, 'a whole lookup after it');
+  // A record needs no output, and a commit counts wherever it runs.
+  assert.equal(edit(root, (t) => back('Bash', true, RECORD)(t.lookup())).deny, false, 'a record');
+  assert.equal(edit(root, (t) => back('Bash', true, 'git commit -m x')(ready(t))).reason, REASON_LOOKUP, 'a commit uses the lookup up');
+});
+
+// Finding 4: a prefix is no pipe, redirect or chain, so the reason named the
+// wrong thing to change.
+test('the deny for a lookup with a variable setting or time before it names that', () => {
+  const root = makeRepo();
+  for (const cmd of [`FOO=1 ${LOOKUP}`, `FOO=1 BAR=2 ${LOOKUP}`, `time ${LOOKUP}`, `cd . && FOO=1 ${LOOKUP}`, `env FOO=1 ${LOOKUP}`]) assert.equal(afterLook(root, 'Bash', cmd).reason, REASON_BEFORE, cmd);
+  assert.equal(afterLook(root, 'Bash', `FOO=1 ${LOOKUP} | head -5`).reason, REASON_ALONE, 'piped too');
+  // A call one of these denies refused never ran, so it uses nothing up.
+  for (const reason of [REASON_BEFORE, REASON_OPTION, REASON_HIDDEN]) {
+    const denied = (t) => ready(t).newMessage().use('toolu_d', 'Bash', {command: 'git commit -m x'}).result('toolu_d', `PreToolUse:Bash hook error: ${reason}`, true);
+    assert.equal(edit(root, denied).deny, false, reason.slice(60, 160));
   }
 });
 
@@ -3012,6 +3107,50 @@ test('time: a long chain of cd is read in linear time', (t2) => {
   const root = makeRepo();
   const run = (n) => () => command(root, `${'cd a && '.repeat(n)}git commit -m x`, () => {}, {env: CLOCK_ENV}).ms;
   const g = growth(run(2_500), run(10_000), run(1));
+  t2.diagnostic(g.shown);
+  assert.ok(g.ratio < 8, g.shown);
+});
+
+// PR 75's review, finding 1: each newline of a command is one entry of what
+// stands between its commands, and the gate took them off the front of that
+// list one at a time, each moving the rest. At the review's sizes the full run
+// took 35 s, past Codex's 10 s timeout, with no look at the clock. Both
+// shells, as each has its own reader for newlines.
+for (const tool of ['Bash', 'PowerShell']) {
+  test(`time: a ${tool} command of many newlines is read in linear time`, {timeout: 600_000}, (t2) => {
+    const root = makeRepo();
+    const run = (n) => {
+      const look = (t) => t.newMessage().text(LINE).call('toolu_n', tool, {command: `echo dev/lessons.mjs${'\n'.repeat(n)}echo b`});
+      return () => {
+        const g = edit(root, look, {env: CLOCK_ENV});
+        assert.equal(g.reason, REASON_LOOKUP);
+        return g.ms;
+      };
+    };
+    const g = growth(run(100_000), run(400_000), run(1));
+    t2.diagnostic(g.shown);
+    assert.ok(g.ratio < 8, g.shown);
+  });
+}
+
+// Fails on the gate before this, which parsed a line that names the call
+// without being its record once for each time it names it.
+test('time: a line that names the call many times before its own record is read in linear time', {timeout: 180_000}, (t2) => {
+  const root = makeRepo();
+  const input = {file_path: join(root, 'x.txt'), content: 'x'};
+  const id = 'toolu_many';
+  const run = (n) => {
+    const t = new Transcript(root).prompt();
+    t.push({type: 'data-flow-records', sessionId: 'sess-1', v: 1, records: Array.from({length: n}, () => ({toolUseId: id}))});
+    current(t, 'Write', input, {id});
+    const path = t.write();
+    return () => {
+      const g = gate(payload(t, path, 'Write', input, id, {cwd: root}), CLOCK_ENV);
+      assert.equal(g.reason, REASON_LOOKUP);
+      return g.ms;
+    };
+  };
+  const g = growth(run(1_250), run(5_000), run(1));
   t2.diagnostic(g.shown);
   assert.ok(g.ratio < 8, g.shown);
 });

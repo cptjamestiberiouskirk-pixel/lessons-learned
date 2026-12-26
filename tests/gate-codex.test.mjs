@@ -614,6 +614,27 @@ const growth = (small, full, fixed) => {
   return judge(S, {platform: process.platform, floor: FLOOR});
 };
 
+// PR 75's review, finding 1, as its probe ran it: one earlier command of many
+// newlines. See "time: a Bash command of many newlines" in tests/gate.test.mjs.
+test('time: a Codex command of many newlines is read in linear time', {timeout: 600_000}, (t2) => {
+  const root = makeRepo();
+  const run = (n) => {
+    const r = new Rollout(root).prompt();
+    r.ran(`echo dev/lessons.mjs${'\n'.repeat(n)}echo b`, {only: 'item'});
+    const p = patchOf(join(root, 'x.txt'));
+    r.calling('x');
+    const path = r.write();
+    return () => {
+      const g = gate(payload(r, path, 'apply_patch', p), {env: CLOCK_ENV});
+      assert.equal(g.reason, REASON_LOOKUP);
+      return g.ms;
+    };
+  };
+  const g = growth(run(100_000), run(400_000), run(1));
+  t2.diagnostic(g.shown);
+  assert.ok(g.ratio < 8, g.shown);
+});
+
 // Every command in the turn is a git command in the gated repo, so each one
 // is read. Fails on the codex-judge-quadratic mutant (dev/release-state.md),
 // which walks every earlier command of the turn again for each command.

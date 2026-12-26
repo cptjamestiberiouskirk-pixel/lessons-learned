@@ -90,12 +90,19 @@ const HEADING = '## The lessons check';
 const DENY_MARK = 'Lessons check (PLAYBOOK.md';
 const OFF = ' To turn this check off: LESSONS_GATE=off (see the lessons-learned README).';
 const REASON_LOOKUP = `${DENY_MARK}, 'The lessons check'): run \`node dev/lessons.mjs <2-4 topic words>\` from the repo's top folder and let it finish. Then, from the same folder, record the lessons that apply by the numbers it printed: \`node dev/lessons.mjs --checked section <number> lesson <number>\`, or \`node dev/lessons.mjs --checked none\`. Where its output doesn't name \`--checked\` (an older dev/lessons.mjs, which doesn't know the record), also write a short \`Lessons checked:\` line naming the lessons that apply, as your reply's text, and run the record as \`node dev/lessons.mjs --checked line\`. That script prints its usage for it, but the gate reads the record's command, not its output, so the record counts. Then retry. A new turn (any new message to you but a background task's notice) uses both up, and so does any command with a \`git commit\` or \`git push\` in it, even one that fails or never reaches it. If this deny comes back, do both again as above. If it still comes back, check that both finished before the call started and ran from the repo's top folder, with any \`cd\` there giving the path as its first argument (not a variable or \`$(...)\`).${OFF}`;
-// For a turn whose only lookups were each part of a longer command: the same
-// text, with what to do differently first.
-const REASON_ALONE = REASON_LOOKUP.replace(
+// For a turn whose only lookups don't count: the same text, with why not and
+// what to do differently first. The keys are what walk() and verdict() say of
+// a lookup.
+const notWhole = (why, how) => REASON_LOOKUP.replace(
   'run `node dev/lessons.mjs <2-4 topic words>` from',
-  "the lookup in this turn doesn't count, because it was piped, redirected or chained, so its output may have been cut. Run `node dev/lessons.mjs <2-4 topic words>` as its own command, not piped, redirected or chained (a plain `cd <folder> &&` before it and `2>&1` after it are fine), from",
+  `the lookup in this turn doesn't count, because ${why}. Run \`node dev/lessons.mjs <2-4 topic words>\` as its own command, ${how}, from`,
 );
+const NOT_WHOLE = {
+  joined: notWhole('it was piped, redirected or chained, so its output may have been cut', 'not piped, redirected or chained (a plain `cd <folder> &&` before it and `2>&1` after it are fine)'),
+  before: notWhole('a variable setting (such as `FOO=1`) or `time` came before it in its command', 'with nothing before it but, if needed, a plain `cd <folder> &&`'),
+  option: notWhole('an option before the script or the command (such as `node --check` or `bash -n`) can keep it from running or printing', 'with no option between `node` and `dev/lessons.mjs`'),
+  hidden: notWhole("it was started in the background, so the call didn't show its output", 'not in the background'),
+};
 const REASON_LINE = `${DENY_MARK}, 'The lessons check'): write a short \`Lessons checked:\` line naming the lessons that apply, as your reply's text, and retry. A line in thinking or a quoted mention doesn't count. Here a \`node dev/lessons.mjs --checked\` record doesn't count either: the call is in a repo other than the session's, or that repo's dev/lessons.mjs isn't this plugin's. A new turn (any new message to you but a background task's notice) uses the line up, and so does any command with a \`git commit\` or \`git push\` in it, even one that fails or never reaches it. If this deny comes back, write the line again, starting it with exactly \`Lessons checked:\`.${OFF}`;
 const REASON_LATE = `${DENY_MARK}, 'The lessons check'): the gate ran out of time before it could read this turn up to the call, so it denies the call rather than let it through unread. Retry it in the next turn. If this deny keeps coming back, tell the user that the gate runs out of time in this session.${OFF}`;
 const REASON_UNSEEN = `${DENY_MARK}, 'The lessons check'): the gate didn't find this call in the session's transcript in time, so it denies the call rather than let it through unread. Retry it as the only call in your next reply. If this deny keeps coming back, tell the user that the gate can't find calls in this session's transcript.${OFF}`;
@@ -127,12 +134,18 @@ const WAIT_UNTIL = lowered('LESSONS_GATE_WAIT_MS', POLL_UNTIL);
 let LIMIT = lowered('LESSONS_GATE_DEADLINE_MS', CODEX_DEADLINE);
 const LATE = new Error('out of time');
 // Called as the gate reads commands, before each repo lookup but the first,
-// as it waits for the call's record in Claude Code's transcript, and as it
-// looks there for the session's records; not as it reads the turn there or
-// in a Codex rollout. Past the deadline it
-// throws, and main() denies the call.
+// as it waits for the call's record in Claude Code's transcript, as it looks
+// there for the session's records, and as it reads and judges the turn there
+// or in a Codex rollout. Past the deadline it throws, and main() denies the
+// call.
 const inTime = () => {
   if (performance.now() > LIMIT) throw LATE;
+};
+// For a loop over the characters or lines of a text, which is as long as the
+// agent makes it: looks at the clock at every 65,536th call.
+let ticks = 0;
+const tick = () => {
+  if ((++ticks & 0xffff) === 0) inTime();
 };
 const HOME = process.env.HOME || process.env.USERPROFILE || null;
 
@@ -341,8 +354,10 @@ function exempt(given, target, root) {
 
 // Here-doc and here-string bodies are text, not commands. Both are found line
 // by line, so the work grows linearly with the command.
-function dropBodies(command, dialect, legacy, cr = false, linux = false) {
-  if (dialect === 'ps') return dropHereStrings(command, legacy, cr);
+// `found.odd` is set where pwsh may end a here-string elsewhere than here, or
+// nowhere (dropHereStrings).
+function dropBodies(command, dialect, legacy, cr = false, linux = false, found = {}) {
+  if (dialect === 'ps') return dropHereStrings(command, legacy, cr, found);
   if (dialect !== 'sh' || !command.includes('<<')) return command;
   const out = [];
   // Here-docs opened and not yet closed, in order; `next` is the one whose
@@ -352,6 +367,7 @@ function dropBodies(command, dialect, legacy, cr = false, linux = false) {
   let next = 0;
   const state = {stack: [], legacy, linux};
   for (const raw of command.split('\n')) {
+    tick();
     if (next < waiting.length) {
       const line = linux ? raw : raw.replace(/\r$/, '');
       if ((waiting[next].tabs ? line.replace(/^\t+/, '') : line) === waiting[next].tag) next++;
@@ -397,6 +413,7 @@ function hereTag(line, at, linux, look) {
     return null;
   };
   while (i < line.length) {
+    tick();
     if (dead[i]) return fail();
     passed.push(i);
     const c = line[i];
@@ -462,6 +479,7 @@ function hereDocs(line, state) {
   let arith = 0;
   let brackets = 0;
   for (let i = 0; i < line.length; i++) {
+    tick();
     const c = line[i];
     const top = st[st.length - 1];
     if (top === "'") {
@@ -524,6 +542,7 @@ function hereDocs(line, state) {
 function parens(text, from) {
   let depth = 1;
   for (let j = from; j < text.length; j++) {
+    tick();
     if (text[j] === '(') depth++;
     else if (text[j] === ')' && --depth === 0) return j;
   }
@@ -538,6 +557,7 @@ function parenEnds(text) {
   const ends = new Int32Array(text.length).fill(text.length);
   const open = [];
   for (let j = 0; j < text.length; j++) {
+    tick();
     if (text[j] === '(') open.push(j);
     else if (text[j] === ')' && open.length) ends[open.pop()] = j;
   }
@@ -578,6 +598,7 @@ const HEX = {x: /[0-9A-Fa-f]{1,2}/y, u: /[0-9A-Fa-f]{1,4}/y, U: /[0-9A-Fa-f]{1,8
 function ansiC(body) {
   let out = '';
   for (let j = 0; j < body.length; j++) {
+    tick();
     const c = body[j];
     const d = body[j + 1];
     if (c !== '\\' || d === undefined) {
@@ -786,6 +807,7 @@ const psSubText = (text) => text.replace(/[`"]"/g, '"');
 function codeAt(line, at, legacy) {
   const st = [];
   for (let i = 0; i < at; i++) {
+    tick();
     const c = line[i];
     const top = st[st.length - 1];
     if (top === "'") {
@@ -818,19 +840,30 @@ function codeAt(line, at, legacy) {
   return st.length === 0;
 }
 
+// The typographic quotes pwsh reads as ' and as " (its CharTraits; checked with
+// its own parser). The gate reads them as text, so where one could open or
+// close a string there, tokenize marks the command as one it can't tell.
+const PS_SINGLE = String.fromCharCode(0x2018, 0x2019, 0x201a, 0x201b);
+const PS_DOUBLE = String.fromCharCode(0x201c, 0x201d, 0x201e);
+const PS_QUOTES = PS_SINGLE + PS_DOUBLE;
+
 // PowerShell here-strings: a line ending in @' or @" outside quotes and
 // comments opens one, and a line starting with '@ or "@ closes it. The body
 // becomes '' on the opening line; one never closed is left as it was. With
 // `cr`, a CR with no LF after it ends a line too, as pwsh reads it; each
-// line keeps what ended it.
-function dropHereStrings(command, legacy, cr = false) {
+// line keeps what ended it. `found.odd` is set when one is never closed, which
+// pwsh runs nothing of, or when a line of a body starts with a typographic
+// quote and @, where pwsh closes it.
+function dropHereStrings(command, legacy, cr = false, found = {}) {
   if (!command.includes('@')) return command;
   const parts = command.split(cr ? /(\r(?!\n)|\n)/ : /(\n)/);
   const ends = parts.filter((_, k) => k % 2 === 1);
   const out = [];
   let open = null;
   for (const raw of parts.filter((_, k) => k % 2 === 0)) {
+    tick();
     if (open) {
+      if (raw[1] === '@' && PS_QUOTES.includes(raw[0])) found.odd = true;
       open.lines.push(raw);
       if (raw.startsWith(`${open.q}@`)) {
         out[open.at] += raw.slice(2).replace(/\r$/, '');
@@ -846,11 +879,15 @@ function dropHereStrings(command, legacy, cr = false) {
     } else out.push(raw);
   }
   if (open) {
+    found.odd = true;
     out.length = open.at;
     for (const line of open.lines) out.push(line);
   }
   return out.map((line, k) => line + (ends[k] ?? '')).join('');
 }
+
+// Whether `text` holds one of `chars`. Each is looked for once.
+const holdsAny = (text, chars) => [...chars].some((c) => text.includes(c));
 
 function tokenize(input, dialect, legacy = false, split = null) {
   // A CR, with `split`: Git Bash and cmd drop each one, bash on Linux reads
@@ -859,7 +896,8 @@ function tokenize(input, dialect, legacy = false, split = null) {
   const drop = split && (dialect === 'cmd' || (dialect === 'sh' && split.sh === 'git'));
   const cr = Boolean(split) && dialect === 'ps';
   const linux = Boolean(split) && dialect === 'sh' && split.sh === 'linux';
-  const s = dropBodies(drop ? input.replace(/\r/g, '') : input, dialect, legacy, cr, linux);
+  const bodies = {odd: false};
+  const s = dropBodies(drop ? input.replace(/\r/g, '') : input, dialect, legacy, cr, linux, bodies);
   // psKind's table of where each ( in s is balanced, found when first needed.
   let parenTable = null;
   const psEnds = () => (parenTable ??= parenEnds(s));
@@ -871,7 +909,10 @@ function tokenize(input, dialect, legacy = false, split = null) {
   // The end of the line `from` is on.
   const eol = (from) => {
     let k = from;
-    while (k < s.length && !isNl(k)) k++;
+    while (k < s.length && !isNl(k)) {
+      tick();
+      k++;
+    }
     return k;
   };
   const esc = dialect === 'ps' ? '`' : dialect === 'cmd' ? '^' : '\\';
@@ -879,8 +920,11 @@ function tokenize(input, dialect, legacy = false, split = null) {
   const subs = [];
   // What stands between or around the commands, in order: each separator, as
   // '&&', ';', a LF for a newline, or '|' for any other; '2>&1' for just that,
-  // and '>' for any other redirect; '?' for a case item or a quote left open.
-  const ops = [];
+  // and '>' for any other redirect; '?' for a case item, a quote left open, and
+  // in PowerShell a block comment, a here-string or a ${ left open, a
+  // typographic quote that could open or close a string, or --%, after which
+  // pwsh reads ' as text.
+  const ops = bodies.odd ? ['?'] : [];
   let words = [];
   let w = null;
   let dropNext = false;
@@ -912,6 +956,7 @@ function tokenize(input, dialect, legacy = false, split = null) {
   const end = () => {
     if (w && !dropNext) {
       if (dialect === 'sh') caseWord(w);
+      else if (dialect === 'ps' && w.text === '--%') ops.push('?');
       words.push(w);
     } else if (w) dropNext = false;
     w = null;
@@ -969,6 +1014,7 @@ function tokenize(input, dialect, legacy = false, split = null) {
     // "a"x is two words, and in "a"#b the # starts a comment.
     const ends = (j) => dialect === 'ps' && whole === j && s[j] !== '.' && s[j] !== '[' && !(s[j] === ':' && s[j + 1] === ':');
     for (let j = from; j < n; j++) {
+      tick();
       const c = s[j];
       const top = st[st.length - 1];
       if (top === "'" || top === "$'" || top === '"') {
@@ -1043,6 +1089,7 @@ function tokenize(input, dialect, legacy = false, split = null) {
     let depth = 1;
     let q = null;
     for (let j = from; j < n; j++) {
+      tick();
       const c = s[j];
       if (q) {
         if (c === q) q = null;
@@ -1076,9 +1123,8 @@ function tokenize(input, dialect, legacy = false, split = null) {
   // where the last ) did.
   let whole = -1;
   let after = -1;
-  let steps = 0;
   while (i < n) {
-    if ((++steps & 0xffff) === 0) inTime();
+    tick();
     const c = s[i];
     // In PowerShell a quoted string or a $( ) that starts a word ends it,
     // unless a member or an index follows: git "push"x is git, push and x
@@ -1141,6 +1187,7 @@ function tokenize(input, dialect, legacy = false, split = null) {
       let j = i + 2;
       let text = '';
       while (j < n && s[j] !== "'") {
+        tick();
         if (s[j] === '\\' && j + 1 < n) {
           text += s[j + 1];
           j += 2;
@@ -1156,6 +1203,7 @@ function tokenize(input, dialect, legacy = false, split = null) {
       let j = i + 1;
       let text = '';
       for (;;) {
+        tick();
         const k = s.indexOf("'", j);
         if (k < 0) {
           text += s.slice(j);
@@ -1172,6 +1220,7 @@ function tokenize(input, dialect, legacy = false, split = null) {
         j = k + 1;
         break;
       }
+      if (dialect === 'ps' && holdsAny(text, PS_SINGLE)) ops.push('?');
       add(text);
       i = j;
       if (fresh) whole = i;
@@ -1182,6 +1231,7 @@ function tokenize(input, dialect, legacy = false, split = null) {
       add('');
       let j = i + 1;
       while (j < n && s[j] !== '"') {
+        tick();
         if (s[j] === esc && dialect === 'ps' && !legacy && j + 1 < n) {
           // pwsh's escapes, `n and ` and a LF included, as psEscape reads them.
           const [text, len] = psEscape(s, j + 1);
@@ -1204,6 +1254,7 @@ function tokenize(input, dialect, legacy = false, split = null) {
           add('`', true);
           j = k < 0 ? n : k + 1;
         } else {
+          if (dialect === 'ps' && PS_DOUBLE.includes(s[j])) ops.push('?');
           add(s[j], dialect !== 'cmd' && isVar(j));
           j++;
         }
@@ -1226,6 +1277,7 @@ function tokenize(input, dialect, legacy = false, split = null) {
     // PowerShell's ${name} is one variable.
     if (dialect === 'ps' && c === '$' && s[i + 1] === '{') {
       const k = s.indexOf('}', i + 2);
+      if (k < 0) ops.push('?');
       add(s.slice(i, k < 0 ? n : k + 1), true);
       i = k < 0 ? n : k + 1;
       continue;
@@ -1317,6 +1369,7 @@ function tokenize(input, dialect, legacy = false, split = null) {
     if (dialect === 'ps' && c === '<' && s[i + 1] === '#') {
       end();
       const k = s.indexOf('#>', i + 2);
+      if (k < 0) ops.push('?');
       i = k < 0 ? n : k + 2;
       continue;
     }
@@ -1341,6 +1394,7 @@ function tokenize(input, dialect, legacy = false, split = null) {
       i++;
       continue;
     }
+    if (dialect === 'ps' && PS_QUOTES.includes(c)) ops.push('?');
     add(c);
     i++;
   }
@@ -1400,29 +1454,50 @@ function move(from, word) {
 // 2>&1 only, and newlines before or after it are nothing. Substitutions are
 // left out by the caller.
 function isOne(cmds, ops) {
-  const between = ops.filter((o) => o !== '2>&1');
-  while (between[0] === '\n') between.shift();
-  while (between[between.length - 1] === '\n') between.pop();
+  const all = ops.filter((o) => o !== '2>&1');
+  // The newlines at both ends come off with one slice. Taken off the front one
+  // at a time, each moves all that is left (400,000 of them took 35 s).
+  let from = 0;
+  let to = all.length;
+  while (from < to && all[from] === '\n') from++;
+  while (to > from && all[to - 1] === '\n') to--;
+  const between = all.slice(from, to);
   if (cmds.length === 1) return between.length === 0;
   if (cmds.length !== 2 || between.length !== 1 || !['&&', ';'].includes(between[0])) return false;
   const [first, ...args] = cmds[0];
-  const to = args.filter((a) => !a.text.startsWith('-') && a.text.toLowerCase() !== '/d');
-  return CD.has(program(first.text)) && to.length === 1 && !to[0].dyn;
+  const dirs = args.filter((a) => !a.text.startsWith('-') && a.text.toLowerCase() !== '/d');
+  return CD.has(program(first.text)) && dirs.length === 1 && !dirs[0].dyn;
 }
+
+// Whether every word between a shell's name and its command (-c, -Command,
+// /c) is an option known to leave the command running and printing. Any other,
+// such as bash -n, pwsh -Version or a script's name, may not.
+const SH_OPTION = /^(?:[-+][abcefhiklmopuvxBCEHPT]+|--(?:login|norc|noprofile|posix))$/;
+const PWSH_OPTION = /^-(?:no[a-z]+|l|login|mta|sta|ep|ex(?:ec[a-z]*)?)$/i;
+const CMD_OPTION = /^[/][/]?(?:[adqsu]|[efv]:(?:on|off))$/i;
+const runs = {
+  sh: (words) => words.every((a, k) => SH_OPTION.test(a.text) || (k > 0 && /^[-+][a-zA-Z]*o$/.test(words[k - 1].text) && /^(?:errexit|errtrace|nounset|pipefail|verbose|xtrace)$/.test(a.text))),
+  ps: (words) => words.every((a, k) => PWSH_OPTION.test(a.text) || (k > 0 && /^-e(?:p|x)/i.test(words[k - 1].text))),
+  cmd: (words) => words.every((a) => CMD_OPTION.test(a.text)),
+};
 
 // Each git commit or push and each lookup in a command, in order, with the
 // folder it runs in: git's -C <dir>, --work-tree or --git-dir, else the last
-// cd, Set-Location or pushd before it, else `cwd`. A lookup is `alone` when it
-// is the whole command (isOne), or the whole script of a shell that is
-// (Codex's records hold each command so): then nothing cut its output. A
-// keyword, a variable it is assigned to or a wrapper other than env before it
-// takes that away.
-function walk(command, dialect, cwd, out = [], depth = 0, legacy = false, split = null, outer = true) {
+// cd, Set-Location or pushd before it, else `cwd`. A lookup's `why` is null when
+// it is the whole command (isOne), or the whole script of a shell that is
+// (Codex's records hold each command so): then nothing cut its output. Else
+// it says why not, as a key of NOT_WHOLE: 'joined' when it is part of a longer
+// command, or has a keyword, a variable it is assigned to or a wrapper other
+// than env before it; 'before' for a variable setting or `time`; 'option' for
+// an option to node, the shell or env that may keep it from running or
+// printing. An option outranks the others, as such a lookup counts nowhere
+// (verdict). `around` is what the commands this one is in say.
+function walk(command, dialect, cwd, out = [], depth = 0, legacy = false, split = null, around = null) {
   if (depth > MAX_DEPTH || typeof command !== 'string') return out;
   inTime();
   const {cmds, subs, ops} = tokenize(command, dialect, legacy, split);
-  const one = outer && subs.length === 0 && isOne(cmds, ops);
-  for (const body of subs) walk(body, dialect, cwd, out, depth + 1, legacy, split, false);
+  const part = around ?? (subs.length === 0 && isOne(cmds, ops) ? null : 'joined');
+  for (const body of subs) walk(body, dialect, cwd, out, depth + 1, legacy, split, part);
   let cur = cwd;
   let prev;
   const stack = [];
@@ -1432,6 +1507,8 @@ function walk(command, dialect, cwd, out = [], depth = 0, legacy = false, split 
     cur = to;
   };
   for (const words of cmds) {
+    // Each command may join and resolve a path of up to MAX_PATH characters.
+    inTime();
     if (words === SUB_OPEN) {
       scopes.push([cur, prev]);
       continue;
@@ -1441,20 +1518,20 @@ function walk(command, dialect, cwd, out = [], depth = 0, legacy = false, split 
       continue;
     }
     let k = 0;
-    let alone = one;
+    let why = part;
     // A folder for this one command (env -C, wsl --cd).
     let here = cur;
     for (;;) {
       const t = words[k]?.text;
       if (t === undefined) break;
       if (assignment(t) || KEYWORDS.has(t)) {
-        alone = false;
+        why ??= assignment(t) || t === 'time' ? 'before' : 'joined';
         k++;
         continue;
       }
       // PowerShell: $out = git ..., $null = git push, $x+=git ...
       if (dialect === 'ps' && t.startsWith('$')) {
-        alone = false;
+        why ??= 'joined';
         if (/^([-+*/%]|\?\?)?=$/.test(words[k + 1]?.text ?? '')) {
           k += 2;
           continue;
@@ -1476,10 +1553,12 @@ function walk(command, dialect, cwd, out = [], depth = 0, legacy = false, split 
       const wrapper = program(t);
       if (WRAPPERS.has(wrapper)) {
         const takesValue = WRAPPERS.get(wrapper);
-        if (wrapper !== 'env') alone = false;
+        if (wrapper !== 'env') why ??= 'joined';
         k++;
         while (k < words.length && (words[k].text.startsWith('-') || (wrapper === 'env' && assignment(words[k].text)))) {
+          inTime();
           const o = words[k].text;
+          if (wrapper === 'env' && !/^(?:-C|--chdir(?:=.*)?)$/s.test(o)) why = assignment(o) ? (why ?? 'before') : 'option';
           if ((wrapper === 'env' && (o === '-C' || o === '--chdir')) || (wrapper === 'wsl' && o === '--cd')) here = move(here, words[k + 1]);
           else if (wrapper === 'env' && o.startsWith('--chdir=')) here = move(here, {text: o.slice(8), dyn: words[k].dyn});
           if (takesValue && takesValue.test(o)) k++;
@@ -1496,14 +1575,14 @@ function walk(command, dialect, cwd, out = [], depth = 0, legacy = false, split 
     if (SH.has(name) || PWSH.has(name) || name === 'cmd') {
       if (SH.has(name)) {
         const at = args.findIndex((a) => /^-[A-Za-z]*c[A-Za-z]*$/.test(a.text));
-        if (at >= 0 && args[at + 1]) walk(args[at + 1].text, 'sh', here, out, depth + 1, legacy, split, alone);
+        if (at >= 0 && args[at + 1]) walk(args[at + 1].text, 'sh', here, out, depth + 1, legacy, split, runs.sh(args.slice(0, at + 1)) ? why : 'option');
       } else if (PWSH.has(name)) {
         const at = args.findIndex((a) => /^-(c|command|co|com|comm|comma|comman)$/i.test(a.text));
-        if (at >= 0) walk(args.slice(at + 1).map((a) => a.text).join(' '), 'ps', here, out, depth + 1, legacy, split, alone);
+        if (at >= 0) walk(args.slice(at + 1).map((a) => a.text).join(' '), 'ps', here, out, depth + 1, legacy, split, runs.ps(args.slice(0, at)) ? why : 'option');
       } else {
         // cmd /c, or cmd //c as Git Bash spells it.
         const at = args.findIndex((a) => /^\/\/?[ck]$/i.test(a.text));
-        if (at >= 0) walk(args.slice(at + 1).map((a) => a.text).join(' '), 'cmd', here, out, depth + 1, legacy, split, alone);
+        if (at >= 0) walk(args.slice(at + 1).map((a) => a.text).join(' '), 'cmd', here, out, depth + 1, legacy, split, runs.cmd(args.slice(0, at)) ? why : 'option');
       }
       continue;
     }
@@ -1527,6 +1606,7 @@ function walk(command, dialect, cwd, out = [], depth = 0, legacy = false, split 
       let gitDir = null;
       let i = 0;
       while (i < args.length && args[i].text.startsWith('-')) {
+        inTime();
         const t = args[i].text;
         const eq = t.indexOf('=');
         const key = eq > 0 ? t.slice(0, eq) : t;
@@ -1551,6 +1631,9 @@ function walk(command, dialect, cwd, out = [], depth = 0, legacy = false, split 
     if (name === 'node') {
       const at = args.findIndex((a) => !a.text.startsWith('-'));
       if (at < 0 || program(args[at].text) !== 'lessons.mjs') continue;
+      // --check only parses the script, -v prints a version, and others load
+      // code or print something else. A lone -- ends node's options.
+      if (args.slice(0, at).some((a) => a.text !== '--')) why = 'option';
       let word = false;
       let checked = false;
       let mode = false;
@@ -1573,7 +1656,7 @@ function walk(command, dialect, cwd, out = [], depth = 0, legacy = false, split 
       // one, or with one that can't be told.
       if (word && !mode) {
         const dir = dirs.length === 1 && dirs[0] !== undefined && !dirs[0].dyn && dirs[0].text !== '' && dirs[0].text !== '-' ? move(here, dirs[0]) : null;
-        out.push({kind: checked ? 'record' : 'lookup', script: args[at].dyn ? null : move(here, args[at]), dir, alone});
+        out.push({kind: checked ? 'record' : 'lookup', script: args[at].dyn ? null : move(here, args[at]), dir, why});
       }
     }
   }
@@ -1620,6 +1703,7 @@ function lineEnd(text, i) {
 const lineBreak = (c) => c === '\n' || c === '\r' || c === LS || c === PS;
 function hasLine(text) {
   for (let at = text.indexOf(LINE_WORDS); at >= 0; at = text.indexOf(LINE_WORDS, at + 1)) {
+    tick();
     if (!lineEnd(text, at + LINE_WORDS.length)) continue;
     let j = at - 1;
     while (j >= 0 && !lineBreak(text[j]) && /[\s>*_#-]/.test(text[j])) j--;
@@ -1716,9 +1800,13 @@ async function waitForCall(fd, id) {
         }
         const b = buf.indexOf(10, i);
         const r = parse(buf.subarray(a, b < 0 ? buf.length : b));
-        if (!r || r.type !== 'assistant') continue;
-        if (blocks(r).some((x) => x.type === 'tool_use' && x.id === id)) return from + (b < 0 ? buf.length : b + 1);
-        odd = true;
+        const asst = r !== null && r.type === 'assistant';
+        if (asst && blocks(r).some((x) => x.type === 'tool_use' && x.id === id)) return from + (b < 0 ? buf.length : b + 1);
+        if (asst) odd = true;
+        // The next look starts after this line: it is parsed once, however
+        // many times it names the call.
+        if (b < 0) break;
+        i = b;
       }
       if (!grow || win >= MAX_WINDOW) break;
       win = Math.min(win * 4, MAX_WINDOW);
@@ -1859,6 +1947,7 @@ function readBack(fd, size, take) {
   let carry = Buffer.alloc(0);
   let read = 0;
   outer: while (pos > 0 && read < MAX_WINDOW) {
+    inTime();
     const n = Math.min(CHUNK, pos, MAX_WINDOW - read);
     pos -= n;
     read += n;
@@ -1892,18 +1981,23 @@ function readBack(fd, size, take) {
 function notRun(records) {
   const ids = new Set();
   for (const r of records) {
+    inTime();
     if (r.type !== 'user') continue;
     for (const b of blocks(r)) {
       if (b.type !== 'tool_result') continue;
       const c = b.content;
       const text = typeof c === 'string' ? c : Array.isArray(c) ? c.map((x) => (x && typeof x.text === 'string' ? x.text : '')).join('\n') : '';
       const refused = typeof r.toolDenialKind === 'string' && r.toolDenialKind !== '';
-      const ours = b.is_error === true && [REASON_LOOKUP, REASON_ALONE, REASON_LINE, REASON_LATE, REASON_UNSEEN, ...OLD_REASONS].some((x) => text.includes(x));
+      const ours = b.is_error === true && [REASON_LOOKUP, ...Object.values(NOT_WHOLE), REASON_LINE, REASON_LATE, REASON_UNSEEN, ...OLD_REASONS].some((x) => text.includes(x));
       if (refused || ours || (b.is_error === true && text.trimStart().startsWith('<tool_use_error>'))) ids.add(b.tool_use_id);
     }
   }
   return ids;
 }
+
+// Whether a Claude Code shell call was started in the background: its result
+// then holds no output of the command. Any value but one that says no counts.
+const inBackground = (input) => ![undefined, null, false, 'false'].includes(input.run_in_background);
 
 // Whether the turn holds the line, and a lookup of the session repo's script,
 // after its last commit or push to a gated repo (a call that never ran
@@ -1916,6 +2010,7 @@ function judge(records, id, ctx) {
   const skip = notRun(records);
   const v = verdict(ctx);
   for (const r of records) {
+    inTime();
     if (r.type !== 'assistant') continue;
     const rcwd = typeof r.cwd === 'string' && isAbsolute(r.cwd) && !unc(r.cwd) ? r.cwd : ctx.cwd;
     for (const b of blocks(r)) {
@@ -1925,7 +2020,7 @@ function judge(records, id, ctx) {
         if (b.id === id) return v.finish();
         if (skip.has(b.id) || !SHELL_TOOLS.has(b.name) || !b.input || typeof b.input.command !== 'string') continue;
         ctx.seen.note(b.input.command);
-        v.ran(ctx.read(b.input.command, dialectOf(b.name), rcwd));
+        v.ran(ctx.read(b.input.command, dialectOf(b.name), rcwd), inBackground(b.input));
       }
     }
   }
@@ -1937,26 +2032,29 @@ function judge(records, id, ctx) {
 // run with the session repo's own script counts as the line. A commit or push
 // to a gated repo uses up the line and the lookup. Last, the current call: a
 // lookup or record before its first such commit or push counts. A lookup in an
-// earlier call counts only when it was the whole command (`alone`): one that
-// was piped, redirected or chained may have shown the session only part of its
-// output. `cut` is set when such a lookup is the only kind there is.
+// earlier call counts only when it was the whole command (its `why` is null)
+// and not in the background: one that was piped, redirected or chained may
+// have shown the session only part of its output. A lookup behind an option
+// that may keep it from running counts nowhere. When only lookups that don't
+// count are there, `cut` says why the last of them doesn't.
 function verdict(ctx) {
   let line = false;
   let lookup = false;
-  let part = false;
-  const apply = (events, stopAtGated) => {
+  let part = null;
+  const apply = (events, stopAtGated, hidden = false) => {
     for (const e of events) {
+      inTime();
       if (e.kind === 'lookup') {
         if (!ctx.isScript(e.script, e.dir)) continue;
-        if (e.alone || stopAtGated) lookup = true;
-        else part = true;
+        if (e.why !== 'option' && (stopAtGated || (e.why === null && !hidden))) lookup = true;
+        else part = e.why ?? 'hidden';
       } else if (e.kind === 'record') {
         if (ctx.isScript(e.script, e.dir)) line = true;
       } else if (ctx.gated(e.dir)) {
         if (stopAtGated) return;
         line = false;
         lookup = false;
-        part = false;
+        part = null;
       }
     }
   };
@@ -1964,10 +2062,10 @@ function verdict(ctx) {
     text: (text) => {
       if (hasLine(text)) line = true;
     },
-    ran: (events) => apply(events, false),
+    ran: (events, hidden) => apply(events, false, hidden),
     finish: () => {
       if (ctx.current) apply(ctx.current, true);
-      return {line, lookup, cut: part && !lookup};
+      return {line, lookup, cut: lookup ? null : part};
     },
   };
 }
@@ -2016,6 +2114,7 @@ function patchTargets(patch) {
   const out = [];
   let parts = 0;
   for (const raw of patch.split('\n')) {
+    tick();
     const m = PATCH_FILE.exec(raw);
     if (!m) continue;
     // trim also takes off a CR before the line break.
@@ -2092,6 +2191,7 @@ const texts = (content) => (Array.isArray(content) ? content.filter((c) => c && 
 function judgeCodex(records, turnId, ctx) {
   const v = verdict(ctx);
   for (const r of records) {
+    inTime();
     const q = r.payload;
     // An event of another turn, should one be here, is not this turn's.
     if (q.turn_id !== undefined && q.turn_id !== turnId) continue;
@@ -2235,6 +2335,7 @@ async function main() {
       currentSplit[k] = at === k ? walk(command, dialect, cwd, [], 0, false, x) : at < 0 ? current : currentSplit[at];
     });
     for (const e of [current, currentLegacy, ...currentSplit].flat()) {
+      inTime();
       const root = e.kind === 'git' ? gatedRoot(e.dir) : null;
       if (root) roots.add(root);
     }
@@ -2301,21 +2402,22 @@ async function main() {
     return m.by.get(key);
   };
   for (const c of [ctx, ctxLegacy, ...ctxSplit]) c.read = reader(c);
-  // Where each reading finds only lookups that were part of a longer command,
-  // the deny says so (`cut`); it stops at the first that fails otherwise.
-  let cut = true;
+  // Where each reading finds only lookups that don't count, the deny says why
+  // (`cut`), as the first reading has it; it stops at the first that fails
+  // otherwise.
+  let cut;
   const pass = (judgeWith) => {
     let ok = true;
     for (const c of [ctx, ctxLegacy, ...ctxSplit]) {
       if (c.split && !seen.any) continue;
       const v = judgeWith(c);
       if (!v.line || (needLookup && !v.lookup)) ok = false;
-      if (!v.cut) cut = false;
-      if (!ok && !cut) break;
+      cut = v.cut === null || cut === null ? null : (cut ?? v.cut);
+      if (!ok && cut === null) break;
     }
     return ok;
   };
-  const reason = () => (!needLookup ? REASON_LINE : cut ? REASON_ALONE : REASON_LOOKUP);
+  const reason = () => (!needLookup ? REASON_LINE : cut ? NOT_WHOLE[cut] : REASON_LOOKUP);
   const modern = typeof p.prompt_id === 'string' && p.prompt_id !== '';
   const fd = openSync(tp, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
   try {

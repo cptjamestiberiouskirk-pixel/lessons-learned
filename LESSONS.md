@@ -2,7 +2,7 @@
 
 A dated log of what went wrong while working on the lessons-learned plugin, newest first. For development only: it sits outside `plugins/lessons-learned`, so an installed plugin never includes it. When to add, promote or close an entry: `PLAYBOOK.md`, "The lessons check".
 
-Budget: lessons 40000, section 1600
+Budget: lessons 42000, section 1600
 
 Format, checked by `node dev/lessons.mjs --check`. A field's text may go on over indented lines.
 
@@ -19,6 +19,20 @@ Format, checked by `node dev/lessons.mjs --check`. A field's text may go on over
 A good entry: its rule says what to do next time, and someone who wasn't in the session can follow it. It is about this project, not general advice. Its evidence can be checked later: a commit, a test's name, or a file in backticks by its path from the repo root, with `, search "text"` for text the file holds on one line, at most 200 UTF-16 units, where an emoji counts as two (`node dev/lessons.mjs --stale` checks both). A name counts as a file only if it holds a `/` or ends in an extension that starts with a letter (`.md`, not `.7z`), and has only letters, digits, `.`, `_`, `-` and `/`: `Makefile` alone, or `app/[id]/page.tsx`, is skipped. And no open lesson covers it already: look it up first. If one does, that lesson has now been seen a second time, so promote it (`PLAYBOOK.md`, "The lessons check", step 5).
 
 A rule that a test or a hook can check is better checked than written again. When you add or promote a lesson, write that test or hook where one is possible, and name it in Enforced by, so a lookup shows it. A lesson is closed only with a test or hook there that checks its whole rule: `--check` reports a closed lesson whose Enforced by says hand. `node dev/lessons.mjs --review` proposes lessons to promote together and to close, and changes nothing.
+
+## 2026-12-26: Asking the release check for its help ran the whole check
+- What went wrong: I ran `node dev/release-check.mjs --help` to see its options, on a busy PC where another session held the test lock. It has no help and started every check. I stopped it after about two minutes, with no result.
+- Why: I took for granted that the script knows `--help`.
+- Rule going forward: to learn a dev script's options, read its `process.argv` lines or the comment at its top. Don't run it with a flag you haven't seen there.
+- Evidence: `dev/release-check.mjs`, search "--allow-skip"
+- Status: open
+
+## 2026-12-26: The gate's whole-command rule went in with a loop that was quadratic in newlines
+- What went wrong: `isOne`, new in PR 75, took the newlines at a command's start off a list with `shift`, one at a time, and never looked at the clock. A review found it before the merge: 400,000 newlines in one earlier command took the gate 35 seconds, past the 10 seconds after which Codex lets the call run.
+- Why: `shift` moves all that is left of a long list each time. The PR's tests were about which forms count, and none timed the new loop.
+- Rule going forward: a change to the gate that adds a loop over something as long as a command or a turn gets a timing test for that loop in the same change, and the loop looks at the clock (`tick` or `inTime`). Items come off the front of a list with an index and one `slice`, never with `shift` in a loop.
+- Evidence: `tests/gate.test.mjs`, search "command of many newlines is read in linear time"
+- Status: open
 
 ## 2026-12-14: Two runs of an uncatchable mutant used an unchanged copy
 - What went wrong: in Q255 my script to change a mutant in a WSL copy of `dev/mutants.mjs` matched nothing, twice. The bash line ran it anyway, and it read "caught".
@@ -503,7 +517,7 @@ A rule that a test or a hook can check is better checked than written again. Whe
 - What went wrong: in Q83, after round 3's code reviewer handed back its report, five Edits of the hook were denied with the gate's lookup reason. A lookup had run in that turn. The session ran it again, was denied again, and took the gate to be at fault. Its `Lessons checked:` line was in its thinking only, never in its reply's text. After this entry was written, two Edits of `PLAYBOOK.md` were denied the same way. The next one, after a line written in the reply's text, passed. Then a second commit in a row was denied with a line in text, as the commit before it had used up the lookup. In Q87 round 4's fix (the Q87 session's transcript, lines 61717 to 61997), three messages that held a paragraph and then the line were recorded with the paragraph as thinking and without the line. The gate denied 9 of the first two messages' 11 calls. The line written alone, in the next message, was recorded as text, and its 9 calls and the third message's 13 passed. Q87's review round 2 had shown that a new turn, which a hand-back starts, uses up the lookup as well as the line.
 - Why: CONFIRMED from the transcript and the installed gate's code. In this repo the deny names the lookup when either the lookup or the line is missing. A subagent's hand-back starts a turn (its record's `origin.kind` is `peer`), and the gate takes only a task notification as a wake-up that goes on with the turn before, so the line was needed again. The gate's `verdict` also clears the line and the lookup after each commit or push to a gated repo.
 - Rule going forward: when the gate denies a call in this repo, check both the lookup and a `Lessons checked:` line in the reply's text just before the call, not in thinking. After a subagent's hand-back or another session's message, write the line again before the next gated call. A commit or a push uses up both, so run the lookup and write the line again before the next gated call.
-- Evidence: `plugins/lessons-learned/hooks/lessons-gate.mjs`, search "? REASON_LINE : cut ? REASON_ALONE : REASON_LOOKUP"
+- Evidence: `plugins/lessons-learned/hooks/lessons-gate.mjs`, search "? REASON_LINE : cut ? NOT_WHOLE[cut] : REASON_LOOKUP"
 - Status: promoted to PLAYBOOK "Working with the lessons gate"
 
 ## 2026-11-25: A copy of the old hook went through a pipe, against a PLAYBOOK step
