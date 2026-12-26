@@ -35,7 +35,7 @@ lessons-learned stores the record in the project itself, as ordinary text files 
 It has two parts:
 
 1. The files that setup adds to your project. They work on their own, with no plugin installed. An agent follows them because the project's instruction file tells it to.
-2. A plugin for Claude Code and a plugin for Codex. Each one contains a setup command that adds the files for you, and two hooks (the Claude Code one has two more, each opt-in: the scope check and the done gate). A hook is a small program that the agent's app runs automatically before or after the agent uses a tool. One hook (the lessons gate) refuses to let the agent edit a file, run `git commit` or run `git push` until it has looked up the rules. The other hook (the lint hook) checks a lesson right after the agent writes it, and tells the agent what's wrong with it.
+2. A plugin for Claude Code and a plugin for Codex. Each one contains a setup command that adds the files for you, and two hooks (the Claude Code one has two more, each opt-in: the scope check and the done gate). A hook is a small program that the agent's app runs automatically before or after the agent uses a tool, or when a turn ends. One hook (the lessons gate) refuses to let the agent edit a file, run `git commit` or run `git push` until it has looked up the rules. The other hook (the lint hook) checks a lesson right after the agent writes it, and tells the agent what's wrong with it.
 
 ## Words used in this README
 
@@ -50,7 +50,7 @@ It has two parts:
 | The lessons check | The first section of `PLAYBOOK.md`. It lists the steps an agent takes before it changes code, runs a test it will report on, commits or pushes. |
 | Lookup | Running `node dev/lessons.mjs` with a few words about the task, to print the lessons and playbook sections that match those words. |
 | Record | Running `node dev/lessons.mjs --checked ...` with the numbers the lookup printed, to write down which lessons and sections apply to the task. |
-| Hook | A program that Claude Code or Codex runs by itself before or after the agent uses a tool. A hook that runs before can refuse the tool call. |
+| Hook | A program that Claude Code or Codex runs by itself before or after the agent uses a tool, or when a turn ends. A hook that runs before can refuse the tool call. |
 | Plugin | An add-on you install into Claude Code or Codex. It brings commands (called skills) and hooks. |
 | Node.js | A program that runs JavaScript files on your computer. The script `dev/lessons.mjs` and the hooks need it. |
 | Terminal | The window where you type commands, such as Terminal on macOS, PowerShell 7 or Windows Terminal on Windows, or any shell on Linux. |
@@ -456,24 +456,26 @@ Code folders:
 - `tests/`
 ```
 
-- Only list items that start with a code span are read. One with no space that ends in `/` is a code folder. Any other is a test command.
-- A command counts when it starts with the listed words, so `npm test -- --watch=false` counts for `npm test`. A last word that ends in `/` stands for any path under that folder. A listed command that sets a variable, joins commands or starts a shell (`CI=1 npm test`, `cd app && npm test`, `bash -c "npm test"`) counts only where a command begins with it exactly as listed, so `cd app` or `npm test` alone doesn't count for it.
+- Only list items that start with a code span are read. One with no space that ends in `/` is a code folder. Any other is a test command. An item with `<` or `>` in it (a placeholder or a redirect, such as `npm test 2>&1`), or over 500 characters, is ignored, and so is a folder with a `..` part. If no command is left, the gate is off.
+- A command counts when it starts with the listed words, so `npm test -- --watch=false` counts for `npm test`. A last word that ends in `/` stands for any path under that folder. A program listed by its bare name (`npm`) also counts as `npm.cmd` or by its full path. One listed with a path or a script's extension (`./test`, `run.sh`) counts only as that file.
+- A listed command that sets a variable, joins commands, starts a shell or opens with a bracket or PowerShell's `&` (`CI=1 npm test`, `cd app && npm test`, `bash -c "npm test"`, `(cd app && npm test)`, `& .\dev\check.ps1`) counts only where a command begins with it exactly as listed, so `cd app` or `npm test` alone doesn't count for it.
 - Any file in a listed folder is code, notes and HTML included. With no folders listed, every file in the repo is code except `.md`, `.markdown`, `.txt`, `.htm` and `.html`.
 
 To turn it off in one repo, remove the section. To turn it off everywhere, set `LESSONS_DONE_GATE=off` as below.
 
 What it doesn't see:
 
-- Whether the test passed, covered the change, or ran after the last edit. Any listed command that started in the turn counts, also in the background, and also one that failed.
+- Whether the test passed, covered the change, or ran after the last edit. Any listed command that started in the turn counts, also in the background, and also one that failed. A background task's notice starts a new turn, so a test run before the notice doesn't count for changes after it.
 - A test started by a script or a variable, or by a tool other than Bash, PowerShell and Monitor. List the script too. A turn that ends while its test is still to come is asked as well.
 - A file changed by a shell command that Claude Code didn't record as changed, or changed through another tool. Files that a call with a git merge, pull, checkout, switch, rebase, reset, restore, stash, cherry-pick or revert changed don't count.
-- Subagents. Their own turns are not checked, and a change made only by a subagent doesn't count for the main session.
+- Subagents. Their own turns are not checked, and a change made only by a subagent doesn't count for the main session. A test only a subagent ran doesn't count either.
 - A turn longer than 32 MB of transcript: it passes.
 - Code changed in an earlier turn. The gate reads back only to the turn's start, so when you interrupt a turn that changed code and then say "continue", a turn with no change of its own gets no ask.
 - A file outside the session's own repo: the one whose `.git` is nearest at or above the session's current folder. A change in another repo, or in another worktree of the same one, gets no ask.
 - What the reply says. A reply that already gives the reason no test ran is still asked once.
 - Code changed after another Stop hook has blocked the stop. `stop_hook_active` is then true, and the gate lets every such stop through. It keeps no record of its own, so that it never asks twice in a row rests on Claude Code sending that field.
 - Some test runs that are written another way, which cost one extra ask: a path that differs from the listed one (`node --test tests` for a listed `node --test tests/`), a word such as `sudo` or `wsl` in front, or a command on a line after a `<<` that starts no here-document, as in `$((1<<2))`.
+- What a real shell would make of a command. The gate reads the command's text by plain rules, so it can misread an unusual form. Mostly that costs one extra ask although the test ran: `cmd //c "npm test"` in Git Bash, a test given to `bash` in a here-document, or `time CI=1 npm test` where `CI=1 npm test` is listed. More rarely, a command counts although no test ran: `echo $(date) npm test`, or `npm test` on a line of its own inside a PowerShell block comment (`<# ... #>`).
 - Who wrote the list. A repo can bring this section in its own `PLAYBOOK.md`, and the message then tells the agent to run a test command listed there. The gate itself runs nothing, and Claude Code's normal permission check still applies to the command.
 
 A known clash: Claude Code sets `stop_hook_active` on every stop that follows a block. If you have another Stop hook that skips its check when `stop_hook_active` is true, it doesn't check the reply written after the done gate has asked. Change that hook first, or leave the done gate off in that repo.
@@ -590,7 +592,7 @@ The [Elephant-Goldfish Model](https://github.com/google/elephant-goldfish-model)
 | Path | What's in it |
 |---|---|
 | `plugins/lessons-learned/` | The Claude Code plugin: the setup and review skills, its four hooks with `hooks/hooks.json`, the three templates, and `agents/refuter.md`, the tool-less agent the review uses. Next to the setup skill's `SKILL.md` are four files it reads when a step names them: `commands.md`, `releases.md`, `offers.md` and `other-plugins.md`. |
-| `plugins/lessons-learned-codex/` | The Codex plugin, which Antigravity also accepts: the same gate, lint hook and templates (not the scope check), its own setup skill (with the same four files beside it), its own review skill, which starts no other agent, and its own `hooks/hooks.json`. |
+| `plugins/lessons-learned-codex/` | The Codex plugin, which Antigravity also accepts: the same gate, lint hook and templates (not the scope check or the done gate), its own setup skill (with the same four files beside it), its own review skill, which starts no other agent, and its own `hooks/hooks.json`. |
 | `.claude-plugin/`, `.agents/plugins/` | The Claude Code and Codex marketplace files. |
 | `docs/` | The images in this README: the animated icon, the badges, the terminal recording (`hero-demo.svg`), the four feature screens and the architecture diagram. They're left out of release archives. |
 | `dev/lessons.mjs` | This repo's own copy of the script. It's the same text as the two templates. |
