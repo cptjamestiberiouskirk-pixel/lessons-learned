@@ -103,6 +103,8 @@ const NOT_WHOLE = {
   wrapper: notWhole('another program (such as `timeout` or `nohup`) ran it, which can stop it early or send its output elsewhere', 'with no other program before `node`'),
   option: notWhole('an option before the script or the command (such as `node --check` or `bash -n`) can keep it from running or printing', 'with no option between `node` and `dev/lessons.mjs`'),
   hidden: notWhole("it was started in the background, so the call didn't show its output", 'not in the background'),
+  failed: notWhole('the call that ran it ended with an error', 'and see that the call ends without one'),
+  cut: notWhole("the call's result doesn't show its output up to its last line, so it failed or its output was cut", 'with no other command in the call'),
   moved: notWhole('Claude Code moved it to the background before it ended, so the call may not have shown its output', 'and let it finish'),
 };
 const REASON_LINE = `${DENY_MARK}, 'The lessons check'): write a short \`Lessons checked:\` line naming the lessons that apply, as your reply's text, and retry. A line in thinking or a quoted mention doesn't count. Here a \`node dev/lessons.mjs --checked\` record doesn't count either: the call is in a repo other than the session's, or that repo's dev/lessons.mjs isn't this plugin's. A new turn (any new message to you but a background task's notice) uses the line up, and so does any command with a \`git commit\` or \`git push\` in it, even one that fails or never reaches it. If this deny comes back, write the line again, starting it with exactly \`Lessons checked:\`.${OFF}`;
@@ -1480,66 +1482,92 @@ function folders(args, dialect) {
   return out;
 }
 
-// What a command next to a lookup can print, in characters: a number for the
-// few known to print little and to leave the lookup's output alone, and
-// Infinity for any other. Such a one may print so much that the tool cuts the
-// output (cat, rg, git log), clear it (clear), send it elsewhere (exec), hide
-// how the lookup ended (exit 0, true) or change what node runs (alias, a
-// variable setting). A name with a folder before it is some other program.
-const LITTLE = 300; // characters of a folder, a date, or a cd's error
-const MAX_BESIDE = 3000; // characters all commands beside a lookup may print
-function prints(words, dialect) {
+// Whether a command next to a lookup is one of the few that can't print a
+// lookup's last line or change how the lookup runs. That line holds a ';', so
+// none of the words of echo, printf or cd may. What $PWD, pwd and a date print
+// can't begin or complete such a line. A name with a folder before it is some
+// other program.
+function quiet(words, dialect) {
   const [first, ...args] = words;
-  if (first.dyn) return Infinity;
+  if (first.dyn) return false;
+  for (const a of args) {
+    tick();
+    if (a.text.includes(';')) return false;
+  }
   const name = dialect === 'sh' ? first.text : first.text.toLowerCase();
   if (CD.has(name)) {
     const [to, more] = folders(args, dialect);
-    if (to === undefined || more !== undefined || to.text === '-') return Infinity;
+    if (to === undefined || more !== undefined || to.text === '-') return false;
     const here = dialect === 'ps' ? /^\$(?:pwd(?:\.path)?|\{pwd\})$/i : /^\$(?:PWD|\{PWD\})$/;
-    return !to.dyn || (dialect !== 'cmd' && here.test(to.text)) ? LITTLE : Infinity;
+    return !to.dyn || (dialect !== 'cmd' && here.test(to.text));
   }
-  let size = LITTLE;
-  for (const a of args) {
-    tick();
-    size += a.text.length;
-  }
-  if (size > MAX_BESIDE || dialect === 'cmd') return Infinity;
+  if (dialect === 'cmd') return false;
   const ps = dialect === 'ps';
   if (name === 'echo' || (ps ? name === 'write-output' || name === 'write-host' : name === 'printf')) {
     for (const a of args) {
-      // The exit code and the folder are short. Any other variable may not be.
+      // Any variable but the exit code and the folder may hold a lookup's text.
       let t = a.text;
       if (a.dyn) {
-        t = t.replace(ps ? /\$(?:\?|lastexitcode\b|pwd\b)/gi : /\$(?:\?|PWD\b)/g, () => {
-          size += LITTLE;
-          return '';
-        });
-        if (/[$`]/.test(t)) return Infinity;
+        t = t.replace(ps ? /\$(?:\?|lastexitcode\b|pwd\b)/gi : /\$(?:\?|PWD\b)/g, '');
+        if (/[$`]/.test(t)) return false;
       }
       // A control character can clear a screen. So can an escape that echo -e
       // or printf reads, and bash makes many words of {1..9999} or a *.
       // A CR only goes back to its own line's start.
-      if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(t)) return Infinity;
-      if (ps ? t.startsWith('@') : /\\(?![nt])|[*?[{]/.test(t) || (name === 'printf' && /%(?![sd%])/.test(t))) return Infinity;
+      if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(t)) return false;
+      if (ps ? t.startsWith('@') : /\\(?![nt])|[*?[{]/.test(t) || (name === 'printf' && (/%(?![sd%])/.test(t) || t.startsWith('-')))) return false;
     }
-    return size > MAX_BESIDE ? Infinity : size;
+    return true;
   }
-  if (args.some((a) => a.dyn)) return Infinity;
-  if (name === 'pwd' || (ps && (name === 'get-location' || name === 'get-date' || name === 'test-path'))) return size;
-  // GNU date pads to a width (%9999Y) and reads a file's lines (-f).
-  if (name === 'date' && !ps) return args.every((a) => /^\+(?:%[A-Za-z]|[-:_ T./])*$/.test(a.text)) ? size : Infinity;
-  if (POP.has(name) && args.length === 0) return size;
-  return Infinity;
+  if (args.some((a) => a.dyn)) return false;
+  if (name === 'pwd' || (ps && (name === 'get-location' || name === 'get-date' || name === 'test-path'))) return true;
+  // GNU date reads a file's lines with -f.
+  if (name === 'date' && !ps) return args.every((a) => /^\+(?:%[A-Za-z]|[-:_ T./])*$/.test(a.text));
+  return POP.has(name) && args.length === 0;
 }
 
-// Which one of a command's commands, as tokenize read them, shows the reader
-// all it prints: its place in `cmds`, or -1 for none. Only newlines and ';'
-// may stand between them, with one '&&' after a cd, and all the others must
-// print little (prints). It may redirect with 2>&1 only. In sh it may also be
-// in ( ) with a cd before it. Substitutions are left out by the caller.
-function shown(cmds, ops, at, dialect) {
+// What can end a shell, or change what `node` runs, where output goes or which
+// exit code is seen: sh's builtins, and PowerShell's keywords and the aliases
+// of its cmdlets that do. Of PowerShell's own cmdlets only those with a verb
+// that reads or writes text leave all that alone.
+const SH_STATE = new Set('exit return logout exec eval . source trap set setopt unsetopt emulate shopt enable zmodload autoload bindkey alias unalias hash rehash unhash function functions builtin command export declare typeset local readonly integer float unset let read mapfile readarray getopts vared break continue shift bg fg disown suspend kill coproc for select case until [['.split(' '));
+const PS_STATE = new Set('exit return break continue throw trap function filter workflow configuration class enum for foreach switch try data param begin process end using dynamicparam parallel sequence inlinescript . & % ? where iex icm ipmo rmo nal sal ipal epal si ni sv nv set rv clv sc ac clc ri rm del erase rd rmdir mi mv move ren rni rp sp cp copy cpi cpp cli clp saps start sajb asnp cls clear nsn etsn exsn gcm'.split(' '));
+const PS_READS = new Set('get select test measure resolve compare format write join split convertfrom convertto'.split(' '));
+
+// Whether a command leaves its shell as it was, whatever it prints: then the
+// commands after it run as they would without it.
+function inert(words, dialect) {
+  if (quiet(words, dialect)) return true;
+  const [first, ...args] = words;
+  if (first.dyn || dialect === 'cmd') return false;
+  const ps = dialect === 'ps';
+  const name = ps ? first.text.toLowerCase() : first.text;
+  if (!/^[\w./\\~][\w./\\~: +-]*$/.test(name) || assignment(name) || KEYWORDS.has(name) || CD.has(name) || POP.has(name) || (ps ? PS_STATE : SH_STATE).has(name)) return false;
+  for (const a of args) {
+    tick();
+    // A script block, and an expansion that sets a variable.
+    if (ps ? /^[{}]/.test(a.text) : a.dyn && (a.text.includes('((') || /\$\{[^}=]*=/.test(a.text))) return false;
+  }
+  if (!ps) return name !== 'printf' || !args.some((a) => a.text.startsWith('-v'));
+  if (/\.psm?1$/.test(name)) return false;
+  const verb = /^([a-z]+)-[a-z]+$/.exec(name);
+  return verb === null || PS_READS.has(verb[1]);
+}
+
+// How each of a command's commands, as tokenize read them, can show that it
+// ran to its end, should it be a lookup: a function that gives, for a place in
+// `cmds`, null for no way, or
+//   last:  the call's exit code is its own, since it runs last and nothing
+//          before it ends or changes the shell (inert);
+//   alone: no other command can have printed a lookup's last line (quiet);
+//   bare:  it is last, and only a cd or the like is beside it.
+// Only newlines and ';' may stand between the commands, with one '&&' after a
+// cd. They may redirect with 2>&1 only. In sh the lookup may also be in ( )
+// with a cd before it. Substitutions are left out by the caller.
+const NO_WAY = () => null;
+function ways(cmds, ops, at, dialect) {
   if (cmds[0] === SUB_OPEN) {
-    if (cmds.length !== 4 || cmds[3] !== SUB_CLOSE || cmds[1] === SUB_CLOSE || cmds[2] === SUB_OPEN) return -1;
+    if (cmds.length !== 4 || cmds[3] !== SUB_CLOSE || cmds[1] === SUB_CLOSE || cmds[2] === SUB_OPEN) return NO_WAY;
     const all = ops.filter((o) => o !== '2>&1');
     let from = 0;
     let to = all.length;
@@ -1547,7 +1575,7 @@ function shown(cmds, ops, at, dialect) {
     while (to > from && all[to - 1] === '\n') to--;
     const [open, join, close, more] = all.slice(from, to);
     const plain = open === '(' && (join === '&&' || join === ';') && close === ')' && more === undefined;
-    return plain && CD.has(cmds[1][0].text) && prints(cmds[1], dialect) !== Infinity ? 2 : -1;
+    return plain && CD.has(cmds[1][0].text) && quiet(cmds[1], dialect) ? (i) => (i === 2 ? {last: true, alone: true, bare: true} : null) : NO_WAY;
   }
   // Where the last operator stood, and the one '&&'.
   let last = 0;
@@ -1557,25 +1585,30 @@ function shown(cmds, ops, at, dialect) {
     if (ops[k] === '2>&1') continue;
     if (ops[k] === ';' && dialect !== 'cmd') {
       // sh refuses the whole command at a ; with no command before it.
-      if (dialect === 'sh' && at[k] === last) return -1;
+      if (dialect === 'sh' && at[k] === last) return NO_WAY;
     } else if (ops[k] === '&&') {
-      if (and >= 0 || at[k] === last) return -1;
+      if (and >= 0 || at[k] === last) return NO_WAY;
       and = at[k];
-    } else if (ops[k] !== '\n') return -1;
+    } else if (ops[k] !== '\n') return NO_WAY;
     last = at[k];
   }
-  if (and >= 0 && (and === cmds.length || !CD.has(program(cmds[and - 1][0].text)))) return -1;
-  let one = -1;
-  let size = 0;
+  if (and >= 0 && (and === cmds.length || !CD.has(program(cmds[and - 1][0].text)))) return NO_WAY;
+  let loud = 0; // commands that aren't quiet
+  let still = true; // all but the last are inert
+  let folder = true; // all but the last only change the folder
   for (let i = 0; i < cmds.length; i++) {
     tick();
-    const n = prints(cmds[i], dialect);
-    if (n !== Infinity) size += n;
-    else if (one < 0) one = i;
-    else return -1;
-    if (size > MAX_BESIDE) return -1;
+    if (cmds[i] === SUB_OPEN || cmds[i] === SUB_CLOSE) return NO_WAY;
+    if (!quiet(cmds[i], dialect)) loud++;
+    if (i === cmds.length - 1) break;
+    still &&= inert(cmds[i], dialect);
+    folder &&= still && (CD.has(program(cmds[i][0].text)) || POP.has(program(cmds[i][0].text)));
   }
-  return one;
+  // A lookup is never quiet itself.
+  return (i) => {
+    const way = {last: still && i === cmds.length - 1, alone: loud === 1, bare: folder && i === cmds.length - 1};
+    return way.last || way.alone ? way : null;
+  };
 }
 
 // Whether every word between a shell's name and its command (-c, -Command,
@@ -1593,19 +1626,20 @@ const runs = {
 // Each git commit or push and each lookup in a command, in order, with the
 // folder it runs in: git's -C <dir>, --work-tree or --git-dir, else the last
 // cd, Set-Location or pushd before it, else `cwd`. A lookup's `why` is null when
-// it shows the reader all it prints (shown), itself or as what a shell that does
-// runs (Codex's records hold each command so). Else it says why not, as a key
-// of NOT_WHOLE: 'joined' when a pipe, a redirect or another command may have
-// cut its output, or it has a keyword or a variable it is assigned to before
-// it; 'wrapper' for a program other than env that runs it; 'before' for a variable setting or `time`; 'option' for
+// the call's result can show that it ran to its end, and `way` says how (ways),
+// itself or as what a shell that can runs (Codex's records hold each command
+// so). Else `why` says why not, as a key of NOT_WHOLE: 'joined' when a pipe, a
+// redirect or another command may have cut its output or hidden how it ended,
+// or it has a keyword or a variable it is assigned to before it; 'wrapper' for a program other than env that runs it; 'before' for a variable setting or `time`; 'option' for
 // an option to node, the shell or env that may keep it from running or
 // printing. An option outranks the others, as such a lookup counts nowhere
-// (verdict). `around` is what the commands this one is in say.
-function walk(command, dialect, cwd, out = [], depth = 0, legacy = false, split = null, around = null) {
+// (verdict). `around` is the `why` of the commands this one is in, and `outer`
+// their `way`.
+function walk(command, dialect, cwd, out = [], depth = 0, legacy = false, split = null, around = null, outer = {last: true, alone: true, bare: true}) {
   if (depth > MAX_DEPTH || typeof command !== 'string') return out;
   inTime();
   const {cmds, subs, ops, at: places} = tokenize(command, dialect, legacy, split);
-  const one = around === null && subs.length === 0 ? shown(cmds, ops, places, dialect) : -1;
+  const wayOf = around === null && subs.length === 0 ? ways(cmds, ops, places, dialect) : NO_WAY;
   for (const body of subs) walk(body, dialect, cwd, out, depth + 1, legacy, split, around ?? 'joined');
   let cur = cwd;
   let prev;
@@ -1628,7 +1662,9 @@ function walk(command, dialect, cwd, out = [], depth = 0, legacy = false, split 
       continue;
     }
     let k = 0;
-    let why = around ?? (i === one ? null : 'joined');
+    const inner = wayOf(i);
+    const way = inner && {last: inner.last && outer.last, alone: inner.alone && outer.alone, bare: inner.bare && outer.bare};
+    let why = around ?? (way && (way.last || way.alone) ? null : 'joined');
     // A folder for this one command (env -C, wsl --cd).
     let here = cur;
     for (;;) {
@@ -1685,14 +1721,14 @@ function walk(command, dialect, cwd, out = [], depth = 0, legacy = false, split 
     if (SH.has(name) || PWSH.has(name) || name === 'cmd') {
       if (SH.has(name)) {
         const at = args.findIndex((a) => /^-[A-Za-z]*c[A-Za-z]*$/.test(a.text));
-        if (at >= 0 && args[at + 1]) walk(args[at + 1].text, 'sh', here, out, depth + 1, legacy, split, runs.sh(args.slice(0, at + 1)) ? why : 'option');
+        if (at >= 0 && args[at + 1]) walk(args[at + 1].text, 'sh', here, out, depth + 1, legacy, split, runs.sh(args.slice(0, at + 1)) ? why : 'option', way ?? undefined);
       } else if (PWSH.has(name)) {
         const at = args.findIndex((a) => /^-(c|command|co|com|comm|comma|comman)$/i.test(a.text));
-        if (at >= 0) walk(args.slice(at + 1).map((a) => a.text).join(' '), 'ps', here, out, depth + 1, legacy, split, runs.ps(args.slice(0, at)) ? why : 'option');
+        if (at >= 0) walk(args.slice(at + 1).map((a) => a.text).join(' '), 'ps', here, out, depth + 1, legacy, split, runs.ps(args.slice(0, at)) ? why : 'option', way ?? undefined);
       } else {
         // cmd /c, or cmd //c as Git Bash spells it.
         const at = args.findIndex((a) => /^\/\/?[ck]$/i.test(a.text));
-        if (at >= 0) walk(args.slice(at + 1).map((a) => a.text).join(' '), 'cmd', here, out, depth + 1, legacy, split, runs.cmd(args.slice(0, at)) ? why : 'option');
+        if (at >= 0) walk(args.slice(at + 1).map((a) => a.text).join(' '), 'cmd', here, out, depth + 1, legacy, split, runs.cmd(args.slice(0, at)) ? why : 'option', way ?? undefined);
       }
       continue;
     }
@@ -1766,7 +1802,7 @@ function walk(command, dialect, cwd, out = [], depth = 0, legacy = false, split 
       // one, or with one that can't be told.
       if (word && !mode) {
         const dir = dirs.length === 1 && dirs[0] !== undefined && !dirs[0].dyn && dirs[0].text !== '' && dirs[0].text !== '-' ? move(here, dirs[0]) : null;
-        out.push({kind: checked ? 'record' : 'lookup', script: args[at].dyn ? null : move(here, args[at]), dir, why});
+        out.push({kind: checked ? 'record' : 'lookup', script: args[at].dyn ? null : move(here, args[at]), dir, why, way});
       }
     }
   }
@@ -2021,8 +2057,10 @@ const mayRunGit = (line) => line.includes('lessons.mjs') || JSON_CR.test(line) |
 // can matter are parsed: assistant text that may hold the line and tool calls
 // that may be a lookup or a commit or push, user records that can start a
 // turn, and tool results of calls that never ran or were moved to the
-// background. The tests on the raw text use quoted words, never a key with
+// background, that end in an error or were cut, or that hold a lookup's last
+// line (RESULT_MARKS). The tests on the raw text use quoted words, never a key with
 // its colon, so JSON written with spaces passes them the same.
+const RESULT_MARKS = [' promoted, ', '"is_error":true', '"is_error": true', '"interrupted":true', '"interrupted": true', ' truncated] ...', '<persisted-output>'];
 function readTurn(fd, size, modern) {
   const found = [];
   let start = null;
@@ -2032,7 +2070,7 @@ function readTurn(fd, size, modern) {
     const asst = (text || call) && line.includes('"assistant"');
     const user =
       line.includes('"user"') &&
-      ((modern ? line.includes('"turnPosition"') : !line.includes('"tool_result"')) || line.includes('"toolDenialKind"') || line.includes('<tool_use_error>') || line.includes(DENY_MARK) || line.includes('"backgroundTaskId"') || line.includes('moved to the background'));
+      ((modern ? line.includes('"turnPosition"') : !line.includes('"tool_result"')) || line.includes('"toolDenialKind"') || line.includes('<tool_use_error>') || line.includes(DENY_MARK) || line.includes('"backgroundTaskId"') || line.includes('moved to the background') || (line.includes('"tool_result"') && RESULT_MARKS.some((m) => line.includes(m))));
     if (!asst && !user) return false;
     const r = parse(line);
     if (!r || r.isSidechain === true) return false;
@@ -2137,6 +2175,108 @@ function movedToBackground(records) {
   return ids;
 }
 
+// ---- what a call's result shows of its lookup ----
+//
+// Each release's lookup ends with the line END_LINE, whose first number counts
+// the lessons it found. Above it stand those lessons, or their sections with
+// how many each stands for, up to the script's own limits, and a line that
+// counts the rest. So the lines can be counted back to the lookup's first one,
+// and one that is missing or is something else (a tool's mark for a cut)
+// shows. The text alone doesn't tell who printed it: `way` (ways) does.
+const END_LINE = /^-- (\d+) (?:match|shown); \d+ lessons: \d+ open, \d+ promoted, \d+ closed$/;
+const TOP_LINES = 5; // LOOKUP_TOP in templates/lessons.mjs
+const FULL_LINES = 50; // its MAX_SHOWN
+const POINTER = /^PLAYBOOK ".*": follow its steps \((\d+) matching lessons?\)/;
+const TITLE = /^(?:lesson \d+: )?\d{4}-\d\d-\d\d "/;
+// Claude Code's marks for a result it cut: a line of its own in the middle, or
+// the text around the start of one it saved to a file.
+const CUT_MARK = /^(?:\.\.\. \[[\d,]+ [a-z]+ truncated\] \.\.\.|<persisted-output>)$/m;
+// What Claude Code adds after a command's output.
+const ADDED = /^(?:|Shell cwd was reset to .*|\[exited with code 0\]|\[This command modified \d+ files? you've previously read: .*)$/;
+
+// The last lookup's output in `text`: null when its last line isn't there,
+// else {block, whole, after}: its lines, whether they are all there, and the
+// lines after them.
+function lookupIn(text) {
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  let end = lines.length - 1;
+  for (; end >= 0; end--) {
+    tick();
+    if (END_LINE.test(lines[end])) break;
+  }
+  if (end < 0) return null;
+  const found = Number(END_LINE.exec(lines[end])[1]);
+  let i = end - 1;
+  if (lines[i]?.startsWith('-- record the ones that apply by number')) i--;
+  if (lines[i]?.startsWith('-- node dev/lessons.mjs --section ')) i--;
+  const cut = /^-- (?:(\d+) more sections?)?(?: and )?(?:(\d+) more lessons?)? match(?:es)?, not printed/.exec(lines[i] ?? '');
+  const rest = /^\.\.\. and \d+ more, not printed/.test(lines[i] ?? '');
+  if (cut || rest) i--;
+  const [sections, lessons] = [Number(cut?.[1] ?? 0), Number(cut?.[2] ?? 0)];
+  let pointers = 0;
+  let open = 0;
+  let count = lessons;
+  const all = () => (rest ? pointers + open >= FULL_LINES : sections ? pointers >= TOP_LINES : count >= found);
+  let whole = true;
+  while (whole && !all()) {
+    tick();
+    const line = lines[i] ?? '';
+    const p = POINTER.exec(line);
+    if (p) {
+      pointers++;
+      count += Number(p[1]);
+    } else if (/^lesson \d+: /.test(line)) {
+      open++;
+      count++;
+    } else if (line.startsWith('    ') && TITLE.test(lines[i - 1] ?? '')) {
+      open++;
+      count++;
+      i--;
+    } else whole = false;
+    if (whole) i--;
+  }
+  whole &&= rest || sections ? count + sections <= found : count === found;
+  whole &&= lessons === 0 || open === TOP_LINES;
+  let to = end + 1;
+  if (lines[to]?.startsWith('-- size-budget: this lookup is about ')) to++;
+  if (/^lessons: the log has \d+ format problem/.test(lines[to] ?? '')) to++;
+  return {block: lines.slice(i + 1, to).join('\n'), whole, after: lines.slice(to)};
+}
+
+// Why a lookup's call doesn't show its whole output, as a key of NOT_WHOLE, or
+// null when it does. `way` is the lookup's (ways). `run` is the call's result:
+// its text, whether it ended without an error, and whether the session was
+// shown a given part of it. When unsure it says so. One exception: a lookup
+// that is its call's only command, in a call that ended without an error or
+// has no result on disk, counts without its last line (tests/gate.test.mjs
+// has such records), but not with the mark of a cut in its result.
+function fault(way, run) {
+  if (!run) return way.bare ? null : 'cut';
+  if (way.last && !run.ok) return 'failed';
+  const own = lookupIn(run.text);
+  if (own === null) return way.bare && !CUT_MARK.test(run.text) ? null : 'cut';
+  if (!run.seen(own.block)) return 'cut';
+  if (!own.whole) return way.bare && !CUT_MARK.test(run.text) ? null : 'cut';
+  return way.alone || own.after.every((l) => ADDED.test(l)) ? null : 'cut';
+}
+
+// The results in these records, by their call's id, as fault() takes them.
+// What the session was shown is the tool_result's own text.
+function results(records) {
+  const out = new Map();
+  for (const r of records) {
+    inTime();
+    if (r.type !== 'user') continue;
+    for (const b of blocks(r)) {
+      if (b.type !== 'tool_result') continue;
+      const text = resultText(b);
+      const ok = b.is_error !== true && r.toolUseResult?.interrupted !== true && !/^\[exited with code (?!0\])\d+\]$/m.test(text);
+      out.set(b.tool_use_id, {text, ok, seen: () => true});
+    }
+  }
+  return out;
+}
+
 // Whether the turn holds the line, and a lookup of the session repo's script,
 // after its last commit or push to a gated repo (a call that never ran
 // doesn't count), up to the current call: a later call of the same message is
@@ -2147,6 +2287,7 @@ function movedToBackground(records) {
 function judge(records, id, ctx) {
   const skip = notRun(records);
   const moved = movedToBackground(records);
+  const shown = results(records);
   const v = verdict(ctx);
   for (const r of records) {
     inTime();
@@ -2159,7 +2300,7 @@ function judge(records, id, ctx) {
         if (b.id === id) return v.finish();
         if (skip.has(b.id) || !SHELL_TOOLS.has(b.name) || !b.input || typeof b.input.command !== 'string') continue;
         ctx.seen.note(b.input.command);
-        v.ran(ctx.read(b.input.command, dialectOf(b.name), rcwd), inBackground(b.input) ? 'hidden' : moved.has(b.id) ? 'moved' : null);
+        v.ran(ctx.read(b.input.command, dialectOf(b.name), rcwd), inBackground(b.input) ? 'hidden' : moved.has(b.id) ? 'moved' : null, shown.get(b.id));
       }
     }
   }
@@ -2171,23 +2312,23 @@ function judge(records, id, ctx) {
 // run with the session repo's own script counts as the line. A commit or push
 // to a gated repo uses up the line and the lookup. Last, the current call: a
 // lookup or record before its first such commit or push counts. A lookup in an
-// earlier call counts only when it was the whole command (its `why` is null)
-// and not in the background (`hidden` says how it got there): one that was
-// piped, redirected or chained may have shown the session only part of its
-// output. A lookup behind an option that may keep it from running counts
+// earlier call counts only when its command lets the call's result show that it
+// ran to its end (its `why` is null), when it wasn't in the background
+// (`hidden` says how it got there), and when the result does show it (fault). A lookup behind an option that may keep it from running counts
 // nowhere. When only lookups that don't count are there, `cut` says why the
 // last of them doesn't.
 function verdict(ctx) {
   let line = false;
   let lookup = false;
   let part = null;
-  const apply = (events, stopAtGated, hidden = null) => {
+  const apply = (events, stopAtGated, hidden = null, run = undefined) => {
     for (const e of events) {
       inTime();
       if (e.kind === 'lookup') {
         if (!ctx.isScript(e.script, e.dir)) continue;
-        if (e.why !== 'option' && (stopAtGated || (e.why ?? hidden) === null)) lookup = true;
-        else part = e.why ?? hidden;
+        const why = e.why ?? (stopAtGated ? null : hidden ?? fault(e.way, run));
+        if (why === null || (stopAtGated && why !== 'option')) lookup = true;
+        else part = why;
       } else if (e.kind === 'record') {
         if (ctx.isScript(e.script, e.dir)) line = true;
       } else if (ctx.gated(e.dir)) {
@@ -2202,7 +2343,7 @@ function verdict(ctx) {
     text: (text) => {
       if (hasLine(text)) line = true;
     },
-    ran: (events, hidden) => apply(events, false, hidden),
+    ran: (events, hidden, run) => apply(events, false, hidden, run),
     finish: () => {
       if (ctx.current) apply(ctx.current, true);
       return {line, lookup, cut: lookup ? null : part};
@@ -2298,7 +2439,8 @@ function argvCommand(argv) {
 // The records of this turn, oldest first, read backwards from the end to the
 // turn's task_started event. Only lines that can matter are parsed: the
 // turn's start, visible assistant text that may hold the line, and commands
-// that ran and may be a lookup or a commit or push. `other` is set when the
+// that ran and may be a lookup or a commit or push, and what the model was
+// shown of a lookup's end. `other` is set when the
 // latest turn start is another turn's, a shape not expected.
 function readCodexTurn(fd, size, turnId) {
   const found = [];
@@ -2308,7 +2450,8 @@ function readCodexTurn(fd, size, turnId) {
     const begins = line.includes('"task_started"');
     const text = line.includes(LINE_WORDS) && (line.includes('"AgentMessage"') || line.includes('"assistant"'));
     const ran = line.includes('"CommandExecution"') && mayRunGit(line);
-    if (!begins && !text && !ran) return false;
+    const told = line.includes('_call_output"') && line.includes(' promoted, ');
+    if (!begins && !text && !ran && !told) return false;
     const r = parse(line);
     const q = r && r.payload && typeof r.payload === 'object' && !Array.isArray(r.payload) ? r.payload : null;
     if (!q) return false;
@@ -2327,9 +2470,25 @@ function readCodexTurn(fd, size, turnId) {
 // blocks of an AgentMessage item.
 const texts = (content) => (Array.isArray(content) ? content.filter((c) => c && (c.type === 'output_text' || c.type === 'Text') && typeof c.text === 'string').map((c) => c.text) : []);
 
+// Whether a later result in the turn shows the model `block`, lines of the
+// output of the command at `from`. Codex records a command's whole output, but
+// the model gets only what its exec call prints of it, cut to that call's
+// limit, as plain text or in a JSON string.
+function told(records, from, block) {
+  const text = [block, ...['\n', '\r\n'].map((n) => JSON.stringify(block.replaceAll('\n', n)).slice(1, -1))];
+  for (let k = from + 1; k < records.length; k++) {
+    inTime();
+    const q = records[k].payload;
+    if (records[k].type !== 'response_item' || typeof q.type !== 'string' || !q.type.endsWith('_call_output')) continue;
+    const parts = Array.isArray(q.output) ? q.output.map((x) => (x && typeof x.text === 'string' ? x.text : '')) : [typeof q.output === 'string' ? q.output : ''];
+    if (parts.some((p) => text.some((t) => p.replaceAll('\r\n', '\n').includes(t)))) return true;
+  }
+  return false;
+}
+
 function judgeCodex(records, turnId, ctx) {
   const v = verdict(ctx);
-  for (const r of records) {
+  for (const [k, r] of records.entries()) {
     inTime();
     const q = r.payload;
     // An event of another turn, should one be here, is not this turn's.
@@ -2342,7 +2501,8 @@ function judgeCodex(records, turnId, ctx) {
         const c = argvCommand(item.command);
         if (!c) continue;
         ctx.seen.note(c);
-        v.ran(ctx.read(c, 'sh', fileUrl(item.cwd) ?? ctx.cwd));
+        const text = typeof item.aggregated_output === 'string' ? item.aggregated_output : '';
+        v.ran(ctx.read(c, 'sh', fileUrl(item.cwd) ?? ctx.cwd), null, {text, ok: item.status === 'completed' && item.exit_code === 0, seen: (block) => told(records, k, block)});
       }
     }
   }
