@@ -2,7 +2,7 @@
 
 A dated log of what went wrong while working on the lessons-learned plugin, newest first. For development only: it sits outside `plugins/lessons-learned`, so an installed plugin never includes it. When to add, promote or close an entry: `PLAYBOOK.md`, "The lessons check".
 
-Budget: lessons 42000, section 1600
+Budget: lessons 40000, section 1600
 
 Format, checked by `node dev/lessons.mjs --check`. A field's text may go on over indented lines.
 
